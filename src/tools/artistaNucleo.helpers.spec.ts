@@ -3,6 +3,7 @@ import {
   paletaProyecto,
   planificarHoja,
   fragmentoMapeo,
+  framesDeClase,
   ESTADOS_CANONICOS,
   ANCHO_FRAME,
   ALTO_FRAME,
@@ -142,6 +143,34 @@ function idsDe(estados: [string, number][]): IdFrame[] {
   JSON.parse(mismo);
   assert(mismo.length > 0, 'fragmento serializable a JSON');
   assert(Object.keys(ESTADOS_CANONICOS).length === 5 || ESTADOS_CANONICOS.length === 5, '5 estados canónicos');
+}
+
+// ---------- opening de hoja del juego (sprites.json) ----------
+{
+  const mapeo: Record<string, unknown> = {
+    jugadores: {
+      explorador: {
+        idle: { puntos: [{ x: 0, y: 160, w: 32, h: 32 }], imagen: 'players.png' },
+        walking: { puntos: [{ x: 0, y: 192, w: 32, h: 32 }, { x: 32, y: 192, w: 32, h: 32 }], imagen: 'players.png' },
+        normal: { puntos: [{ x: 99, y: 99, w: 32, h: 32 }], imagen: 'otra.png' },
+      },
+      mago: { idle: { puntos: [{ x: 7, y: 7, w: 32, h: 32 }], imagen: 'players.png' } },
+    },
+    jugadoras: { explorador: { idle: { puntos: [{ x: 8, y: 8, w: 32, h: 32 }], imagen: 'players_f.png' } } },
+  };
+  const frames = framesDeClase(mapeo, 'jugadores', 'explorador');
+  assert(frames.length === 3, 'normal no es estado canónico: se filtra (idle 1 + walking 2)');
+  assert(frames[0].estado === 'idle' && frames[0].indice === 0 && frames[0].rect.x === 0 && frames[0].rect.y === 160, 'idle con su rect y orden canónico');
+  assert(frames[1].estado === 'walking' && frames[1].indice === 0 && frames[1].rect.x === 0 && frames[1].rect.y === 192, 'walking_0 en orden canónico tras idle');
+  assert(frames[2].estado === 'walking' && frames[2].indice === 1 && frames[2].rect.x === 32 && frames[2].rect.y === 192, 'walking_1 a su rect');
+  assert(frames[1].rect.imagen === 'players.png', 'la imagen viaja en el rect');
+  assert(framesDeClase(mapeo, 'jugadoras', 'explorador').length === 1, 'filtrado por categoría funciona');
+  assert(framesDeClase(mapeo, 'jugadores', 'clase Fantasma').length === 0, 'clase ausente → lista vacía');
+  assert(framesDeClase(null, 'jugadores', 'explorador').length === 0, 'mapeo basura → lista vacía sin lanzar');
+  const caos: Record<string, unknown> = {
+    jugadores: { rata: { idle: { puntos: [{ x: 'a' as unknown as number, y: 0, w: 32, h: 32 }], imagen: 'players.png' } } },
+  };
+  assert(framesDeClase(caos, 'jugadores', 'rata').length === 0, 'punto malformado se descarta sin lanzar');
 }
 
 console.log(`\n${ok}/${total} aserciones en verde`);

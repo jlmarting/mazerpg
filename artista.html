@@ -66,6 +66,22 @@
             <div id="listaFrames" class="fila" style="margin-top:10px"></div>
         </div>
         <div class="grupo">
+            <h2>Hoja del juego (sprites.json)</h2>
+            <div class="fila">
+                <select id="selHoja"><option value="players">players.png (m)</option><option value="players_f">players_f.png (f)</option></select>
+                <button id="btnAbrirHoja">Abrir</button>
+            </div>
+            <div class="fila" style="margin-top:8px">
+                <select id="selClaseHoja"></select>
+            </div>
+            <div id="listaFramesHoja" class="fila" style="margin-top:10px"></div>
+            <div class="fila" style="margin-top:8px">
+                <button id="btnFramesLibres" class="activo">Frames libres</button>
+                <button id="btnCargarEnLibres">Copiar frame a libres</button>
+                <button id="btnExportarHojaEditada">Exportar hoja editada</button>
+            </div>
+        </div>
+        <div class="grupo">
             <h2>Import / export</h2>
             <div class="fila">
                 <input type="file" id="fileImport" accept="image/png">

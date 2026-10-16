@@ -1,22 +1,32 @@
-import { Lienzo, paletaProyecto, planificarHoja, fragmentoMapeo, ESTADOS_CANONICOS, type IdFrame } from './artistaNucleo';
+import { Lienzo, paletaProyecto, planificarHoja, fragmentoMapeo, framesDeClase, ESTADOS_CANONICOS, type IdFrame, type FrameHoja } from './artistaNucleo';
+import { SpriteConfig } from '../core/SpriteConfig';
 
 /**
- * Artista — editor pixelart v0 (ronda 20261016a): pintar frames 32×32 y
- * exportar PNG + fragmento de mapeo compatible con `sprites.json`.
- * Shell DOM fino sobre el núcleo puro `artistaNucleo` (patrón Structor).
+ * Artista — editor pixelart v0 (ronda 20261016a): pintar frames 32×32 y exportar
+ * PNG + fragmento de mapeo compatible con `sprites.json`. Además abre las hojas
+ * del juego con su mapeo (`players.png`/`players_f.png`) para retocar frames
+ * existentes y exportar la hoja editada. Shell DOM fino sobre el núcleo puro
+ * `artistaNucleo` (patrón Structor).
  */
 
 type Herramienta = 'lapiz' | 'borrador' | 'cuentagotas';
+type Modo = 'libre' | 'hoja';
 
 interface FrameGuardado extends IdFrame {
   datos: number[];
 }
 
-interface Sesiones {
+interface EdicionHoja {
+  clave: string;
+  datos: number[];
+}
+
+interface Sesion {
   frames: FrameGuardado[];
   corriente: number;
   clase: string;
   genero: string;
+  hojaEdiciones: EdicionHoja[];
 }
 
 const CLAVE_ALMACEN = 'mazerpg.artista.v0';
@@ -34,6 +44,14 @@ function descargar(blob: Blob, nombre: string): void {
   URL.revokeObjectURL(url);
 }
 
+function canvasDeDatos(datos: Uint8ClampedArray, ancho = 32, alto = 32): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = ancho;
+  c.height = alto;
+  c.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(datos), ancho, alto), 0, 0);
+  return c;
+}
+
 class Artista {
   private readonly lienzo = new Lienzo();
   private frames: (IdFrame & { datos: Uint8ClampedArray })[] = [];
@@ -41,9 +59,18 @@ class Artista {
   private herramienta: Herramienta = 'lapiz';
   private simetria = false;
   private onion = false;
-  private tono: string | null = null;
+  private tono: string | null = TONO_INICIAL;
   private clase = 'explorador';
   private genero = 'm';
+
+  private modo: Modo = 'libre';
+  private hojaNombre = '';
+  private hojaCanvas: HTMLCanvasElement | null = null;
+  private hojaCategoria: 'jugadores' | 'jugadoras' = 'jugadores';
+  private hojaClase = 'explorador';
+  private hojaFrames: FrameHoja[] = [];
+  private hojaFrameActual = -1;
+  private modificados = new Map<string, Uint8ClampedArray>();
 
   private readonly canvas = $<HTMLCanvasElement>('editorCanvas');
   private readonly zoom = 16;
@@ -63,11 +90,12 @@ class Artista {
     try {
       const crudo = localStorage.getItem(CLAVE_ALMACEN);
       if (crudo) {
-        const s = JSON.parse(crudo) as Sesiones;
+        const s = JSON.parse(crudo) as Sesion;
         this.frames = (s.frames ?? []).map((f) => ({ estado: f.estado, indice: f.indice, datos: new Uint8ClampedArray(f.datos) }));
         this.corriente = Math.min(Math.max(s.corriente ?? 0, 0), Math.max(this.frames.length - 1, 0));
         this.clase = s.clase ?? this.clase;
         this.genero = s.genero ?? this.genero;
+        for (const ed of s.hojaEdiciones ?? []) this.modificados.set(ed.clave, new Uint8ClampedArray(ed.datos));
       }
     } catch (e) {
       console.warn('Artista: sesión guardada ilegible, arranco vacío', e);
@@ -78,14 +106,13 @@ class Artista {
 
   private construirPaleta(): void {
     const contenedor = $<HTMLDivElement>('paleta');
-    const tonoActual = this.tono ?? TONO_INICIAL;
     for (const tono of paletaProyecto()) {
       const sw = document.createElement('div');
       sw.className = 'swatch';
       sw.style.background = tono;
       sw.title = tono;
       sw.dataset.tono = tono;
-      if (tono === tonoActual) sw.classList.add('activo');
+      if (tono === this.tono) sw.classList.add('activo');
       sw.addEventListener('click', () => this.elegirTono(tono));
       contenedor.appendChild(sw);
     }
@@ -125,13 +152,13 @@ class Artista {
     $('btnBorrador').addEventListener('click', () => this.elegirHerramienta('borrador'));
     $('btnCuentagotas').addEventListener('click', () => this.elegirHerramienta('cuentagotas'));
     $('chkSimetria').addEventListener('change', (e) => { this.simetria = (e.target as HTMLInputElement).checked; });
-    $('chkOnion').addEventListener('change', (e) => { this.onion = (e.target as HTMLInputElement).checked; this.refrescar(); });
-    $('btnDeshacer').addEventListener('click', () => { this.lienzo.deshacer(); this.volcarAlFrame(); this.refrescar(); });
-    $('btnRehacer').addEventListener('click', () => { this.lienzo.rehacer(); this.volcarAlFrame(); this.refrescar(); });
+    $('chkOnion').addEventListener('change', (e) => { this.onion = (e.target as HTMLInputElement).checked; this.refrescarDibujo(); });
+    $('btnDeshacer').addEventListener('click', () => { this.lienzo.deshacer(); this.volcar(); this.refrescarDibujo(); this.guardarDiferido(); });
+    $('btnRehacer').addEventListener('click', () => { this.lienzo.rehacer(); this.volcar(); this.refrescarDibujo(); this.guardarDiferido(); });
     $('btnLimpiar').addEventListener('click', () => {
       this.lienzo.cargar(new Uint8ClampedArray(32 * 32 * 4));
-      this.volcarAlFrame();
-      this.refrescar();
+      this.volcar();
+      this.refrescarDibujo();
     });
     $('btnAddFrame').addEventListener('click', () => this.addFrame());
     $('btnDuplicar').addEventListener('click', () => this.duplicarFrame());
@@ -142,13 +169,22 @@ class Artista {
       if (!window.confirm('Descartar todo y empezar de cero?')) return;
       this.frames = [{ estado: 'idle', indice: 0, datos: new Uint8ClampedArray(32 * 32 * 4) }];
       this.corriente = 0;
-      this.elegirFrame(0);
+      this.setModo('libre');
     });
     $('#fileImport').addEventListener('change', (e) => this.importar((e.target as HTMLInputElement).files?.[0] ?? null));
     $<HTMLSelectElement>('selGenero').addEventListener('change', (e) => {
       this.genero = (e.target as HTMLSelectElement).value;
       this.guardarDiferido();
     });
+    $('btnAbrirHoja').addEventListener('click', () => this.abrirHoja());
+    $<HTMLSelectElement>('selHoja').addEventListener('change', () => { this.hojaNombre = ''; });
+    $<HTMLSelectElement>('selClaseHoja').addEventListener('change', (e) => {
+      this.hojaClase = (e.target as HTMLSelectElement).value;
+      this.listarFramesHoja();
+    });
+    $('btnFramesLibres').addEventListener('click', () => this.setModo('libre'));
+    $('btnExportarHojaEditada').addEventListener('click', () => this.exportarHojaEditada());
+    $('btnCargarEnLibres').addEventListener('click', () => this.copiarAFrameLibre());
 
     const c = this.canvas;
     c.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -196,7 +232,7 @@ class Artista {
       if (!this.tono) { $<HTMLDivElement>('status').textContent = 'elige un tono de la paleta'; return; }
       this.lienzo.pintar(celda.x, celda.y, this.tono, this.simetria);
     }
-    this.volcarAlFrame();
+    this.volcar();
     this.refrescarDibujo();
     this.guardarDiferido();
   }
@@ -206,17 +242,123 @@ class Artista {
     const status = $<HTMLDivElement>('status');
     if (!celda) { status.textContent = '—'; return; }
     const hex = this.lienzo.cuentagotas(celda.x, celda.y);
-    status.textContent = `(${celda.x}, ${celda.y}) ${hex ?? 'transparente'}`;
+    status.textContent = `${this.contextoActual()} (${celda.x}, ${celda.y}) ${hex ?? 'transparente'}`;
     if (this.pintando) this.aplicar(e as PointerEvent);
   }
 
-  private volcarAlFrame(): void {
+  private contextoActual(): string {
+    if (this.modo === 'hoja' && this.hojaFrameActual >= 0) {
+      const f = this.hojaFrames[this.hojaFrameActual];
+      if (f) return `${this.hojaClase}:${f.estado}_${f.indice}`;
+    }
+    const f = this.frames[this.corriente];
+    return f ? `${this.clase}:${f.estado}_${f.indice} (libre)` : 'libre';
+  }
+
+  /** Persiste el lienzo en el destino del modo actual (frame libre o edición de hoja). */
+  private volcar(): void {
+    if (this.modo === 'hoja' && this.hojaFrameActual >= 0) {
+      this.modificados.set(`${this.hojaClase}@${this.hojaFrames[this.hojaFrameActual].estado}_${this.hojaFrames[this.hojaFrameActual].indice}`, this.lienzo.clonar());
+      return;
+    }
     if (!this.frames[this.corriente]) return;
     this.frames[this.corriente].datos = this.lienzo.clonar();
   }
 
+  private setModo(m: Modo): void {
+    this.modo = m;
+    $('btnFramesLibres').classList.toggle('activo', m === 'libre');
+    this.refrescar();
+  }
+
+  private async abrirHoja(): Promise<void> {
+    const sel = $<HTMLSelectElement>('selHoja');
+    const nombre = sel.value;
+    if (nombre === this.hojaNombre) return;
+    this.hojaNombre = nombre;
+    this.hojaCategoria = nombre === 'players_f' ? 'jugadoras' : 'jugadores';
+    try {
+      const img = new Image();
+      img.src = `./sprites/${nombre === 'players_f' ? 'players_f' : 'players'}.png`;
+      await new Promise<void>((ok, fail) => { img.onload = () => ok(); img.onerror = () => fail(new Error(`no se pudo cargar ${img.src}`)); });
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      c.getContext('2d')?.drawImage(img, 0, 0);
+      this.hojaCanvas = c;
+      const clases = Object.keys((SpriteConfig.mapeo as Record<string, Record<string, unknown>>)[this.hojaCategoria] ?? {});
+      const selClase = $<HTMLSelectElement>('selClaseHoja');
+      selClase.innerHTML = '';
+      for (const clase of clases) {
+        const op = document.createElement('option');
+        op.value = clase;
+        op.textContent = clase;
+        selClase.appendChild(op);
+      }
+      this.hojaClase = clases.includes(this.hojaClase) ? this.hojaClase : (clases[0] ?? this.hojaClase);
+      selClase.value = this.hojaClase;
+      this.listarFramesHoja();
+      $<HTMLDivElement>('status').textContent = `hoja abierta: ${img.naturalWidth}×${img.naturalHeight}`;
+    } catch (e) {
+      console.error('Artista: fallo abriendo la hoja', e);
+      $<HTMLDivElement>('status').textContent = 'no se pudo abrir la hoja';
+      return;
+    }
+  }
+
+  private listarFramesHoja(): void {
+    this.hojaFrames = framesDeClase(SpriteConfig.mapeo, this.hojaCategoria, this.hojaClase);
+    const cont = $<HTMLDivElement>('listaFramesHoja');
+    cont.innerHTML = '';
+    this.hojaFrames.forEach((f, i) => {
+      const mini = document.createElement('canvas');
+      mini.className = 'mini';
+      mini.width = 32;
+      mini.height = 32;
+      if (i === this.hojaFrameActual && this.modo === 'hoja') mini.classList.add('activo');
+      const mod = this.modificados.has(`${this.hojaClase}@${f.estado}_${f.indice}`);
+      mini.title = `${f.estado}_${f.indice}${mod ? ' (editado)' : ''}`;
+      mini.addEventListener('click', () => this.elegirFrameHoja(i));
+      if (this.hojaCanvas) {
+        const octx = mini.getContext('2d');
+        if (octx) {
+          octx.imageSmoothingEnabled = false;
+          octx.drawImage(this.hojaCanvas, f.rect.x, f.rect.y, f.rect.w, f.rect.h, 0, 0, 32, 32);
+        }
+      }
+      cont.appendChild(mini);
+    });
+    this.refrescarDibujo();
+  }
+
+  private elegirFrameHoja(i: number): void {
+    const f = this.hojaFrames[i];
+    if (!f) return;
+    this.hojaFrameActual = i;
+    this.modo = 'hoja';
+    const clave = `${this.hojaClase}@${f.estado}_${f.indice}`;
+    const editado = this.modificados.get(clave);
+    if (editado) {
+      this.lienzo.cargar(editado);
+    } else if (this.hojaCanvas) {
+      const octx = this.hojaCanvas.getContext('2d');
+      if (octx) this.lienzo.cargar(octx.getImageData(f.rect.x, f.rect.y, f.rect.w, f.rect.h).data);
+    }
+    this.lienzo.vaciarHistorial();
+    this.refrescar();
+  }
+
+  private copiarAFrameLibre(): void {
+    const datos = this.lienzo.clonar();
+    this.frames.push({ estado: 'libre', indice: this.frames.length, datos });
+    this.modo = 'libre';
+    this.corriente = this.frames.length - 1;
+    this.refrescar();
+  }
+
   private elegirFrame(i: number): void {
     this.corriente = i;
+    this.modo = 'libre';
     this.lienzo.cargar(this.frames[i].datos);
     this.lienzo.vaciarHistorial();
     this.refrescar();
@@ -226,6 +368,7 @@ class Artista {
     const estado = $<HTMLSelectElement>('selEstado').value;
     const max = this.frames.filter((f) => f.estado === estado).reduce((m, f) => Math.max(m, f.indice), -1);
     this.frames.push({ estado, indice: max + 1, datos: new Uint8ClampedArray(32 * 32 * 4) });
+    this.corriente = this.frames.length - 1;
     this.guardarDiferido();
     this.refrescar();
   }
@@ -256,10 +399,9 @@ class Artista {
     if (!octx) return;
 
     if (this.onion) {
-      const f = this.frames[this.corriente];
-      const idx = this.frames.findIndex((x) => x.estado === f.estado && x.indice === f.indice - 1);
-      if (idx >= 0) {
-        octx.putImageData(new ImageData(new Uint8ClampedArray(this.frames[idx].datos), 32, 32), 0, 0);
+      const previo = this.framePrecedente();
+      if (previo) {
+        octx.putImageData(new ImageData(new Uint8ClampedArray(previo), 32, 32), 0, 0);
         ctx.globalAlpha = 0.25;
         ctx.drawImage(off, 0, 0, this.canvas.width, this.canvas.height);
         ctx.globalAlpha = 1;
@@ -267,7 +409,6 @@ class Artista {
     }
     octx.clearRect(0, 0, 32, 32);
     octx.putImageData(new ImageData(new Uint8ClampedArray(this.lienzo.clonar()), 32, 32), 0, 0);
-    this.canvas.style.imageRendering = 'pixelated';
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(off, 0, 0, this.canvas.width, this.canvas.height);
 
@@ -285,6 +426,22 @@ class Artista {
     }
   }
 
+  private framePrecedente(): Uint8ClampedArray | null {
+    if (this.modo === 'hoja' && this.hojaFrameActual >= 0) {
+      const f = this.hojaFrames[this.hojaFrameActual];
+      if (!f) return null;
+      const editado = this.modificados.get(`${this.hojaClase}@${f.estado}_${f.indice - 1}`);
+      if (editado) return editado;
+      const previo = this.hojaFrames[this.hojaFrameActual - 1];
+      if (!previo || previo.estado !== f.estado) return null;
+      const octx = this.hojaCanvas?.getContext('2d');
+      return octx ? octx.getImageData(previo.rect.x, previo.rect.y, previo.rect.w, previo.rect.h).data : null;
+    }
+    const f = this.frames[this.corriente];
+    const idx = this.frames.findIndex((x) => x.estado === f.estado && x.indice === f.indice - 1);
+    return idx >= 0 ? this.frames[idx].datos : null;
+  }
+
   private refrescarListaFrames(): void {
     const cont = $<HTMLDivElement>('listaFrames');
     cont.innerHTML = '';
@@ -296,17 +453,13 @@ class Artista {
       mini.className = 'mini';
       mini.width = 32;
       mini.height = 32;
-      if (idx === this.corriente) mini.classList.add('activo');
+      if (this.modo === 'libre' && idx === this.corriente) mini.classList.add('activo');
       mini.title = `${f.estado}_${f.indice}`;
       mini.addEventListener('click', () => this.elegirFrame(idx));
       const ctx = mini.getContext('2d');
       if (ctx) {
-        const off = document.createElement('canvas');
-        off.width = 32;
-        off.height = 32;
-        off.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(f.datos), 32, 32), 0, 0);
         ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(off, 0, 0);
+        ctx.drawImage(canvasDeDatos(f.datos), 0, 0);
       }
       cont.appendChild(mini);
     }
@@ -316,6 +469,7 @@ class Artista {
     $<HTMLSelectElement>('selGenero').value = this.genero;
     this.refrescarDibujo();
     this.refrescarListaFrames();
+    if (this.hojaCanvas) this.listarFramesHoja();
     this.guardarDiferido();
   }
 
@@ -323,11 +477,12 @@ class Artista {
     window.clearTimeout(this.timerGuardar);
     this.timerGuardar = window.setTimeout(() => {
       try {
-        const s: Sesiones = {
+        const s: Sesion = {
           frames: this.frames.map((f) => ({ estado: f.estado, indice: f.indice, datos: Array.from(f.datos) })),
           corriente: this.corriente,
           clase: this.clase,
           genero: this.genero,
+          hojaEdiciones: [...this.modificados.entries()].map(([clave, datos]) => ({ clave, datos: Array.from(datos) })),
         };
         localStorage.setItem(CLAVE_ALMACEN, JSON.stringify(s));
       } catch (e) {
@@ -337,50 +492,51 @@ class Artista {
   }
 
   private async exportarFrame(): Promise<void> {
-    const f = this.frames[this.corriente];
-    if (!f) return;
-    const blob = await this.pngBlob(f.datos);
-    if (!blob) return;
-    descargar(blob, `frame_${this.clase}_${this.genero}_${f.estado}_${f.indice}.png`);
+    const modoHoja = this.modo === 'hoja' && this.hojaFrameActual >= 0;
+    const datos = this.lienzo.clonar();
+    const nombre = modoHoja ? `${this.hojaClase}_${this.hojaFrames[this.hojaFrameActual].estado}_${this.hojaFrames[this.hojaFrameActual].indice}.png`
+      : `frame_${this.clase}_${this.genero}_${this.frames[this.corriente].estado}_${this.frames[this.corriente].indice}.png`;
+    const off = canvasDeDatos(datos);
+    await new Promise<void>((ok) => off.toBlob((b) => { if (b) descargar(b, nombre); ok(); }, 'image/png'));
   }
 
   private exportarHoja(): void {
     const ids = this.frames.map((f) => ({ estado: f.estado, indice: f.indice }));
     const plan = planificarHoja(ids);
-    const ancho = Math.max(plan.ancho, 32);
-    const alto = Math.max(plan.alto, 32);
     const off = document.createElement('canvas');
-    off.width = ancho;
-    off.height = alto;
+    off.width = Math.max(plan.ancho, 32);
+    off.height = Math.max(plan.alto, 32);
     const octx = off.getContext('2d');
     if (!octx) return;
     for (const fila of plan.filas) {
       fila.celdas.forEach((celda, i) => {
         const f = this.frames.find((x) => x.estado === fila.estado && x.indice === i);
         if (!f) return;
-        const tmp = document.createElement('canvas');
-        tmp.width = 32;
-        tmp.height = 32;
-        tmp.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(f.datos), 32, 32), 0, 0);
-        octx.drawImage(tmp, celda.x, celda.y);
+        octx.drawImage(canvasDeDatos(f.datos), celda.x, celda.y);
       });
     }
     const categoria = this.genero === 'f' ? 'jugadoras' : 'jugadores';
-    const frag = { [categoria]: { [this.clase]: fragmentoMapeo(plan, { imagen: $<HTMLSelectElement>('selGenero').selectedOptions[0].text }) } };
+    const imagen = $<HTMLSelectElement>('selGenero').selectedOptions[0].text;
+    const frag = { [categoria]: { [this.clase]: fragmentoMapeo(plan, { imagen }) } };
     $<HTMLPreElement>('mapeoOut').textContent = JSON.stringify(frag, null, 1);
     off.toBlob((b) => { if (b) descargar(b, `hoja_${this.clase}_${this.genero}_v2.png`); });
-    const blobJson = new Blob([JSON.stringify(frag, null, 1)], { type: 'application/json' });
-    descargar(blobJson, `mapeo_${this.clase}_${this.genero}_v2.json`);
+    descargar(new Blob([JSON.stringify(frag, null, 1)], { type: 'application/json' }), `mapeo_${this.clase}_${this.genero}_v2.json`);
   }
 
-  private async pngBlob(datos: Uint8ClampedArray): Promise<Blob | null> {
+  private exportarHojaEditada(): void {
+    if (!this.hojaCanvas) { $<HTMLDivElement>('status').textContent = 'abre primero una hoja del juego'; return; }
     const off = document.createElement('canvas');
-    off.width = 32;
-    off.height = 32;
+    off.width = this.hojaCanvas.width;
+    off.height = this.hojaCanvas.height;
     const octx = off.getContext('2d');
-    if (!octx) return null;
-    octx.putImageData(new ImageData(new Uint8ClampedArray(datos), 32, 32), 0, 0);
-    return await new Promise<Blob | null>((ok) => off.toBlob(ok, 'image/png'));
+    if (!octx) return;
+    octx.drawImage(this.hojaCanvas, 0, 0);
+    for (const f of this.hojaFrames) {
+      const editado = this.modificados.get(`${this.hojaClase}@${f.estado}_${f.indice}`);
+      if (!editado) continue;
+      octx.drawImage(canvasDeDatos(editado, f.rect.w, f.rect.h), f.rect.x, f.rect.y);
+    }
+    off.toBlob((b) => { if (b) descargar(b, `${this.hojaNombre}_editada.png`); });
   }
 
   private importar(file: File | null): void {
@@ -395,10 +551,12 @@ class Artista {
         const octx = off.getContext('2d');
         if (!octx) return;
         octx.drawImage(img, 0, 0, 32, 32);
-        this.lienzo.cargar(octx.getImageData(0, 0, 32, 32).data);
-        this.volcarAlFrame();
-        this.refrescarDibujo();
-        this.guardarDiferido();
+        this.modo = 'libre';
+        this.frames.push({ estado: 'importado', indice: this.frames.length, datos: octx.getImageData(0, 0, 32, 32).data });
+        this.corriente = this.frames.length - 1;
+        this.lienzo.cargar(this.frames[this.corriente].datos);
+        this.lienzo.vaciarHistorial();
+        this.refrescar();
       };
       img.src = reader.result as string;
     };

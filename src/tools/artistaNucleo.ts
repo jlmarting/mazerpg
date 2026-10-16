@@ -232,3 +232,39 @@ export function fragmentoMapeo(plan: PlanHoja, opciones: { imagen: string }): Fr
   }
   return frag;
 }
+
+/** Frame de una hoja mapeada en `sprites.json`: estado, índice y rect en la hoja. */
+export interface FrameHoja {
+  estado: string;
+  indice: number;
+  rect: { x: number; y: number; w: number; h: number; imagen: string };
+}
+
+/**
+ * Lista los frames mapeados de una clase (`categorias.jugadores`/`jugadoras` en
+ * `SpriteConfig.mapeo`). Solo estados canónicos (los auxiliares tipo `normal` se
+ * filtran). Datos malformados se descartan sin lanzar; orden canónico determinista.
+ */
+export function framesDeClase(mapeo: unknown, categoria: string, clase: string): FrameHoja[] {
+  const fuera: FrameHoja[] = [];
+  if (typeof mapeo !== 'object' || mapeo === null) return fuera;
+  const categorias = mapeo as Record<string, unknown>;
+  const clases = categorias[categoria];
+  if (typeof clases !== 'object' || clases === null) return fuera;
+  const estados = (clases as Record<string, unknown>)[clase];
+  if (typeof estados !== 'object' || estados === null) return fuera;
+  for (const [estado, info] of Object.entries(estados as Record<string, unknown>)) {
+    if (!ESTADOS_CANONICOS.includes(estado)) continue;
+    const doc = info as { puntos?: unknown; imagen?: unknown };
+    if (!Array.isArray(doc.puntos)) continue;
+    const imagen = typeof doc.imagen === 'string' ? doc.imagen : '';
+    doc.puntos.forEach((p, i) => {
+      const r = p as Record<string, unknown>;
+      if (typeof r.x !== 'number' || typeof r.y !== 'number' || typeof r.w !== 'number' || typeof r.h !== 'number') return;
+      fuera.push({ estado, indice: i, rect: { x: r.x, y: r.y, w: r.w, h: r.h, imagen } });
+    });
+  }
+  fuera.sort((a, b) =>
+    ESTADOS_CANONICOS.indexOf(a.estado) - ESTADOS_CANONICOS.indexOf(b.estado) || a.indice - b.indice);
+  return fuera;
+}

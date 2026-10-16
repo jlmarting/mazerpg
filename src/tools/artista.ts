@@ -1,4 +1,4 @@
-import { Lienzo, paletaProyecto, planificarHoja, fragmentoMapeo, framesDeClase, ESTADOS_CANONICOS, type IdFrame, type FrameHoja } from './artistaNucleo';
+import { Lienzo, paletaProyecto, planificarHoja, fragmentoMapeo, framesDeClase, ajustarPunto, bboxDeHoja, ESTADOS_CANONICOS, type IdFrame, type FrameHoja } from './artistaNucleo';
 import { SpriteConfig } from '../core/SpriteConfig';
 
 /**
@@ -11,6 +11,7 @@ import { SpriteConfig } from '../core/SpriteConfig';
 
 type Herramienta = 'lapiz' | 'borrador' | 'cuentagotas';
 type Modo = 'libre' | 'hoja';
+type MapeoSprite = typeof SpriteConfig.mapeo;
 
 interface FrameGuardado extends IdFrame {
   datos: number[];
@@ -72,7 +73,19 @@ class Artista {
   private hojaFrameActual = -1;
   private modificados = new Map<string, Uint8ClampedArray>();
 
+  /** Copia editable del mapeo real: los ajustes de rects se escriben aquí y se descargan. */
+  private mapeoAjustado = structuredClone(SpriteConfig.mapeo);
+  private zoomHoja = 2;
+  private arrastre: {
+    accion: 'mover' | 'redim';
+    bordes: string[];
+    ox: number; oy: number;
+    x0: number; y0: number; w0: number; h0: number;
+    x: number; y: number; w: number; h: number;
+  } | null = null;
+
   private readonly canvas = $<HTMLCanvasElement>('editorCanvas');
+  private readonly hojaView = $<HTMLCanvasElement>('hojaView');
   private readonly zoom = 16;
   private pintando = false;
   private timerGuardar = 0;
@@ -185,6 +198,12 @@ class Artista {
     $('btnFramesLibres').addEventListener('click', () => this.setModo('libre'));
     $('btnExportarHojaEditada').addEventListener('click', () => this.exportarHojaEditada());
     $('btnCargarEnLibres').addEventListener('click', () => this.copiarAFrameLibre());
+    $<HTMLSelectElement>('selZoomHoja').addEventListener('change', (e) => { this.zoomHoja = Number((e.target as HTMLSelectElement).value); this.dibujarVistaHoja(); });
+    $('btnDescargarConfig').addEventListener('click', () => this.descargarConfig());
+    this.hojaView.addEventListener('pointerdown', (e) => this.hojaPointer(e, 'down'));
+    this.hojaView.addEventListener('pointermove', (e) => this.hojaPointer(e, 'move'));
+    window.addEventListener('pointerup', () => { if (this.arrastre) this.hojaCommit(); });
+    window.addEventListener('keydown', (e) => this.hojaTecla(e));
 
     const c = this.canvas;
     c.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -298,6 +317,7 @@ class Artista {
       this.hojaClase = clases.includes(this.hojaClase) ? this.hojaClase : (clases[0] ?? this.hojaClase);
       selClase.value = this.hojaClase;
       this.listarFramesHoja();
+      this.dibujarVistaHoja();
       $<HTMLDivElement>('status').textContent = `hoja abierta: ${img.naturalWidth}×${img.naturalHeight}`;
     } catch (e) {
       console.error('Artista: fallo abriendo la hoja', e);
@@ -307,7 +327,7 @@ class Artista {
   }
 
   private listarFramesHoja(): void {
-    this.hojaFrames = framesDeClase(SpriteConfig.mapeo, this.hojaCategoria, this.hojaClase);
+    this.hojaFrames = framesDeClase(this.mapeoAjustado, this.hojaCategoria, this.hojaClase);
     const cont = $<HTMLDivElement>('listaFramesHoja');
     cont.innerHTML = '';
     this.hojaFrames.forEach((f, i) => {
@@ -470,6 +490,7 @@ class Artista {
     $<HTMLDivElement>('status').textContent = `${this.contextoActual()} — ${this.modo === 'hoja' ? 'editando hoja del juego' : 'frames libres'}`;
     this.refrescarDibujo();
     this.refrescarListaFrames();
+    if (this.hojaCanvas) this.dibujarVistaHoja();
     if (this.hojaCanvas) this.listarFramesHoja();
     this.guardarDiferido();
   }
@@ -538,6 +559,133 @@ class Artista {
       octx.drawImage(canvasDeDatos(editado, f.rect.w, f.rect.h), f.rect.x, f.rect.y);
     }
     off.toBlob((b) => { if (b) descargar(b, `${this.hojaNombre}_editada.png`); });
+  }
+
+  /** Dibuja la vista de hoja (imagen escalada + rejilla + rects; en amarillo el activo, preview durante el arrastre). */
+  private dibujarVistaHoja(): void {
+    if (!this.hojaCanvas) return;
+    const caja = bboxDeHoja(this.mapeoAjustado, this.hojaCategoria);
+    const ancho = Math.max(caja.ancho, 32);
+    const alto = Math.max(caja.alto, 32);
+    this.hojaView.width = ancho * this.zoomHoja;
+    this.hojaView.height = alto * this.zoomHoja;
+    const ctx = this.hojaView.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, this.hojaView.width, this.hojaView.height);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.hojaCanvas, 0, 0, ancho, alto, 0, 0, this.hojaView.width, this.hojaView.height);
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    for (let x = 0; x <= ancho; x += 32) { ctx.beginPath(); ctx.moveTo(x * this.zoomHoja + 0.5, 0); ctx.lineTo(x * this.zoomHoja + 0.5, this.hojaView.height); ctx.stroke(); }
+    for (let y = 0; y <= alto; y += 32) { ctx.beginPath(); ctx.moveTo(0, y * this.zoomHoja + 0.5); ctx.lineTo(this.hojaView.width, y * this.zoomHoja + 0.5); ctx.stroke(); }
+    this.hojaFrames.forEach((f, i) => {
+      const activo = i === this.hojaFrameActual;
+      const r = activo && this.arrastre ? this.arrastre : f.rect;
+      ctx.strokeStyle = activo ? '#ffff00' : '#00c8ff';
+      ctx.lineWidth = activo ? 3 : 1.5;
+      ctx.strokeRect(r.x * this.zoomHoja + 0.5, r.y * this.zoomHoja + 0.5, r.w * this.zoomHoja, r.h * this.zoomHoja);
+      if (activo) {
+        $<HTMLDivElement>('ajusteOut').textContent = `${f.estado}_${f.indice} → (x=${r.x}, y=${r.y}, ${r.w}×${r.h})`;
+      }
+    });
+  }
+
+  /** Punto de hoja bajo el puntero (coords de hoja). */
+  private puntoHoja(e: PointerEvent): { x: number; y: number } {
+    const r = this.hojaView.getBoundingClientRect();
+    return {
+      x: Math.round((e.clientX - r.left) / r.width * this.hojaView.width / this.zoomHoja),
+      y: Math.round((e.clientY - r.top) / r.height * this.hojaView.height / this.zoomHoja),
+    };
+  }
+
+  private hojaPointer(e: PointerEvent, fase: 'down' | 'move'): void {
+    if (!this.hojaCanvas || this.hojaFrames.length === 0) return;
+    const p = this.puntoHoja(e);
+    const tol = 6 / this.zoomHoja;
+    if (fase === 'down') {
+      const activo = this.hojaFrames[this.hojaFrameActual];
+      let dentro: number = activo && p.x >= activo.rect.x - tol && p.x <= activo.rect.x + activo.rect.w + tol && p.y >= activo.rect.y - tol && p.y <= activo.rect.y + activo.rect.h + tol
+        ? this.hojaFrameActual
+        : this.hojaFrames.findIndex((f) => p.x >= f.rect.x && p.x < f.rect.x + f.rect.w + tol && p.y >= f.rect.y && p.y < f.rect.y + f.rect.h + tol);
+      if (dentro === -1) {
+        // clic a secas: seleccionar el rect que contenga el punto (sin tolerancia extra)
+        dentro = this.hojaFrames.findIndex((f) => p.x >= f.rect.x && p.x < f.rect.x + f.rect.w && p.y >= f.rect.y && p.y < f.rect.y + f.rect.h);
+        if (dentro === -1) { $<HTMLDivElement>('ajusteOut').textContent = ''; return; }
+        this.elegirFrameHoja(dentro);
+        return;
+      }
+      if (dentro !== this.hojaFrameActual) this.elegirFrameHoja(dentro);
+      const r = this.hojaFrames[this.hojaFrameActual].rect;
+      const enW = Math.abs(p.x - r.x) <= tol, enE = Math.abs(p.x - (r.x + r.w)) <= tol;
+      const enN = Math.abs(p.y - r.y) <= tol, enS = Math.abs(p.y - (r.y + r.h)) <= tol;
+      const interior = p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h;
+      const bordes: string[] = [];
+      if (enN) bordes.push('n'); if (enS) bordes.push('s'); if (enW) bordes.push('o'); if (enE) bordes.push('e');
+      if (bordes.length === 0 && !interior) return;
+      this.arrastre = {
+        accion: bordes.length > 0 ? 'redim' : 'mover', bordes,
+        ox: p.x, oy: p.y,
+        x0: r.x, y0: r.y, w0: r.w, h0: r.h,
+        x: r.x, y: r.y, w: r.w, h: r.h,
+      };
+      this.dibujarVistaHoja();
+      return;
+    }
+    if (!this.arrastre) return;
+    const a = this.arrastre;
+    if (a.accion === 'mover') {
+      a.x = Math.max(0, a.x0 + (p.x - a.ox));
+      a.y = Math.max(0, a.y0 + (p.y - a.oy));
+    } else {
+      let x = a.x0, y = a.y0, w = a.w0, h = a.h0;
+      if (a.bordes.includes('e')) w = Math.max(8, Math.round((p.x - a.x0)));
+      if (a.bordes.includes('s')) h = Math.max(8, Math.round((p.y - a.y0)));
+      if (a.bordes.includes('o')) { x = Math.max(0, Math.round(p.x)); w = Math.max(8, Math.round(a.x0 + a.w0 - Math.min(p.x, a.x0 + a.w0 - 8))); }
+      if (a.bordes.includes('n')) { y = Math.max(0, Math.round(p.y)); h = Math.max(8, Math.round(a.y0 + a.h0 - Math.min(p.y, a.y0 + a.h0 - 8))); }
+      a.x = x; a.y = y; a.w = w; a.h = h;
+    }
+    this.dibujarVistaHoja();
+  }
+
+  /** Confirma el rect pendiente en el mapeo ajustado (copia inmutable) y re-slicea las miniaturas. */
+  private hojaCommit(): void {
+    const a = this.arrastre;
+    this.arrastre = null;
+    const f = this.hojaFrames[this.hojaFrameActual];
+    if (!a || !f) {
+      this.dibujarVistaHoja();
+      return;
+    }
+    if (a.x === f.rect.x && a.y === f.rect.y && a.w === f.rect.w && a.h === f.rect.h) {
+      this.dibujarVistaHoja();
+      return;
+    }
+    this.mapeoAjustado = ajustarPunto(this.mapeoAjustado, this.hojaCategoria, this.hojaClase, f.estado, f.indice, { x: Math.round(a.x), y: Math.round(a.y), w: Math.round(a.w), h: Math.round(a.h) }) as unknown as MapeoSprite;
+    this.listarFramesHoja();
+    this.refrescarDibujo();
+    this.dibujarVistaHoja();
+    $<HTMLDivElement>('ajusteOut').textContent = `OK ${f.estado}_${f.indice} → (x=${Math.round(a.x)}, y=${Math.round(a.y)}, ${Math.round(a.w)}×${Math.round(a.h)})`;
+  }
+
+  private hojaTecla(e: KeyboardEvent): void {
+    if (this.modo !== 'hoja' || this.hojaFrameActual < 0 || this.arrastre) return;
+    const paso = e.shiftKey ? 8 : 1;
+    const d: Record<string, [number, number]> = { ArrowUp: [0, -paso], ArrowDown: [0, paso], ArrowLeft: [-paso, 0], ArrowRight: [paso, 0] };
+    const delta = d[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    const f = this.hojaFrames[this.hojaFrameActual];
+    if (!f) return;
+    this.mapeoAjustado = ajustarPunto(this.mapeoAjustado, this.hojaCategoria, this.hojaClase, f.estado, f.indice, { x: f.rect.x + delta[0], y: f.rect.y + delta[1], w: f.rect.w, h: f.rect.h }) as unknown as MapeoSprite;
+    this.listarFramesHoja();
+    this.refrescarDibujo();
+    this.dibujarVistaHoja();
+  }
+
+  private descargarConfig(): void {
+    const doc = { recursos: SpriteConfig.recursos, mapeo: this.mapeoAjustado };
+    descargar(new Blob([JSON.stringify(doc, null, 1)], { type: 'application/json' }), 'sprites.json');
+    $<HTMLDivElement>('ajusteOut').textContent = 'sprites.json descargado (sustituye src/config/sprites.json si te vale)';
   }
 
   private importar(file: File | null): void {

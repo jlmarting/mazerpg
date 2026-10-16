@@ -4,6 +4,8 @@ import {
   planificarHoja,
   fragmentoMapeo,
   framesDeClase,
+  ajustarPunto,
+  bboxDeHoja,
   ESTADOS_CANONICOS,
   ANCHO_FRAME,
   ALTO_FRAME,
@@ -171,6 +173,33 @@ function idsDe(estados: [string, number][]): IdFrame[] {
     jugadores: { rata: { idle: { puntos: [{ x: 'a' as unknown as number, y: 0, w: 32, h: 32 }], imagen: 'players.png' } } },
   };
   assert(framesDeClase(caos, 'jugadores', 'rata').length === 0, 'punto malformado se descarta sin lanzar');
+}
+
+// ---------- ajuste de rects que escribe en el config ----------
+type Json = Record<string, any>;
+{
+  const mapeo: Record<string, unknown> = {
+    jugadores: {
+      explorador: {
+        idle: { puntos: [{ x: 0, y: 160, w: 32, h: 32 }, { x: 96, y: 160, w: 32, h: 32 }], imagen: 'players.png' },
+        walking: { puntos: [{ x: 0, y: 192, w: 32, h: 32 }], imagen: 'players.png' },
+      },
+    },
+  };
+  const ajustado = ajustarPunto(mapeo, 'jugadores', 'explorador', 'idle', 1, { x: 97, y: 160, w: 32, h: 30 }) as Json;
+  assert(ajustado.jugadores.explorador.idle.puntos[1].x === 97 && ajustado.jugadores.explorador.idle.puntos[1].h === 30, 'ajustarPunto reescribe solo el punto objetivo');
+  assert(ajustado.jugadores.explorador.idle.puntos[0].x === 0, 'los demás puntos intactos');
+  const antes: Json = mapeo as Json;
+  assert(antes.jugadores.explorador.idle.puntos[1].x === 96, 'el mapeo original queda intocable (copia inmutable)');
+  const intacto = ajustarPunto(mapeo, 'jugadores', 'explorador', 'idle', 9, { x: 1, y: 1, w: 32, h: 32 }) as Json;
+  assert(intacto.jugadores.explorador.idle.puntos.length === 2, 'índice fuera de rango no añade nada');
+  const invalido = ajustarPunto(mapeo, 'jugadores', 'explorador', 'idle', 0, { x: -1, y: 1.5, w: 32, h: 32 }) as Json;
+  assert(invalido.jugadores.explorador.idle.puntos[0].x === 0, 'rect inválido (negativo/decimal) rechazado');
+  assert(ajustarPunto(null, 'jugadores', 'x', 'idle', 0, { x: 0, y: 0, w: 32, h: 32 }) === null, 'mapeo basura → null sin lanzar');
+
+  const caja = bboxDeHoja(mapeo, 'jugadores');
+  assert(caja.ancho === 128 && caja.alto === 224, 'bbox = max(x+w) y max(y+h) de la categoría');
+  assert(bboxDeHoja(null, 'jugadores').ancho === 0, 'bbox con basura → 0 sin lanzar');
 }
 
 console.log(`\n${ok}/${total} aserciones en verde`);

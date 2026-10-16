@@ -82,6 +82,18 @@
             </div>
         </div>
         <div class="grupo">
+            <h2>Ajuste de rects (afecta al config)</h2>
+            <div class="fila">
+                <select id="selZoomHoja"><option value="1">×1</option><option value="2" selected>×2</option><option value="4">×4</option></select>
+                <button id="btnDescargarConfig">⬇ sprites.json ajustado</button>
+            </div>
+            <div style="font-size:11px;color:#888;margin-top:6px">arrastra dentro del rect para mover · agarra un borde para redimensionar · flechas ajustan 1px (Shift = 8px)</div>
+            <div id="hojaWrap" style="overflow:auto;max-height:420px;margin-top:8px;border:1px solid #333">
+                <canvas id="hojaView"></canvas>
+            </div>
+            <div id="ajusteOut" style="font-size:11px;color:#0f0;font-family:monospace;margin-top:6px;min-height:14px"></div>
+        </div>
+        <div class="grupo">
             <h2>Import / export</h2>
             <div class="fila">
                 <input type="file" id="fileImport" accept="image/png">

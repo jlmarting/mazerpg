@@ -268,3 +268,63 @@ export function framesDeClase(mapeo: unknown, categoria: string, clase: string):
     ESTADOS_CANONICOS.indexOf(a.estado) - ESTADOS_CANONICOS.indexOf(b.estado) || a.indice - b.indice);
   return fuera;
 }
+
+/** Rect de hoja sin metadatos (para ajustes visuales de mapeo). */
+export interface RectHoja {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Reescribe un punto del mapeo (`mapeo[categoria][clase][estado].puntos[i]`)
+ * devolviendo una copia inmutable; el original queda intacto. Rect inválido
+ * (no entero, w/h ≤ 0 o coordenada negativa) o ruta ausente → mapeo sin cambios.
+ * Devuelve null si el mapeo no es objeto (sin lanzar).
+ */
+export function ajustarPunto(mapeo: unknown, categoria: string, clase: string, estado: string, indice: number, rect: RectHoja): unknown {
+  if (typeof mapeo !== 'object' || mapeo === null) return null;
+  const valido = Number.isInteger(rect.x) && Number.isInteger(rect.y) && Number.isInteger(rect.w) && Number.isInteger(rect.h)
+    && rect.w > 0 && rect.h > 0 && rect.x >= 0 && rect.y >= 0;
+  if (!valido) return mapeo;
+  const copia = structuredClone(mapeo as Record<string, unknown>);
+  let doc: unknown = copia[categoria];
+  if (typeof doc !== 'object' || doc === null) return copia;
+  doc = (doc as Record<string, unknown>)[clase];
+  if (typeof doc !== 'object' || doc === null) return copia;
+  doc = (doc as Record<string, unknown>)[estado];
+  if (typeof doc !== 'object' || doc === null) return copia;
+  const puntos = (doc as Record<string, unknown>).puntos;
+  if (!Array.isArray(puntos) || indice < 0 || indice >= puntos.length) return copia;
+  const p = puntos[indice] as Record<string, unknown>;
+  if (typeof p.x !== 'number' || typeof p.y !== 'number' || typeof p.w !== 'number' || typeof p.h !== 'number') return copia;
+  p.x = rect.x;
+  p.y = rect.y;
+  p.w = rect.w;
+  p.h = rect.h;
+  return copia;
+}
+
+/** Dimensiones del lienzo de vista de hoja: max(x+w) y max(y+h) sobre toda la categoría. */
+export function bboxDeHoja(mapeo: unknown, categoria: string): { ancho: number; alto: number } {
+  let ancho = 0;
+  let alto = 0;
+  if (typeof mapeo !== 'object' || mapeo === null) return { ancho, alto };
+  const clases = (mapeo as Record<string, unknown>)[categoria];
+  if (typeof clases !== 'object' || clases === null) return { ancho, alto };
+  for (const estados of Object.values(clases as Record<string, unknown>)) {
+    if (typeof estados !== 'object' || estados === null) continue;
+    for (const info of Object.values(estados as Record<string, unknown>)) {
+      const puntos = (info as Record<string, unknown>)?.puntos;
+      if (!Array.isArray(puntos)) continue;
+      for (const p of puntos) {
+        const r = p as Record<string, unknown>;
+        if (typeof r.x !== 'number' || typeof r.y !== 'number' || typeof r.w !== 'number' || typeof r.h !== 'number') continue;
+        if (r.x + r.w > ancho) ancho = r.x + r.w;
+        if (r.y + r.h > alto) alto = r.y + r.h;
+      }
+    }
+  }
+  return { ancho, alto };
+}

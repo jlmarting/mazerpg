@@ -54,7 +54,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: './index.html',
-        structor: './structor.html'
+        structor: './structor.html',
+        artista: './artista.html'
       }
     }
   }

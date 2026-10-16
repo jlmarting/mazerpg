@@ -219,6 +219,38 @@ async function main() {
     })()`);
     ok1(rects24 > 10, `miniaturas re-sliceadas tras el ajuste (${rects24} minis)`);
 
+    // --- capas y selección (T2.5) sobre un frame libre ---
+    await evaluar(cdp, sessionId, `document.getElementById('btnCargarEnLibres').click()`);
+    await esperar(cdp, sessionId, `document.querySelectorAll('#listaCapas > div').length === 1`, 4000, 'frame libre con capa base');
+    ok1(true, 'frame libre con capa base (1)');
+    const marca = await evaluar(cdp, sessionId, `(async () => {
+      const c = document.getElementById('editorCanvas');
+      const r = c.getBoundingClientRect();
+      const ev = (x, y, tipo) => c.dispatchEvent(new PointerEvent(tipo, { clientX: r.left + x * r.width / 32, clientY: r.top + y * r.height / 32, button: 0, bubbles: true }));
+      document.getElementById('btnSeleccion').click();
+      ev(10, 10, 'pointerdown'); ev(15, 15, 'pointermove'); window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+      return document.getElementById('status').textContent;
+    })()`);
+    /selección \(10, 10, 6×6\)/.test(marca) ? pase(`marquee de selección (${marca.trim()})`) : pana('marquee de selección', marca);
+    await evaluar(cdp, sessionId, `document.getElementById('btnSeleccionACapa').click()`);
+    const capas2 = await evaluar(cdp, sessionId, `document.querySelectorAll('#listaCapas > div').length`);
+    ok1(capas2 === 2, `selección → capa nueva (capas: ${capas2})`);
+    const arrastrada = await evaluar(cdp, sessionId, `(async () => {
+      const c = document.getElementById('editorCanvas');
+      const r = c.getBoundingClientRect();
+      const ev = (x, y, tipo) => c.dispatchEvent(new PointerEvent(tipo, { clientX: r.left + x * r.width / 32, clientY: r.top + y * r.height / 32, button: 0, bubbles: true }));
+      ev(12, 12, 'pointerdown'); ev(14, 14, 'pointermove'); window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+      const s1 = document.getElementById('status').textContent;
+      ev(13, 13, 'pointerdown'); ev(10, 8, 'pointermove'); ev(9, 7, 'pointermove');
+      const s2 = document.getElementById('status').textContent;
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+      return JSON.stringify({ s1, s2, s3: document.getElementById('status').textContent, herramienta: document.getElementById('btnSeleccion').className });
+    })()`);
+    /selección movida/.test(arrastrada) ? pase(`traslado de selección arrastrando (${arrastrada.trim().slice(0, 52)}…)`) : pana('traslado de selección', arrastrada);
+    await evaluar(cdp, sessionId, `document.getElementById('btnAplanar').click()`);
+    const capas1 = await evaluar(cdp, sessionId, `document.querySelectorAll('#listaCapas > div').length`);
+    ok1(capas1 === 1, `aplanar compone las capas en el orden actual (capas: ${capas1})`);
+
     console.log(fallos === 0 ? `[smoke_artista] ${pases}/${pases} en verde` : `[smoke_artista] ${fallos} fallos`);
   } finally {
     try { process.kill(-preview.pid); } catch {}

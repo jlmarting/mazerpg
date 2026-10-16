@@ -72,26 +72,40 @@ function enRango(x: number, y: number): boolean {
  * `pintar`/`borrar` solo aceptan la paleta de proyecto; fuera de rango rechazan
  * sin romper. Toda operación es deshable/rehable.
  */
+/** Capa del lienzo: buffer 32×32 RGBA + nombre + visibilidad (paper-doll en editor). */
+export interface Capa {
+  nombre: string;
+  visible: boolean;
+  datos: Uint8ClampedArray<ArrayBufferLike>;
+}
+
 export class Lienzo {
-  private datos: Uint8ClampedArray<ArrayBufferLike> = new Uint8ClampedArray(ANCHO_FRAME * ALTO_FRAME * 4);
-  private readonly deshacerPila: Uint8ClampedArray<ArrayBufferLike>[] = [];
-  private readonly rehacerPila: Uint8ClampedArray<ArrayBufferLike>[] = [];
+  private capas: Capa[] = [{ nombre: 'base', visible: true, datos: new Uint8ClampedArray(ANCHO_FRAME * ALTO_FRAME * 4) }];
+  private capaActiva = 0;
+  private readonly deshacerPila: { capas: Capa[]; activa: number }[] = [];
+  private readonly rehacerPila: { capas: Capa[]; activa: number }[] = [];
 
   private snapshotPrevio(): void {
-    this.deshacerPila.push(this.clonar());
+    this.deshacerPila.push({ capas: this.capas.map((c) => ({ ...c, datos: new Uint8ClampedArray(c.datos) })), activa: this.capaActiva });
     if (this.deshacerPila.length > MAX_HISTORIAL) this.deshacerPila.shift();
     this.rehacerPila.length = 0;
   }
 
   private escribir(x: number, y: number, rgba: [number, number, number, number]): void {
+    const capa = this.capas[this.capaActiva];
     const k = (y * ANCHO_FRAME + x) * 4;
-    this.datos[k] = rgba[0];
-    this.datos[k + 1] = rgba[1];
-    this.datos[k + 2] = rgba[2];
-    this.datos[k + 3] = rgba[3];
+    capa.datos[k] = rgba[0];
+    capa.datos[k + 1] = rgba[1];
+    capa.datos[k + 2] = rgba[2];
+    capa.datos[k + 3] = rgba[3];
   }
 
-  /** Pinta un pixel con un tono de la paleta de proyecto. Fuera de paleta/rango → false. */
+  /** Paleta de proyecto expuesta para la UI (botones de tono). */
+  tonosPaleta(): string[] {
+    return paletaProyecto();
+  }
+
+  /** Pinta un pixel en la capa activa. Fuera de paleta/rango → false. */
   pintar(x: number, y: number, hex: string, simetria = false): boolean {
     if (!enRango(x, y) || !perteneceAPaleta(hex)) return false;
     this.snapshotPrevio();
@@ -101,7 +115,7 @@ export class Lienzo {
     return true;
   }
 
-  /** Borra (alpha 0). Fuera de rango → false. */
+  /** Borra (alpha 0) en la capa activa. Fuera de rango → false. */
   borrar(x: number, y: number, simetria = false): boolean {
     if (!enRango(x, y)) return false;
     this.snapshotPrevio();
@@ -110,44 +124,184 @@ export class Lienzo {
     return true;
   }
 
-  /** Hex del pixel o null si es transparente (borrador). */
+  /** Hex del pixel VISIBLE (composición) o null si es transparente. */
   cuentagotas(x: number, y: number): string | null {
     if (!enRango(x, y)) return null;
+    const comp = this.composicion();
     const k = (y * ANCHO_FRAME + x) * 4;
-    if (this.datos[k + 3] === 0) return null;
+    if (comp[k + 3] === 0) return null;
     const hex = (v: number): string => v.toString(16).padStart(2, '0');
-    return `#${hex(this.datos[k])}${hex(this.datos[k + 1])}${hex(this.datos[k + 2])}`;
+    return `#${hex(comp[k])}${hex(comp[k + 1])}${hex(comp[k + 2])}`;
   }
 
-  /** Espeja horizontalmente de extremo a extremo (pixel en x → 31-x). */
+  /** Espeja horizontalmente la capa activa (pixel en x → 31-x). */
   espejar(): void {
     this.snapshotPrevio();
+    const d = this.capas[this.capaActiva].datos;
     for (let y = 0; y < ALTO_FRAME; y++) {
       for (let x = 0; x < ANCHO_FRAME / 2; x++) {
         const a = (y * ANCHO_FRAME + x) * 4;
         const b = (y * ANCHO_FRAME + (ANCHO_FRAME - 1 - x)) * 4;
         for (let c = 0; c < 4; c++) {
-          const temp = this.datos[a + c];
-          this.datos[a + c] = this.datos[b + c];
-          this.datos[b + c] = temp;
+          const temp = d[a + c];
+          d[a + c] = d[b + c];
+          d[b + c] = temp;
         }
       }
     }
   }
 
+  // ---------- capas ----------
+
+  numeroDeCapas(): number {
+    return this.capas.length;
+  }
+
+  capasYActiva(): { capas: Capa[]; activa: number } {
+    return { capas: this.capas.map((c) => ({ ...c, datos: new Uint8ClampedArray(c.datos) })), activa: this.capaActiva };
+  }
+
+  /** Restaura una pila de capas (persistencia / conmutación de frame); sin historial previo. */
+  restaurar(capas: Capa[], activa = 0): void {
+    this.capas = capas.map((c) => ({ nombre: String(c.nombre), visible: !!c.visible, datos: new Uint8ClampedArray(c.datos) }));
+    this.capaActiva = Math.max(0, Math.min(activa, this.capas.length - 1));
+    this.vaciarHistorial();
+  }
+
+  /** Composición visible: capas visibles en orden, el fondo gana por orden y alpha máx. */
+  composicion(): Uint8ClampedArray<ArrayBufferLike> {
+    const out = new Uint8ClampedArray(ANCHO_FRAME * ALTO_FRAME * 4);
+    for (const capa of this.capas) {
+      if (!capa.visible) continue;
+      for (let i = 0; i < out.length; i += 4) {
+        if (capa.datos[i + 3] === 0) continue;
+        out[i] = capa.datos[i];
+        out[i + 1] = capa.datos[i + 1];
+        out[i + 2] = capa.datos[i + 2];
+        out[i + 3] = Math.max(out[i + 3], capa.datos[i + 3]);
+      }
+    }
+    return out;
+  }
+
+  agregarCapa(nombre: string): void {
+    this.snapshotPrevio();
+    this.capas.splice(this.capaActiva + 1, 0, { nombre: nombre || `capa ${this.capas.length}`, visible: true, datos: new Uint8ClampedArray(ANCHO_FRAME * ALTO_FRAME * 4) });
+    this.capaActiva++;
+  }
+
+  cambiarCapa(i: number): void {
+    if (i >= 0 && i < this.capas.length) this.capaActiva = i;
+  }
+
+  /** Sube la capa activa una posición (hacia el frente de composición). */
+  subirCapa(): boolean {
+    if (this.capaActiva >= this.capas.length - 1) return false;
+    this.snapshotPrevio();
+    const [c] = this.capas.splice(this.capaActiva, 1);
+    this.capas.splice(this.capaActiva + 1, 0, c);
+    this.capaActiva++;
+    return true;
+  }
+
+  /** Baja la capa activa una posición (hacia el fondo). */
+  bajarCapa(): boolean {
+    if (this.capaActiva <= 0) return false;
+    this.snapshotPrevio();
+    const [c] = this.capas.splice(this.capaActiva, 1);
+    this.capas.splice(this.capaActiva - 1, 0, c);
+    this.capaActiva--;
+    return true;
+  }
+
+  conmutarVisible(i: number, visible: boolean): void {
+    if (i >= 0 && i < this.capas.length) {
+      this.snapshotPrevio();
+      this.capas[i] = { ...this.capas[i], visible };
+    }
+  }
+
+  /** Colapsa todas las capas en una sola 'compuesta' (conserva la composición). */
+  aplanar(): void {
+    this.snapshotPrevio();
+    const compuesta = this.composicion();
+    this.capas = [{ nombre: 'compuesta', visible: true, datos: compuesta }];
+    this.capaActiva = 0;
+  }
+
+  // ---------- región / selección ----------
+
+  /**
+   * Extrae el rect de la capa activa a una capa nueva justo encima (misma
+   * posición): separa la pieza SIN alterar la composición. La capa nueva queda activa.
+   */
+  extraerCapa(rect: RectHoja, nombre: string): boolean {
+    const { x, y, w, h } = rect;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) return false;
+    if (x < 0 || y < 0 || x + w > ANCHO_FRAME || y + h > ALTO_FRAME) return false;
+    this.snapshotPrevio();
+    const activa = this.capas[this.capaActiva];
+    const nueva: Capa = { nombre: nombre || 'piezas', visible: true, datos: new Uint8ClampedArray(ANCHO_FRAME * ALTO_FRAME * 4) };
+    for (let j = y; j < y + h; j++) {
+      for (let i = x; i < x + w; i++) {
+        const k = (j * ANCHO_FRAME + i) * 4;
+        nueva.datos[k] = activa.datos[k];
+        nueva.datos[k + 1] = activa.datos[k + 1];
+        nueva.datos[k + 2] = activa.datos[k + 2];
+        nueva.datos[k + 3] = activa.datos[k + 3];
+        activa.datos[k] = 0;
+        activa.datos[k + 1] = 0;
+        activa.datos[k + 2] = 0;
+        activa.datos[k + 3] = 0;
+      }
+    }
+    this.capas.splice(this.capaActiva + 1, 0, nueva);
+    this.capaActiva++;
+    return true;
+  }
+
+  /**
+   * Traslada los píxeles del rect de la capa activa (dx, dy); lo que sale del
+   * frame se pierde (sin wrap). Es el commit del arrastrar-selección.
+   */
+  trasladarRegion(rect: RectHoja, dx: number, dy: number): boolean {
+    const { x, y, w, h } = rect;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) return false;
+    if (x < 0 || y < 0 || x + w > ANCHO_FRAME || y + h > ALTO_FRAME) return false;
+    if (dx === 0 && dy === 0) return true;
+    this.snapshotPrevio();
+    const d = this.capas[this.capaActiva].datos;
+    const extraido: number[] = [];
+    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) {
+      const k = (j * ANCHO_FRAME + i) * 4;
+      extraido.push(d[k], d[k + 1], d[k + 2], d[k + 3]);
+      d[k] = 0; d[k + 1] = 0; d[k + 2] = 0; d[k + 3] = 0;
+    }
+    let cursor = 0;
+    for (let j = y + dy; j < y + dy + h; j++) for (let i = x + dx; i < x + dx + w; i++) {
+      if (i < 0 || i >= ANCHO_FRAME || j < 0 || j >= ALTO_FRAME) { cursor += 4; continue; }
+      const k = (j * ANCHO_FRAME + i) * 4;
+      d[k] = extraido[cursor]; d[k + 1] = extraido[cursor + 1]; d[k + 2] = extraido[cursor + 2]; d[k + 3] = extraido[cursor + 3];
+      cursor += 4;
+    }
+    return true;
+  }
+
   deshacer(): boolean {
     const previo = this.deshacerPila.pop();
     if (!previo) return false;
-    this.rehacerPila.push(this.clonar());
-    this.datos = previo;
+    this.rehacerPila.push({ capas: this.capas.map((c) => ({ ...c, datos: new Uint8ClampedArray(c.datos) })), activa: this.capaActiva });
+    this.capas = previo.capas;
+    this.capaActiva = previo.activa;
     return true;
   }
 
   rehacer(): boolean {
     const siguiente = this.rehacerPila.pop();
     if (!siguiente) return false;
-    this.deshacerPila.push(this.clonar());
-    this.datos = siguiente;
+    this.deshacerPila.push({ capas: this.capas.map((c) => ({ ...c, datos: new Uint8ClampedArray(c.datos) })), activa: this.capaActiva });
+    this.capas = siguiente.capas;
+    this.capaActiva = siguiente.activa;
     return true;
   }
 
@@ -157,14 +311,16 @@ export class Lienzo {
     this.rehacerPila.length = 0;
   }
 
+  /** Composición visible de la pila (lo que se renderiza/exporta del frame). */
   clonar(): Uint8ClampedArray<ArrayBufferLike> {
-    return new Uint8ClampedArray(this.datos);
+    return this.composicion();
   }
 
-  /** Carga datos externos (import PNG, sesión guardada). Deshable como operación. */
+  /** Carga datos externos (import PNG, hoja) como única capa 'base'. Deshable. */
   cargar(datos: Uint8ClampedArray<ArrayBufferLike>): void {
     this.snapshotPrevio();
-    this.datos = new Uint8ClampedArray(datos);
+    this.capas = [{ nombre: 'base', visible: true, datos: new Uint8ClampedArray(datos) }];
+    this.capaActiva = 0;
   }
 }
 

@@ -202,4 +202,72 @@ type Json = Record<string, any>;
   assert(bboxDeHoja(null, 'jugadores').ancho === 0, 'bbox con basura → 0 sin lanzar');
 }
 
+// ---------- capas: estructura, extraer a capa nueva, trasladar, orden ----------
+function hexEn(l: Lienzo, x: number, y: number): string | null {
+  return l.cuentagotas(x, y);
+}
+function iguales(a: Uint8ClampedArray, b: Uint8ClampedArray): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+{
+  const l = new Lienzo();
+  assert(l.numeroDeCapas() === 1 && l.capasYActiva().activa === 0, 'lienzo nuevo: una capa base activa');
+  assert(iguales(l.clonar(), new Uint8ClampedArray(32 * 32 * 4)), 'composición inicial vacía');
+
+  // extraer a capa nueva: separa sin cambiar la composición
+  l.pintar(10, 10, '#ff0000' + '' === '#ff0000' ? l.tonosPaleta()[0] : l.tonosPaleta()[0], false);
+  const antes = l.clonar();
+  assert(l.extraerCapa({ x: 9, y: 9, w: 3, h: 3 }, 'trozo'), 'extraerCapa acepta el rect');
+  const capas = l.capasYActiva();
+  assert(capas.capas.length === 2, 'ahora hay dos capas');
+  assert(capas.capas[1].nombre === 'trozo', 'la capa nueva se inserta sobre la activa con su nombre');
+  assert(capas.activa === 1, 'la capa nueva queda activa para seguir editando');
+  assert(hexEn(l, 9, 9) === null || hexEn(l, 9, 9) === l.tonosPaleta()[0], 'el rect trasladado sigue visible en la composición');
+  assert(iguales(l.clonar(), antes), 'extraer a capa nueva NO cambia la composición');
+
+  // trasladar selección: mueve los píxeles de la capa activa
+  const l2 = new Lienzo();
+  const tono = l2.tonosPaleta()[10];
+  l2.pintar(5, 5, tono, false);
+  assert(l2.trasladarRegion({ x: 4, y: 4, w: 3, h: 3 }, 10, 2), 'trasladarRegion acepta el desplazamiento');
+  assert(hexEn(l2, 15, 7) === tono, 'los pies llegan a destino (5→15, 5→7)');
+  assert(hexEn(l2, 5, 5) === null, 'el origen queda vacío');
+
+  // orden de capas cambia la composición (solape)
+  const l3 = new Lienzo();
+  const rojo = l3.tonosPaleta().find((c) => c.startsWith('#ff0000')) ?? l3.tonosPaleta()[0];
+  const azul = l3.tonosPaleta().find((c) => c.startsWith('#1f3a7a')) ?? l3.tonosPaleta()[1];
+  l3.pintar(4, 4, rojo, false);
+  l3.agregarCapa('arriba');
+  l3.pintar(4, 4, azul, false);
+  const azulEncima = hexEn(l3, 4, 4);
+  l3.bajarCapa();
+  const azulDebajo = hexEn(l3, 4, 4);
+  assert(azulEncima === azul && azulDebajo === rojo, 'bajar la capa activa cambia el orden de composición');
+  assert(l3.numeroDeCapas() === 2, 'reordenar no altera el número de capas');
+
+  // visibilidad
+  l3.conmutarVisible(l3.capasYActiva().activa, false);
+  assert(hexEn(l3, 4, 4) === rojo, 'ocultar la capa de abajo reaparece la composición de arriba');
+  assert(l3.numeroDeCapas() === 2, 'ocultar no elimina capas');
+
+  // aplanar
+  const compuesta = l3.clonar();
+  l3.aplanar();
+  assert(l3.numeroDeCapas() === 1, 'aplanar deja una sola capa');
+  assert(iguales(l3.clonar(), compuesta), 'aplanar conserva la composición');
+
+  // undo restaura la estructura de capas
+  const l4 = new Lienzo();
+  const t4 = l4.tonosPaleta()[0];
+  l4.pintar(1, 1, t4, false);
+  l4.extraerCapa({ x: 0, y: 0, w: 3, h: 3 }, 'pieza');
+  assert(l4.numeroDeCapas() === 2, 'tras extraer hay 2 capas');
+  assert(l4.deshacer(), 'la extracción es deshable');
+  assert(l4.numeroDeCapas() === 1, 'deshacer restaura 1 capa');
+  assert(hexEn(l4, 1, 1) === t4, 'deshacer devuelve el pixel a la capa base');
+}
+
 console.log(`\n${ok}/${total} aserciones en verde`);

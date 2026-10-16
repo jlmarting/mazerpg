@@ -171,7 +171,7 @@ class Artista {
       this.corriente = 0;
       this.setModo('libre');
     });
-    $('#fileImport').addEventListener('change', (e) => this.importar((e.target as HTMLInputElement).files?.[0] ?? null));
+    $('fileImport').addEventListener('change', (e) => this.importar((e.target as HTMLInputElement).files?.[0] ?? null));
     $<HTMLSelectElement>('selGenero').addEventListener('change', (e) => {
       this.genero = (e.target as HTMLSelectElement).value;
       this.guardarDiferido();
@@ -240,9 +240,9 @@ class Artista {
   private seguir(e: PointerEvent | MouseEvent): void {
     const celda = this.celdaDe(e);
     const status = $<HTMLDivElement>('status');
-    if (!celda) { status.textContent = '—'; return; }
+    if (!celda) { status.textContent = `${this.contextoActual()} — ${this.modo === 'hoja' ? 'editando hoja del juego' : 'frames libres'}`; return; }
     const hex = this.lienzo.cuentagotas(celda.x, celda.y);
-    status.textContent = `${this.contextoActual()} (${celda.x}, ${celda.y}) ${hex ?? 'transparente'}`;
+    status.textContent = `${this.contextoActual()} · (${celda.x}, ${celda.y}) ${hex ?? 'transparente'}`;
     if (this.pintando) this.aplicar(e as PointerEvent);
   }
 
@@ -467,6 +467,7 @@ class Artista {
 
   private refrescar(): void {
     $<HTMLSelectElement>('selGenero').value = this.genero;
+    $<HTMLDivElement>('status').textContent = `${this.contextoActual()} — ${this.modo === 'hoja' ? 'editando hoja del juego' : 'frames libres'}`;
     this.refrescarDibujo();
     this.refrescarListaFrames();
     if (this.hojaCanvas) this.listarFramesHoja();

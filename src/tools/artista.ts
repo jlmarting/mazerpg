@@ -142,9 +142,10 @@ class Artista {
   }
 
   private rellenarSelectClases(): void {
-    const contenedor = $<HTMLDivElement>('paleta');
+    const contenedor = $<HTMLDivElement>('filaClases');
     const fila = document.createElement('div');
-    fila.className = 'fila';
+    fila.style.display = 'flex';
+    fila.style.gap = '6px';
     for (const clase of CLASES) {
       const b = document.createElement('button');
       b.textContent = clase;
@@ -202,6 +203,7 @@ class Artista {
     $('btnDescargarConfig').addEventListener('click', () => this.descargarConfig());
     this.hojaView.addEventListener('pointerdown', (e) => this.hojaPointer(e, 'down'));
     this.hojaView.addEventListener('pointermove', (e) => this.hojaPointer(e, 'move'));
+    this.wireSplitters();
     window.addEventListener('pointerup', () => { if (this.arrastre) this.hojaCommit(); });
     window.addEventListener('keydown', (e) => this.hojaTecla(e));
 
@@ -561,6 +563,31 @@ class Artista {
     off.toBlob((b) => { if (b) descargar(b, `${this.hojaNombre}_editada.png`); });
   }
 
+  /** Splitters arrastrables: sidebar y reparto lienzo↔hoja. */
+  private wireSplitters(): void {
+    const arrastrar = (split: HTMLElement, base: () => HTMLElement, minimo: number): void => {
+      split.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const x0 = e.clientX;
+        const ancho0 = base().offsetWidth;
+        split.classList.add('activo');
+        const mueve = (ev: PointerEvent): void => {
+          base().style.width = `${Math.max(minimo, ancho0 + ev.clientX - x0)}px`;
+          base().style.flex = `0 0 ${Math.max(minimo, ancho0 + ev.clientX - x0)}px`;
+        };
+        const suelta = (): void => {
+          split.classList.remove('activo');
+          window.removeEventListener('pointermove', mueve);
+          window.removeEventListener('pointerup', suelta);
+        };
+        window.addEventListener('pointermove', mueve);
+        window.addEventListener('pointerup', suelta);
+      });
+    };
+    arrastrar($('splitSide'), () => $<HTMLDivElement>('sidebar'), 220);
+    arrastrar($('splitMain'), () => $<HTMLDivElement>('lienzoZone'), 240);
+  }
+
   /** Dibuja la vista de hoja (imagen escalada + rejilla + rects; en amarillo el activo, preview durante el arrastre). */
   private dibujarVistaHoja(): void {
     if (!this.hojaCanvas) return;
@@ -612,16 +639,18 @@ class Artista {
         dentro = this.hojaFrames.findIndex((f) => p.x >= f.rect.x && p.x < f.rect.x + f.rect.w && p.y >= f.rect.y && p.y < f.rect.y + f.rect.h);
         if (dentro === -1) { $<HTMLDivElement>('ajusteOut').textContent = ''; return; }
         this.elegirFrameHoja(dentro);
-        return;
+      } else if (dentro !== this.hojaFrameActual) {
+        this.elegirFrameHoja(dentro);
       }
-      if (dentro !== this.hojaFrameActual) this.elegirFrameHoja(dentro);
+      // empezar arrastre ya (mover) con el rect recién elegido/activo
       const r = this.hojaFrames[this.hojaFrameActual].rect;
       const enW = Math.abs(p.x - r.x) <= tol, enE = Math.abs(p.x - (r.x + r.w)) <= tol;
       const enN = Math.abs(p.y - r.y) <= tol, enS = Math.abs(p.y - (r.y + r.h)) <= tol;
       const interior = p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h;
       const bordes: string[] = [];
       if (enN) bordes.push('n'); if (enS) bordes.push('s'); if (enW) bordes.push('o'); if (enE) bordes.push('e');
-      if (bordes.length === 0 && !interior) return;
+      if (bordes.length === 0 && !interior && dentro !== this.hojaFrameActual) return;
+      try { this.hojaView.setPointerCapture(e.pointerId); } catch {}
       this.arrastre = {
         accion: bordes.length > 0 ? 'redim' : 'mover', bordes,
         ox: p.x, oy: p.y,

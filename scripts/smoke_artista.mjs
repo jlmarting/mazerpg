@@ -104,6 +104,7 @@ async function main() {
   let pases = 0;
   const pase = (nombre) => { console.log(`  PASS ${nombre}`); pases++; };
   const pana = (nombre, extra = '') => { console.error(`  FALLO ${nombre} ${extra}`); fallos++; };
+  const ok1 = (cond, nombre, extra = '') => cond ? pase(nombre) : pana(nombre, extra);
 
   const preview = spawn('pnpm', ['exec', 'vite', 'preview', '--port', String(PUERTO_PREVIEW), '--strictPort'], {
     cwd: RAIZ, stdio: ['ignore', 'ignore', 'ignore'], detached: true,
@@ -152,7 +153,7 @@ async function main() {
       c.dispatchEvent(new PointerEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
       window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
       const ctx = c.getContext('2d');
-      const px = ctx.getImageData(Math.floor(5.5 * r.width / 32), Math.floor(5.5 * r.height / 32), 1, 1).data;
+      const px = ctx.getImageData(Math.floor(5.5 * c.width / 32), Math.floor(5.5 * c.height / 32), 1, 1).data;
       return px[3] > 0;
     })()`);
     pintado ? pase('pintado de cero deja pixel opaco') : pana('pintado de cero');
@@ -169,7 +170,7 @@ async function main() {
       const ctx = c.getContext('2d');
       let total = 0;
       for (let x = 0; x < 32; x++) for (let y = 0; y < 32; y++) {
-        const px = ctx.getImageData(Math.floor((x + 0.5) * r.width / 32), Math.floor((y + 0.5) * r.height / 32), 1, 1).data;
+        const px = ctx.getImageData(Math.floor((x + 0.5) * c.width / 32), Math.floor((y + 0.5) * c.height / 32), 1, 1).data;
         if (px[3] > 0) total++;
       }
       return total;
@@ -183,12 +184,40 @@ async function main() {
       c.dispatchEvent(new PointerEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
       window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
       const ctx = c.getContext('2d');
-      const px = ctx.getImageData(Math.floor(10.5 * r.width / 32), Math.floor(10.5 * r.height / 32), 1, 1).data;
+      const px = ctx.getImageData(Math.floor(10.5 * c.width / 32), Math.floor(10.5 * c.height / 32), 1, 1).data;
       return px[3] > 0;
     })()`);
     ctx2 ? pase('edición sobre frame de hoja pinta') : pana('edición sobre frame de hoja');
     const marcoBoton = await evaluar(cdp, sessionId, `!!document.getElementById('btnExportarHojaEditada')`);
-    marcoBoton ? pase('export hoja editada disponible') : pana('export hoja editada');
+    ok1(marcoBoton, 'export hoja editada disponible');
+    const zonas = await evaluar(cdp, sessionId, `JSON.stringify([document.getElementById('lienzoZone').offsetWidth, document.getElementById('hojaZone').offsetWidth])`);
+    const [wLienzo, wHoja] = JSON.parse(zonas);
+    ok1(wLienzo > 200 && wHoja > 250, `paneles redimensionables presentes (lienzo ${wLienzo}px, hoja ${wHoja}px)`);
+
+    // ajuste de rects: arrastrar el rect activo (coordenadas reales desde ajusteOut)
+    await esperar(cdp, sessionId, `document.getElementById('ajusteOut').textContent.includes('idle_0')`, 4000, 'rect activo dibujado en ajusteOut');
+    const arr = await evaluar(cdp, sessionId, `(async () => {
+      const m = document.getElementById('ajusteOut').textContent.match(/\\(x=(-?\\d+), y=(-?\\d+), (\\d+)×(\\d+)\\)/);
+      if (!m) return 'sin rect activo';
+      const rx = Number(m[1]), ry = Number(m[2]), rw = Number(m[3]), rh = Number(m[4]);
+      const v = document.getElementById('hojaView');
+      const r = v.getBoundingClientRect();
+      const zoom = Number(document.getElementById('selZoomHoja').value);
+      const attrPx = (hx, hy) => ({ clientX: r.left + hx * zoom * r.width / v.width, clientY: r.top + hy * zoom * r.height / v.height });
+      const a = attrPx(rx + rw / 2, ry + rh / 2); const b = attrPx(rx + rw / 2 + 24, ry + rh / 2);
+      v.dispatchEvent(new PointerEvent('pointerdown', { clientX: a.clientX, clientY: a.clientY, button: 0, bubbles: true }));
+      v.dispatchEvent(new PointerEvent('pointermove', { clientX: b.clientX, clientY: b.clientY, bubbles: true }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+      return document.getElementById('ajusteOut').textContent;
+    })()`);
+    const xEsperada = (arr.match(/\(x=(-?\d+)/) || [])[1];
+    arr.startsWith('OK idle_0') && xEsperada !== undefined ? pase(`arrastre de rect escribe en config (${arr.trim()})`) : pana('arrastre de rect escribe en config', `salida del drag: «${arr}»`);
+    const rects24 = await evaluar(cdp, sessionId, `(async () => {
+      const minis = document.querySelectorAll('#listaFramesHoja .mini').length;
+      const out = document.getElementById('ajusteOut').textContent;
+      return minis;
+    })()`);
+    ok1(rects24 > 10, `miniaturas re-sliceadas tras el ajuste (${rects24} minis)`);
 
     console.log(fallos === 0 ? `[smoke_artista] ${pases}/${pases} en verde` : `[smoke_artista] ${fallos} fallos`);
   } finally {

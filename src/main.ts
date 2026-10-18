@@ -26,6 +26,8 @@ import { ITEMS } from './config/items';
 import { elegirBotin } from './config/botin';
 import { inicializarSpritesheets, SpriteConfig } from './core/SpriteConfig';
 import { GameConfig, IGame } from './types';
+import { RegistroAgente } from './agent/registroAgente';
+import { construirSnapshot, mapaCompacto } from './agent/snapshot';
 import { cargarKeybinds, guardarKeybinds, asignarTecla, accionParaTecla, KEYBINDS_DEFECTO, ACCIONES_VALIDAS, type IdAccion } from './ui/keybinds';
 import { sanearPreferencia, resolverEsquema, esAcordeonMovil } from './ui/esquemaAcciones';
 import {
@@ -54,6 +56,8 @@ class Game implements IGame {
   dropsSuelo: { f: number; c: number; id: string; cantidad: number }[] = [];
   public gestorMundo: GestorMundo = new GestorMundo();
   public protagonista: Jugador = new Jugador();
+  /** Eventos de juego para el jugador agéntico (instrumentación de solo lectura). */
+  public registroAgente: RegistroAgente = new RegistroAgente();
   public listaDeEnemigos: EnemigoNPC[] = [];
   public jugadoresRemotos: Map<string, any> = new Map();
   public renderer: Renderer;
@@ -132,6 +136,28 @@ class Game implements IGame {
 
   constructor() {
     (window as any).game = this;
+    // Instrumentación opt-in para el jugador agéntico (?agent=1): snapshot de
+    // solo lectura. Sin el flag no se expone nada nuevo (window.game ya existía).
+    if (new URLSearchParams(window.location.search).get('agent') === '1') {
+      (window as any).__mazerpgAgente = {
+        version: 1,
+        snapshot: () => {
+          try {
+            return construirSnapshot(this);
+          } catch (e) {
+            return { version: 1, error: String(e) };
+          }
+        },
+        mapa: () => {
+          try {
+            return mapaCompacto(this);
+          } catch (e) {
+            return { error: String(e) };
+          }
+        },
+      };
+      console.log('[agente] instrumentación activa: window.__mazerpgAgente.snapshot()');
+    }
     // Versión de juego: badge discreto en el lobby + log de arranque (¿qué está desplegado?).
     const badgeVersion = document.getElementById('lobbyVersion');
     if (badgeVersion) badgeVersion.textContent = `v${__VERSION__}`;
@@ -2820,6 +2846,7 @@ class Game implements IGame {
       this.dropsSuelo.push({ f, c, id: b.id, cantidad: b.cantidad });
       this.difundirLoot({ tipo: 'loot_spawn', f, c, id: b.id, cantidad: b.cantidad });
     }
+    this.registroAgente.registrar('botin_suelo', { fila: f, columna: c, items: botin.map((b) => ({ id: b.id, cantidad: b.cantidad })) });
     this.registrarEventoLog(`¡Botín en el suelo (${f},${c}): ${botin.map((b) => ITEMS[b.id]?.nombre ?? b.id).join(', ')}!`);
   }
 
@@ -2831,6 +2858,7 @@ class Game implements IGame {
     this.dropsSuelo = this.dropsSuelo.filter((d) => !(d.f === f && d.c === c));
     this.difundirLoot({ tipo: 'loot_picked', f, c });
     this.protagonista.recibirBotin(aqui.map((d) => ({ id: d.id, cantidad: d.cantidad })));
+    this.registroAgente.registrar('botin', { items: aqui.map((d) => ({ id: d.id, cantidad: d.cantidad })) });
     this.guardarSesionActual();
     this.registrarEventoLog(`Recogido: ${aqui.map((d) => `${ITEMS[d.id]?.nombre ?? d.id}${d.cantidad > 1 ? ' ×' + d.cantidad : ''}`).join(', ')}`);
     if (document.getElementById('equipoModal')?.style.display === 'flex') this.lobbyManager.renderEquipo();
@@ -3308,6 +3336,13 @@ class Game implements IGame {
         }
 
         o.recibirDano(d);
+        this.registroAgente.registrar('combate', {
+            atacante: String(l.nombre ?? ''),
+            objetivo: String(o.nombre ?? ''),
+            dano: d,
+            vidaObjetivo: Number(o.vidaActual ?? 0),
+            muerto: !o.estaVivo,
+        });
         this.registrarEventoLog(`${l.nombre} -> ${o.nombre} (-${d} HP)`);
         if (!o.estaVivo) {
             this.registrarEventoLog(`${o.nombre} derrotado.`);

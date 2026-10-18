@@ -271,6 +271,8 @@ async function apagar() {
 }
 process.on('SIGINT', apagar);
 process.on('SIGTERM', apagar);
-rl.on('close', apagar);
+// stdin cerrado (p. ej. tubería de una sola pasada): termina de procesar la cola
+// antes de apagar, para no cortar llamadas en curso.
+rl.on('close', () => { cola.then(apagar, apagar); });
 
 log(`servidor MCP iniciado (stdio, ${HERRAMIENTAS.length} herramientas)`);

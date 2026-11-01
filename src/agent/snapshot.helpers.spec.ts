@@ -27,7 +27,7 @@ const protagonista: any = {
 };
 
 const game: any = {
-  network: { idLocal: 'L123' },
+  network: { idLocal: 'L123', idPartidaActual: 'sala-7' },
   esHost: false,
   modoMultijugador: 'manual',
   partidaIdDesdeUrl: null,
@@ -51,6 +51,7 @@ const snap: any = construirSnapshot(game);
 igual(snap.version, 1, 'versión 1');
 igual(snap.sesion.idLocal, 'L123', 'sesion.idLocal');
 igual(snap.sesion.modo, 'manual', 'sesion.modo');
+igual(snap.sesion.partidaId, 'sala-7', 'sesion.partidaId desde la red');
 igual(snap.sesion.nodoActivoId, 'nodo-1', 'sesion.nodoActivoId');
 igual(snap.sesion.motorIniciado, true, 'sesion.motorIniciado');
 igual(snap.personaje.nombre, 'Hermes', 'personaje.nombre');
@@ -99,6 +100,9 @@ igual(accionesDisponibles(game.keybinds), [
   { accion: 'radar', tecla: '6' },
   { accion: 'equipo', tecla: 'e' },
 ], 'acciones disponibles en orden');
+
+const gameUrl: any = { ...game, network: { idLocal: 'L124', idPartidaActual: null }, partidaIdDesdeUrl: 'sala-url' };
+igual(construirSnapshot(gameUrl).sesion.partidaId, 'sala-url', 'sesion.partidaId desde la URL si la red no tiene id');
 
 const mp = mapaCompacto(game);
 igual([mp.filas, mp.columnas], [5, 5], 'mapa compacto dimensiones');

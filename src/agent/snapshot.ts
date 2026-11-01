@@ -83,7 +83,7 @@ export interface SnapshotAgente {
 
 /** Forma mínima del juego que el snapshot necesita (duck typing, sin importar main.ts). */
 export interface JuegoAgenteLike {
-  network?: { idLocal?: string };
+  network?: { idLocal?: string; idPartidaActual?: string | null };
   esHost?: boolean;
   partidaIdDesdeUrl?: string | null;
   gestorMundo?: { nodoActivoId?: string | null };
@@ -172,7 +172,7 @@ export function construirSnapshot(game: JuegoAgenteLike): SnapshotAgente {
       idLocal: game.network?.idLocal ?? null,
       esHost: !!game.esHost,
       modo: String((game as any).modoMultijugador ?? 'desconocido'),
-      partidaId: game.partidaIdDesdeUrl ?? null,
+      partidaId: game.network?.idPartidaActual ?? game.partidaIdDesdeUrl ?? null,
       nodoActivoId: game.gestorMundo?.nodoActivoId ?? null,
       motorIniciado: !!game.motorIniciado,
       juegoTerminado: !!game.juegoTerminado,

@@ -25,7 +25,7 @@ import {
 import { eliminarMurosEntre } from './world/generation';
 import { elegirCeldaLejos, elegirCeldaParaLlave } from './world/spawn';
 import { serializarMapa, deserializarMapa } from './world/serialization';
-import { generarNodo } from './world/generadores';
+import { generarNodo, dimensionesPlanta } from './world/generadores';
 import { generarPoblacion } from './world/poblacion';
 import { generateSessionName } from './utils/session';
 import { aparienciaEfectiva, aplicarAparienciaRemota, sanearApariencia, fichaJugador } from './core/avatarTintes';
@@ -55,10 +55,10 @@ import { NUMERO_FILAS, NUMERO_COLUMNAS, TAMANO_CELDA,
 import { dentroDeBurbuja, radioSimPorDefecto } from './world/burbuja';
 import { calcularRadiosInteres, RADIO_SIM_AUTORIDAD, type Dispositivo, type EstadoInteres } from './world/interes';
 import { PersistenciaMundo } from './world/PersistenciaMundo';
-import { HousingLocal } from './world/housing';
+import { HousingLocal, puedeEditarNodo } from './world/housing';
 import { EspejoLocal, type DocNodoLocal } from './world/espejoLocal';
 import { GestorMundo } from './world/GestorMundo';
-import { arrancarMundoGestor, aplicarDeltaConPersistencia, celdasCompatibilidad, rehidratarNodoTrasCruce, sembrarCadenaZonas, sembrarMundoBase, esLadoAutoritativo } from './world/integracion';
+import { arrancarMundoGestor, aplicarDeltaConPersistencia, celdasCompatibilidad, rehidratarNodoTrasCruce, sembrarCadenaZonas, sembrarMundoBase, sembrarCasaJugador, materializarNodo, esLadoAutoritativo } from './world/integracion';
 import { ArbitroDeltas } from './world/ArbitroDeltas';
 import { abrirCeldaCostura, celdaDestinoEnCostura } from './world/costura';
 import { consolidarDeltasNodo, costurasDeNodo, type NodoRemoto } from './world/mundoRemoto';
@@ -163,7 +163,8 @@ class Game implements IGame {
   private housingDecision: 'usar' | 'nueva' | null = null;
   /** Espejo local (mazerpg.mundo.*) de la casa: SU persistencia cuando no hay Firebase. */
   private readonly espejo: EspejoLocal = new EspejoLocal();
-  private idCasaEspejo: string | null = null;
+  /** Casas sembradas por el host, por dueño (`idLocal`): ownerId → nodoId. */
+  private casasEspejo: Map<string, string> = new Map();
   private deltasCasaPendientes: DeltaMundo[] = [];
   private timerEspejoCasa: number | null = null;
   private firebaseHeartbeatInterval: number | null = null;
@@ -2824,7 +2825,7 @@ class Game implements IGame {
       // Casa duradera (Solo): si el espejo local guarda historia de esta casa, la
       // cava/el muebles/el escenario se rehidratan sobre la casa adoptada (sin
       // regenerar); las celdas del nodo son las mismas que renderiza al entrar.
-      this.idCasaEspejo = sembrado.casa.id;
+      this.casasEspejo.set(this.idLocalActivo, sembrado.casa.id);
       const doc = this.espejo.cargarDoc(sembrado.casa.id);
       if (doc) rehidratarHistoria(sembrado.casa.celdas, doc);
       this.registrarEventoLog(
@@ -2832,6 +2833,30 @@ class Game implements IGame {
       );
       this.asegurarCadenaZonas(sembrado.nodoHijo);
     }
+  }
+
+  /**
+   * A4: asegura la casa de un jugador (host). Reutiliza la casa en memoria o la
+   * persistida (con su historia); si no existe, la siembra determinista.
+   * Idempotente: no duplica nodos ni portales.
+   */
+  private asegurarCasaJugador(ownerId: string): void {
+    if (!this.esLadoAutoritativo()) return;
+    const ya = this.casasEspejo.get(ownerId);
+    if (ya && this.gestorMundo.mundo.has(ya)) return;
+
+    const sembrada = sembrarCasaJugador({
+      gestor: this.gestorMundo,
+      housing: this.housing,
+      ownerId,
+    });
+    if (!sembrada) return;
+    this.casasEspejo.set(ownerId, sembrada.casa.id);
+    if (this.persistenciaMundo) {
+      void this.persistenciaMundo.guardarNodo(sembrada.casa.id, sembrada.casa.gen, sembrada.casa.ownerId);
+    }
+    this.invalidarPortalesHousing();
+    this.registrarEventoLog(`Casa de ${ownerId} asegurada (${sembrada.casa.id}).`);
   }
 
   /** F4b: completa la cadena de zonas east (zona-abierto-2..4) si falta. */
@@ -2864,6 +2889,34 @@ class Game implements IGame {
       if (!this.gestorMundo.nodoActivoId) {
         this.gestorMundo.crearMundoInicial(this.crearGenRaiz(), this.config.NUMERO_FILAS, this.config.NUMERO_COLUMNAS);
       }
+    }
+    if (this.esLadoAutoritativo()) {
+      void this.restaurarCasasPersistidas();
+    }
+  }
+
+  /** A4: carga las casas persistidas (Firebase) para que estén en el mundo al arrancar. */
+  private async restaurarCasasPersistidas(): Promise<void> {
+    if (!this.esHost || !this.persistenciaMundo) return;
+    try {
+      const ids = await this.persistenciaMundo.listarNodos();
+      for (const id of ids) {
+        if (!id.startsWith('casa-')) continue;
+        if (this.gestorMundo.mundo.has(id)) continue;
+        const persistido = await this.persistenciaMundo.cargarNodo(id);
+        if (!persistido || typeof persistido.ownerId !== 'string') continue;
+        const dims = dimensionesPlanta(persistido.gen.params);
+        materializarNodo(this.gestorMundo, id, persistido, dims.filas, dims.columnas, false);
+        const sembrada = sembrarCasaJugador({
+          gestor: this.gestorMundo,
+          housing: this.housing,
+          ownerId: persistido.ownerId,
+        });
+        if (sembrada) this.casasEspejo.set(persistido.ownerId, sembrada.casa.id);
+      }
+      this.invalidarPortalesHousing();
+    } catch (e) {
+      console.warn('No se pudieron restaurar las casas persistidas.', e);
     }
   }
 
@@ -3565,6 +3618,9 @@ class Game implements IGame {
     const jInfo = this.remotosActivos.get(guestId);
     this.registrarEventoLog(`[net] enviarMapaAlInvitado a ${guestId}: ${jInfo ? ('dc=' + (jInfo.dc?.readyState ?? 'null')) : 'sin jInfo'} (remotos=${this.remotosActivos.size})`);
     if (!jInfo || !jInfo.dc || jInfo.dc.readyState !== "open") return;
+    if (this.esHost && this.esLadoAutoritativo() && !this.casasEspejo.has(guestId)) {
+      this.asegurarCasaJugador(guestId);
+    }
 
     const enemigos = this.listaDeEnemigos.map(e => ({
         id: e.id, f: e.fila, c: e.columna, n: e.nombre, t: e.tipo, v: e.vidaActual, vm: e.vidaMaxima
@@ -3608,6 +3664,7 @@ class Game implements IGame {
             tipoActivo: activo?.tipo ?? 'mazmorra',
             continuo: activo?.tipo !== 'personal' && vecinos.length > 0,
             vecinos,
+            conectores: Array.from(this.gestorMundo.conectores.values()).filter((c) => c.housingOwnerId !== null),
         };
         let payloadMapa = JSON.stringify(mensajeMapa);
         if (payloadMapa.length > 64 * 1024) {
@@ -3735,6 +3792,11 @@ class Game implements IGame {
       : (nodos.find((n) => n.id === msg.nodoActivoId) ?? nodos[0]);
     this.gestorMundo.mundo = new Map(nodos.map((n) => [n.id, n]));
     this.gestorMundo.nodoActivoId = activo.id;
+    for (const conector of msg.conectores ?? msg.portales ?? []) {
+      if (conector && typeof conector.id === 'string') {
+        this.gestorMundo.registrarConector(conector as ConectorMundo);
+      }
+    }
     return { filas: activo.filas, columnas: activo.columnas };
   }
 
@@ -3776,13 +3838,22 @@ class Game implements IGame {
     const previoId = this.gestorMundo.nodoActivoId;
     const conservar = !this.esHost && this.motorIniciado
       && !!previoId && this.gestorMundo.mundo.has(previoId);
+    const registrarPortales = (): void => {
+      for (const conector of msg.conectores ?? msg.portales ?? []) {
+        if (conector && typeof conector.id === 'string') {
+          this.gestorMundo.registrarConector(conector as ConectorMundo);
+        }
+      }
+    };
     if (conservar) {
       for (const [id, n] of mundo) this.gestorMundo.mundo.set(id, n);
+      registrarPortales();
       const propio = this.gestorMundo.mundo.get(previoId)!;
       return { filas: propio.filas, columnas: propio.columnas };
     }
     this.gestorMundo.mundo = mundo;
     this.gestorMundo.nodoActivoId = nodoActivo.id;
+    registrarPortales();
     return dims;
   }
 
@@ -4082,6 +4153,7 @@ class Game implements IGame {
       dificultad: this.config.dificultad,
       continuo: activo.tipo !== 'personal' && remotos.length > 1,
       nodos: remotos,
+      conectores: Array.from(this.gestorMundo.conectores.values()).filter((c) => c.housingOwnerId !== null),
     };
   }
 
@@ -4127,7 +4199,7 @@ class Game implements IGame {
    */
   private programarGuardadoCasa(delta: DeltaMundo): void {
     if (this.persistenciaMundo) return;
-    if (!this.idCasaEspejo || delta.nodoId !== this.idCasaEspejo) return;
+    if (!this.esNodoCasaEspejo(delta.nodoId)) return;
     this.deltasCasaPendientes.push(delta);
     if (this.timerEspejoCasa !== null) window.clearTimeout(this.timerEspejoCasa);
     this.timerEspejoCasa = window.setTimeout(() => {
@@ -4136,27 +4208,42 @@ class Game implements IGame {
     }, Game.DEBOUNCE_ESPEJO_CASA_MS);
   }
 
+  /** ¿El nodo es la casa de algún jugador sembrada por este host? */
+  private esNodoCasaEspejo(nodoId: string): boolean {
+    for (const id of this.casasEspejo.values()) {
+      if (id === nodoId) return true;
+    }
+    return false;
+  }
+
   /** Flush del espejo de la casa: acumula deltas (con compactación al superar el límite) y guarda. */
   private vaciarEspejoCasa(): void {
     if (this.timerEspejoCasa !== null) {
       window.clearTimeout(this.timerEspejoCasa);
       this.timerEspejoCasa = null;
     }
-    if (this.persistenciaMundo) return; // con Firebase la casa persiste por Firestore
-    if (!this.idCasaEspejo) {
-      this.deltasCasaPendientes = [];
-      return;
+    if (this.persistenciaMundo) return; // con Firebase las casas persisten por Firestore
+    const pendientes = this.deltasCasaPendientes;
+    this.deltasCasaPendientes = [];
+    if (pendientes.length === 0) return;
+    const porNodo = new Map<string, DeltaMundo[]>();
+    for (const delta of pendientes) {
+      if (!this.esNodoCasaEspejo(delta.nodoId)) continue;
+      const lista = porNodo.get(delta.nodoId);
+      if (lista) lista.push(delta);
+      else porNodo.set(delta.nodoId, [delta]);
     }
-    const nodoCasa = this.gestorMundo.mundo.get(this.idCasaEspejo);
-    if (!nodoCasa) {
-      this.deltasCasaPendientes = [];
-      return;
-    }
-    const previo = this.espejo.cargarDoc(this.idCasaEspejo);
-    let deltas = [...(previo?.deltas ?? []), ...this.deltasCasaPendientes].sort(
+    for (const [nodoId, nuevos] of porNodo) this.guardarDocCasa(nodoId, nuevos);
+  }
+
+  /** Fusiona los deltas nuevos de una casa en su doc local (compactando si toca). */
+  private guardarDocCasa(nodoId: string, nuevos: DeltaMundo[]): void {
+    const nodoCasa = this.gestorMundo.mundo.get(nodoId);
+    if (!nodoCasa) return;
+    const previo = this.espejo.cargarDoc(nodoId);
+    let deltas = [...(previo?.deltas ?? []), ...nuevos].sort(
       (a, b) => a.tick - b.tick,
     );
-    this.deltasCasaPendientes = [];
 
     let snapshot: SnapshotNodo | null = previo?.snapshot ?? null;
     let ultimaCompactacionTick = previo?.ultimaCompactacionTick ?? 0;
@@ -4182,7 +4269,7 @@ class Game implements IGame {
       snapshot,
       ultimaCompactacionTick,
     };
-    this.espejo.guardarDoc(this.idCasaEspejo, doc);
+    this.espejo.guardarDoc(nodoId, doc);
   }
 
   /**
@@ -4193,7 +4280,7 @@ class Game implements IGame {
    */
   private espejoEnemigosCasa(nodoSalienteId: string, fotoEnemigos: EnemigoFoto[] | null): void {
     if (this.persistenciaMundo) return;
-    if (!this.idCasaEspejo || nodoSalienteId !== this.idCasaEspejo) return;
+    if (!this.esNodoCasaEspejo(nodoSalienteId)) return;
     if (!fotoEnemigos || fotoEnemigos.length === 0) return;
     this.vaciarEspejoCasa(); // los deltas pendientes viajan en el mismo doc antes de la fusión
     const doc = this.espejo.cargarDoc(nodoSalienteId);
@@ -4326,6 +4413,11 @@ class Game implements IGame {
                 this.intentarAbrirCofre(sigFila, sigColumna, id);
                 return;
             }
+        }
+
+        if (!esMovimientoValido && entidad === this.protagonista && !this.puedeEditarNodoActivo()) {
+            this.registrarEventoLog('Casa ajena: solo visita (no puedes picar).');
+            return;
         }
 
         if (!esMovimientoValido && (typeof (entidad as any).puedeCavar === 'function' ? (entidad as any).puedeCavar() : (entidad as any).tienePico)) {
@@ -5189,6 +5281,11 @@ class Game implements IGame {
       return this.intentarCruzarCostura(entidad, df, dc);
     }
 
+    if (entidad === this.protagonista && !this.puedeEditarNodoActivo()) {
+      this.registrarEventoLog('Casa ajena: solo visita (no puedes picar).');
+      return true;
+    }
+
     // Celda vecina sólida: picar si se puede.
     const puedeCavar = typeof (entidad as any).puedeCavar === 'function' ? (entidad as any).puedeCavar() : (entidad as any).tienePico;
     if (!puedeCavar) return true;
@@ -5288,6 +5385,21 @@ class Game implements IGame {
     }
   }
 
+  /** ¿El jugador local puede editar el nodo activo? (dueño, o nodo no personal). */
+  private puedeEditarNodoActivo(): boolean {
+    const nodo = this.nodoActivo;
+    if (!nodo) return true;
+    return puedeEditarNodo(nodo, this.idLocalActivo);
+  }
+
+  /** Aviso al entrar en una casa ajena (el dueño conserva la edición). */
+  private avisarVisitaSiProcede(): void {
+    const nodo = this.nodoActivo;
+    if (!nodo || nodo.tipo !== 'personal') return;
+    if (puedeEditarNodo(nodo, this.idLocalActivo)) return;
+    this.registrarEventoLog(`Casa de ${nodo.ownerId ?? 'otro jugador'}: solo visita (no puedes editar).`);
+  }
+
   private atravesarConector(entidad: any, conector: ConectorMundo): void {
     const nodoSalienteId = this.gestorMundo.nodoActivoId;
     let aparicion: { fila: number; columna: number };
@@ -5309,6 +5421,7 @@ class Game implements IGame {
     this.aplicarEfectosCruce(nodoSalienteId, fotoEnemigos, entidad);
     if (entidad === this.protagonista) {
         this.ui.crearTextoFlotanteEnCelda(aparicion.fila, aparicion.columna, "¡PORTAL!", "#0000ff", this);
+        this.avisarVisitaSiProcede();
     }
   }
 
@@ -6061,7 +6174,10 @@ class Game implements IGame {
             break;
         }
         case 'posicion':
-            if (this.esHost) (this as any)._ultimoPingGuest = (this as any)._ultimoPingGuest || {}; (this as any)._ultimoPingGuest[idSujeto] = Date.now();
+            if (this.esHost) {
+                (this as any)._ultimoPingGuest = (this as any)._ultimoPingGuest || {};
+                (this as any)._ultimoPingGuest[idSujeto] = Date.now();
+            }
             const jPos = this.remotosActivos.get(idSujeto);
             if (jPos && jPos.entidad) {
                 jPos.entidad.fila = msg.f;

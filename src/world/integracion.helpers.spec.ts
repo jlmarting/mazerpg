@@ -1,19 +1,21 @@
 import { Celda } from './Celda';
 import { GestorMundo } from './GestorMundo';
-import { generarNodo } from './generadores';
+import { generarNodo, dimensionesPlanta } from './generadores';
 import {
   aplicarDeltaConPersistencia,
   arrancarMundoGestor,
   celdasCompatibilidad,
   esLadoAutoritativo,
+  materializarNodo,
   planificarArranque,
   rehidratarNodoTrasCruce,
   sembrarCadenaZonas,
+  sembrarCasaJugador,
   sembrarMundoBase,
   type NodoPersistidoLike,
   type PersistenciaMundoLike,
 } from './integracion';
-import { HousingLocal, type AlmacenamientoLocal } from './housing';
+import { HousingLocal, puedeEditarNodo, type AlmacenamientoLocal } from './housing';
 import {
   aplicarDelta,
   FMT_DELTA,
@@ -671,6 +673,89 @@ async function main(): Promise<void> {
         casaVuelta.fila === sembradoIda.portalHousing.filaO &&
           casaVuelta.columna === sembradoIda.portalHousing.columnaO,
         'vuelta: se aterriza en la celda del portal de housing en la raíz',
+      );
+    }
+  }
+
+  // --- A4: casa por jugador (el host siembra N casas y portales) ---
+  if (sembrado) {
+    const casaB = sembrarCasaJugador({ gestor: gestorSembrado, housing, ownerId: 'L2' });
+    assert(casaB !== null, 'sembrarCasaJugador produce la casa del invitado');
+    if (casaB) {
+      assert(
+        casaB.casa.id === 'casa-L2' && casaB.casa.ownerId === 'L2',
+        'la casa del invitado es personal y de su dueño',
+      );
+      assert(
+        casaB.portal.housingOwnerId === 'L2' && casaB.portal.nodoDestinoId === casaB.casa.id,
+        'el portal del invitado apunta a su casa',
+      );
+      assert(
+        casaB.portal.filaO !== sembrado.portalHousing.filaO ||
+          casaB.portal.columnaO !== sembrado.portalHousing.columnaO,
+        'los portales de dos jugadores ocupan celdas distintas',
+      );
+      assert(
+        puedeEditarNodo(casaB.casa, 'L2') && !puedeEditarNodo(casaB.casa, 'L1'),
+        'solo el dueño edita su casa; el otro jugador solo visita',
+      );
+      const conectoresAntes = gestorSembrado.conectores.size;
+      const casaB2 = sembrarCasaJugador({ gestor: gestorSembrado, housing, ownerId: 'L2' });
+      assert(
+        casaB2 !== null && casaB2.casa.id === casaB.casa.id && casaB2.portal.id === casaB.portal.id,
+        'sembrarCasaJugador es idempotente',
+      );
+      assert(
+        gestorSembrado.conectores.size === conectoresAntes,
+        'la segunda siembra no duplica conectores',
+      );
+    }
+  }
+
+  // --- A4: la casa persistida del invitado se restaura sin duplicar ni cambiar el nodo activo ---
+  {
+    const gestorA = new GestorMundo();
+    gestorA.crearMundoInicial(GEN_RAIZ, 20, 20);
+    const housingA = new HousingLocal('L1', new AlmacenTest());
+    const creada = sembrarCasaJugador({ gestor: gestorA, housing: housingA, ownerId: 'L2' });
+    assert(creada !== null, 'A4: casa del invitado creada para persistir');
+    if (creada) {
+      const delta: DeltaMundo = {
+        fmt: FMT_DELTA,
+        nodoId: creada.casa.id,
+        fila: 0,
+        columna: 0,
+        autoria: 'L2',
+        tick: 5,
+        cambio: { tipo: 'decor', campo: 'mueble', valor: 'mesa' },
+      };
+      const fake = new PersistenciaMock();
+      fake.nodos = [creada.casa.id];
+      fake.porNodo.set(creada.casa.id, {
+        gen: creada.casa.gen,
+        ownerId: 'L2',
+        deltas: [delta],
+        snapshot: null,
+        ultimaCompactacionTick: 0,
+      });
+      const gestorB = new GestorMundo();
+      gestorB.crearMundoInicial(GEN_RAIZ, 20, 20);
+      const persistido = fake.porNodo.get(creada.casa.id)!;
+      const dims = dimensionesPlanta(persistido.gen.params);
+      materializarNodo(gestorB, creada.casa.id, persistido, dims.filas, dims.columnas, false);
+      assert(
+        gestorB.nodoActivoId === 'raiz',
+        'A4: materializar la casa persistida no cambia el nodo activo',
+      );
+      const housingB = new HousingLocal('L1', new AlmacenTest());
+      const restaurada = sembrarCasaJugador({ gestor: gestorB, housing: housingB, ownerId: 'L2' });
+      assert(
+        restaurada !== null && restaurada.casa.id === creada.casa.id && restaurada.casa.ownerId === 'L2',
+        'A4: la casa persistida se reutiliza (no se duplica)',
+      );
+      assert(
+        gestorB.mundo.get(creada.casa.id)?.celdas[0][0].mueble === 'mesa',
+        'A4: la historia persistida de la casa se aplica al restaurar',
       );
     }
   }

@@ -92,17 +92,42 @@ async function main() {
     if (s1.sesion.motorIniciado) pase('motor del agente iniciado');
     else pana('motor del agente', 'no iniciado');
 
+    // Housing por jugador: si el agente nace en su casa, sale por el portal de vuelta.
+    const enCasa = typeof s1.sesion.nodoActivoId === 'string' && s1.sesion.nodoActivoId.startsWith('casa-');
+    let s2 = s1;
+    if (enCasa) {
+      const salida = await llamar('salir_casa');
+      if (!salida.ok) pana('salir_casa', JSON.stringify(salida));
+      else pase(`salir_casa OK (nodo ${salida.nodo})`);
+      s2 = (await llamar('estado')).estado;
+      if (s2.sesion.nodoActivoId === s1.sesion.nodoActivoId) {
+        pana('salir_casa', 'el agente sigue en su casa');
+      } else {
+        pase(`agente fuera de su casa (${s2.sesion.nodoActivoId})`);
+      }
+    } else {
+      pase('agente en el mundo del host (sin casa propia que abandonar)');
+    }
+
     await esperarEval(host, `[...window.game.remotosActivos.values()].some((r) => r?.entidad)`, 30000, 'host ve entidad remota');
     const remoto = await evaluar(host, `(() => { const r=[...window.game.remotosActivos.values()].find(x=>x?.entidad); return r ? { nombre: r.entidad.nombre, fila: r.entidad.fila, columna: r.entidad.columna } : null; })()`);
     pase(`host ve al agente (${JSON.stringify(remoto)})`);
 
-    const posAntes = { fila: s1.personaje.fila, columna: s1.personaje.columna };
-    const mov = await llamar('mover', { direccion: 'derecha', pasos: 2 });
+    const posAntes = { fila: s2.personaje.fila, columna: s2.personaje.columna };
+    let mov = null;
+    for (const direccion of ['derecha', 'abajo', 'izquierda', 'arriba']) {
+      mov = await llamar('mover', { direccion, pasos: 2 });
+      const p = mov?.estado?.personaje;
+      if (p && (p.fila !== posAntes.fila || p.columna !== posAntes.columna)) break;
+    }
     await SLEEP(1500);
     const estado2 = await llamar('estado');
     const posAgente = { fila: estado2.estado.personaje.fila, columna: estado2.estado.personaje.columna };
+    try {
+      await esperarEval(host, `[...window.game.remotosActivos.values()].some((r) => r?.entidad)`, 15000, 'host ve entidad tras mover');
+    } catch { /* se reporta abajo con el valor actual */ }
     const posHost = await evaluar(host, `(() => { const r=[...window.game.remotosActivos.values()].find(x=>x?.entidad); return r ? r.entidad.fila + ':' + r.entidad.columna : 'sin'; })()`);
-    pase(`movimiento del agente ${posAntes.fila}:${posAntes.columna} → ${posAgente.fila}:${posAgente.columna} (${mov.ok ? 'ok' : 'sin paso'})`);
+    pase(`movimiento del agente ${posAntes.fila}:${posAntes.columna} → ${posAgente.fila}:${posAgente.columna} (${mov?.ok ? 'ok' : 'sin paso'})`);
     if (posHost === `${posAgente.fila}:${posAgente.columna}`) pase(`posición sincronizada en el host (${posHost})`);
     else pana('posición sincronizada en el host', `host=${posHost} agente=${posAgente.fila}:${posAgente.columna}`);
 

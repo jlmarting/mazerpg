@@ -226,10 +226,8 @@ async function main() {
       hostCruzado = await evaluar(cdp, host, `window.game.nodoActivo?.id === 'zona-abierto-1'`);
     }
     if (!hostCruzado) throw new Error('host no cruzó la costura este');
-    await esperar(cdp, invitado, `window.game.gestorMundo.nodoActivoId === 'zona-abierto-1'`, 10000, 'invitado recibe el cruce');
+    await esperar(cdp, invitado, `window.game.gestorMundo.mundo.has('zona-abierto-1')`, 10000, 'invitado recibe el nodo hijo');
     await SLEEP(500);
-    console.log('  PASS invitado cambia al nodo hijo al cruzar el host');
-
     const guestState = JSON.parse(await evaluar(cdp, invitado, `JSON.stringify({
       nodo: window.game.gestorMundo.nodoActivoId,
       nodos: window.game.gestorMundo.mundo.size,
@@ -237,18 +235,19 @@ async function main() {
       columnas: window.game.mapaLaberinto[0]?.length ?? 0,
       compacto: window.game.mundoRemotoCompacto === true,
       raizEnMundo: window.game.gestorMundo.mundo.has('raiz'),
-      cacheRaiz: !!window.game.renderer.cacheNodos && (window.game.renderer.cacheNodos.has('raiz') || window.game.renderer.cacheNodos.has('raiz:lod')),
+      hijoEnMundo: window.game.gestorMundo.mundo.has('zona-abierto-1'),
       cacheHijo: !!window.game.renderer.cacheNodos && window.game.renderer.cacheNodos.has('zona-abierto-1'),
-      fundido: Number.isFinite(window.game.fundidoInicio)
+      fundidoActivo: performance.now() - window.game.fundidoInicio <= (window.game.fundidoDuracion ?? 400)
     })`));
-    if (guestState.nodo !== 'zona-abierto-1') throw new Error(`invitado en nodo ${guestState.nodo}`);
+    if (guestState.nodo !== 'raiz') throw new Error(`el invitado siguió al host (nodo ${guestState.nodo})`);
+    if (guestState.filas !== 80 || guestState.columnas !== 80) throw new Error(`mapa de la raíz inesperado ${guestState.filas}×${guestState.columnas}`);
     if (guestState.nodos < 2) throw new Error(`invitado con ${guestState.nodos} nodos (esperaba activo+vecino)`);
-    if (guestState.filas !== 80 || guestState.columnas !== 80) throw new Error(`mapa hijo inesperado ${guestState.filas}×${guestState.columnas}`);
-    if (!guestState.cacheHijo) throw new Error('el invitado no tiene caché del nodo hijo');
+    if (!guestState.hijoEnMundo) throw new Error('el invitado no recibió el nodo hijo');
     if (!guestState.compacto) throw new Error('el invitado no recibió mundo compacto (F4b.3)');
     if (!guestState.raizEnMundo) throw new Error('el invitado no conserva la raíz en el mundo');
-    if (guestState.fundido) throw new Error('el invitado usó fundido en el cruce continuo');
-    console.log(`  PASS invitado con mundo compacto (${guestState.nodos} nodos, raíz conservada, hijo cacheado, sin fundido)`);
+    if (guestState.fundidoActivo) throw new Error('el invitado usó fundido');
+    console.log(`  PASS invitado conserva su nodo (raíz) y recibe el hijo (${guestState.nodos} nodos)`);
+
 
     // Mapamundi del invitado: solo sus nodos conocidos (activo + vecino), sin pausa.
     await evaluar(cdp, invitado, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm' }))`);
@@ -295,7 +294,7 @@ async function main() {
       console.log(`  PASS invitado se mueve tras el cruce (${antesMov.f},${antesMov.c}) → (${despuesMov.f},${despuesMov.c})`);
     }
 
-    // Vuelta del host: el invitado vuelve a la raíz sin fundido.
+    // Vuelta del host: el invitado conserva su nodo (raíz) y su mundo.
     let hostVuelto = false;
     for (let intento = 0; intento < 8 && !hostVuelto; intento++) {
       await evaluar(cdp, host, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))`);
@@ -303,18 +302,17 @@ async function main() {
       hostVuelto = await evaluar(cdp, host, `window.game.nodoActivo?.id === 'raiz'`);
     }
     if (!hostVuelto) throw new Error('host no volvió por la costura oeste');
-    await esperar(cdp, invitado, `window.game.gestorMundo.nodoActivoId === 'raiz'`, 10000, 'invitado vuelve a la raíz');
     await SLEEP(500);
     const guestVuelta = JSON.parse(await evaluar(cdp, invitado, `JSON.stringify({
       nodo: window.game.gestorMundo.nodoActivoId,
       nodos: window.game.gestorMundo.mundo.size,
       filas: window.game.mapaLaberinto.length,
-      fundido: Number.isFinite(window.game.fundidoInicio)
+      fundidoActivo: performance.now() - window.game.fundidoInicio <= (window.game.fundidoDuracion ?? 400)
     })`));
-    if (guestVuelta.nodo !== 'raiz') throw new Error(`invitado en ${guestVuelta.nodo} tras la vuelta`);
-    if (guestVuelta.nodos < 2) throw new Error('el invitado perdió el vecino al volver');
-    if (guestVuelta.fundido) throw new Error('el invitado usó fundido en la vuelta');
-    console.log(`  PASS invitado vuelve a la raíz con mundo continuo (${guestVuelta.nodos} nodos, sin fundido)`);
+    if (guestVuelta.nodo !== 'raiz') throw new Error(`el invitado cambió de nodo sin cruzar (${guestVuelta.nodo})`);
+    if (guestVuelta.nodos < 2) throw new Error('el invitado perdió el vecino');
+    if (guestVuelta.fundidoActivo) throw new Error('el invitado usó fundido');
+    console.log(`  PASS invitado conserva su raíz al volver el host (${guestVuelta.nodos} nodos)`);
 
     // Regresión LA GUARDIA: el invitado invocado no pierde vida al chocar
     // con el host, no queda tras un muro y el teleport no se desincroniza.

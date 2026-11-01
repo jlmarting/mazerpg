@@ -136,8 +136,19 @@ export class HousingLocal {
     origenNodoId: string = NODO_RAIZ_ID,
     origenCelda: { fila: number; columna: number } = { fila: 0, columna: 0 },
   ): ConectorMundo {
+    return this.crearPortalPara(this.idLocal, miNodo, destinoCelda, origenNodoId, origenCelda);
+  }
+
+  /** Portal de housing para un dueño explícito (el host siembra casas de invitados). */
+  crearPortalPara(
+    ownerId: string,
+    miNodo: NodoMundo,
+    destinoCelda: { fila: number; columna: number },
+    origenNodoId: string = NODO_RAIZ_ID,
+    origenCelda: { fila: number; columna: number } = { fila: 0, columna: 0 },
+  ): ConectorMundo {
     const conector: ConectorMundo = {
-      id: `housing-portal-${this.idLocal}`,
+      id: `housing-portal-${ownerId}`,
       tipo: 'portal',
       nodoOrigenId: origenNodoId,
       filaO: origenCelda.fila,
@@ -145,7 +156,7 @@ export class HousingLocal {
       nodoDestinoId: miNodo.id,
       filaD: destinoCelda.fila,
       columnaD: destinoCelda.columna,
-      housingOwnerId: this.idLocal,
+      housingOwnerId: ownerId,
     };
     this.portalesRegistrados.set(conector.id, conector);
     return conector;

@@ -185,11 +185,19 @@ async function main() {
     }
     await esperar(cdp, host, `window.game.remotosActivos.size >= 1`, 20000, 'host: invitado visible');
     pase('FB: invitado conectado y visible para el host');
+    await esperar(cdp, host, `[...window.game.remotosActivos.values()].some((r) => r?.entidad)`, 15000, 'host ve entidad del invitado');
 
-    // MOVIMIENTO básico del invitado (el host debe verlo)
-    await evaluar(cdp, invitado, `{ window.game.protagonista.intentarMover(0, 1, window.game); }`);
+    // MOVIMIENTO básico del invitado (el host debe verlo). Prueba direcciones
+    // hasta encontrar una transitable: el spawn es aleatorio.
+    const posInicial = await evaluar(cdp, invitado, `window.game.protagonista.fila + ':' + window.game.protagonista.columna`);
+    for (const [df, dc] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+      await evaluar(cdp, invitado, `{ window.game.protagonista.intentarMover(${df}, ${dc}, window.game); }`);
+      await SLEEP(500);
+      const pos = await evaluar(cdp, invitado, `window.game.protagonista.fila + ':' + window.game.protagonista.columna`);
+      if (pos !== posInicial) break;
+    }
     await SLEEP(800);
-    const posRemota = await evaluar(cdp, host, `(() => { const r = [...window.game.remotosActivos.values()][0]?.entidad; return r ? r.fila + ':' + r.columna : 'sin'; })()`);
+    const posRemota = await evaluar(cdp, host, `(() => { const r = [...window.game.remotosActivos.values()].find((x) => x?.entidad)?.entidad; return r ? r.fila + ':' + r.columna : 'sin'; })()`);
     if (posRemota && posRemota !== 'sin') pase(`FB: posición del invitado sincronizada (${posRemota})`);
     else pana('FB: posición del invitado', 'el host no ve movemento remoto');
   } catch (e) {

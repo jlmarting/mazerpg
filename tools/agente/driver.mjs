@@ -302,5 +302,21 @@ export async function usarCasa(handle) {
   return { ...r, estado: await snapshot(handle) };
 }
 
+/** Sale de la casa del agente por su portal de vuelta (si está dentro). */
+export async function salirCasa(handle) {
+  const r = await evaluar(handle, `(() => {
+    const g = window.game;
+    const nodo = g.nodoActivo;
+    if (!nodo || nodo.tipo !== 'personal') return { ok: false, error: 'no estás en una casa' };
+    const id = g.networkHttp?.idLocal ?? g.network?.idLocal;
+    const c = g.gestorMundo.conectores.get('housing-portal-' + id + '-vuelta');
+    if (!c) return { ok: false, error: 'sin portal de vuelta' };
+    g.atravesarConector(g.protagonista, c);
+    return { ok: true, nodo: g.nodoActivo?.id };
+  })()`);
+  await SLEEP(900);
+  return { ...r, estado: await snapshot(handle) };
+}
+
 /** Espera una condición JS arbitraria sobre la página. */
 export { esperar, evaluar };

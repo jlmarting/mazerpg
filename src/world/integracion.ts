@@ -89,12 +89,13 @@ export function aplicarDeltaConPersistencia(
   return true;
 }
 
-function materializarNodo(
+export function materializarNodo(
   gestor: GestorMundo,
   nodoId: string,
   persistido: NodoPersistidoLike,
   filas: number,
   columnas: number,
+  activar: boolean = true,
 ): NodoMundo {
   const celdas = generarNodo(persistido.gen, filas, columnas);
   // Fase 2 (spec §1, ciclo 5): gen -> deltas plegados en snapshot.celdas (ya
@@ -131,7 +132,7 @@ function materializarNodo(
     ownerId: persistido.ownerId,
   };
   gestor.mundo.set(nodo.id, nodo);
-  gestor.nodoActivoId = nodo.id;
+  if (activar) gestor.nodoActivoId = nodo.id;
   gestor.reconstruirConectoresDesdeDeltas(nodo.id, persistido.deltas);
   return nodo;
 }
@@ -547,6 +548,103 @@ export function sembrarMundoBase(params: {
     portalHousing,
     portalHousingVuelta,
   };
+}
+
+export interface CasaJugadorSembrada {
+  casa: NodoMundo;
+  portal: ConectorMundo;
+  portalVuelta: ConectorMundo;
+}
+
+/**
+ * A4: asegura la casa de un jugador (host) y su portal en la raíz. Idempotente:
+ * reutiliza el nodo personal del `ownerId` si ya existe; si no, genera el plano
+ * determinista `casa-{ownerId}`. El portal se coloca en una celda libre de la
+ * zona céntrica de la raíz para no pisar otros portales.
+ */
+export function sembrarCasaJugador(params: {
+  gestor: GestorMundo;
+  housing: HousingLocal;
+  ownerId: string;
+  casaPrevia?: NodoMundo | null;
+}): CasaJugadorSembrada | null {
+  const { gestor, housing, ownerId, casaPrevia } = params;
+  const raiz = gestor.mundo.get('raiz') ?? gestor.mundo.get(gestor.nodoActivoId);
+  if (!raiz) return null;
+
+  const idCasa = `casa-${ownerId}`;
+  let casa =
+    gestor.mundo.get(idCasa) ??
+    Array.from(gestor.mundo.values()).find(
+      (n) => n.tipo === 'personal' && n.ownerId === ownerId,
+    ) ??
+    null;
+  if (!casa && casaPrevia) {
+    casa = casaPrevia;
+    gestor.mundo.set(casa.id, casa);
+  }
+  if (!casa) {
+    const paramsCasa = { habitacionesX: 3, habitacionesY: 2, sinAmbientales: 1 };
+    const dimCasa = dimensionesPlanta(paramsCasa);
+    const genCasa: GenSpec = {
+      nombre: 'planta',
+      version: 2,
+      seed: semillaDerivada(raiz.gen.seed, idCasa),
+      params: paramsCasa,
+    };
+    casa = {
+      id: idCasa,
+      padreId: raiz.id,
+      transform: { df: 0, dc: 0 },
+      filas: dimCasa.filas,
+      columnas: dimCasa.columnas,
+      tipo: 'personal',
+      gen: genCasa,
+      celdas: generarNodo(genCasa, dimCasa.filas, dimCasa.columnas),
+      ownerId,
+    };
+    gestor.mundo.set(casa.id, casa);
+  } else if (casa.ownerId !== ownerId) {
+    casa.ownerId = ownerId;
+  }
+
+  const celdaDestinoCasa = celdasTransitables(casa.celdas)[0] ?? { fila: 0, columna: 0 };
+
+  const idPortal = `housing-portal-${ownerId}`;
+  let portal = gestor.conectores.get(idPortal) ?? null;
+  if (!portal) {
+    const libres = celdasTransitables(raiz.celdas).filter(({ fila, columna }) => {
+      const celda = raiz.celdas[fila][columna];
+      return !celda.conectorId && !celda.esPortal;
+    });
+    const candidatos = libres.length > 0 ? libres : celdasTransitables(raiz.celdas);
+    const celdaOrigenCasa = candidatos.length > 0
+      ? celdaCentral(candidatos, { fila: -1, columna: -1 }, raiz.filas, raiz.columnas)
+      : { fila: 0, columna: 0 };
+    portal = housing.crearPortalPara(ownerId, casa, celdaDestinoCasa, raiz.id, celdaOrigenCasa);
+    portal.lado = null;
+    gestor.registrarPortalPersonal(portal);
+  }
+
+  const idVuelta = `${idPortal}-vuelta`;
+  let portalVuelta = gestor.conectores.get(idVuelta) ?? null;
+  if (!portalVuelta) {
+    portalVuelta = {
+      id: idVuelta,
+      tipo: 'entrada',
+      nodoOrigenId: casa.id,
+      filaO: celdaDestinoCasa.fila,
+      columnaO: celdaDestinoCasa.columna,
+      nodoDestinoId: raiz.id,
+      filaD: portal.filaO,
+      columnaD: portal.columnaO,
+      housingOwnerId: ownerId,
+      lado: null,
+    };
+    gestor.registrarPortalPersonal(portalVuelta);
+  }
+
+  return { casa, portal, portalVuelta };
 }
 
 /**

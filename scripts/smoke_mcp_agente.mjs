@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const RAIZ = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const ESPERADAS = ['sesion_lanzar', 'sesion_unirse', 'mover', 'pulsar', 'estado', 'eventos', 'usar_casa', 'esperar', 'desconectar'];
+const ESPERADAS = ['sesion_lanzar', 'sesion_unirse', 'mover', 'pulsar', 'estado', 'eventos', 'usar_casa', 'salir_casa', 'esperar', 'desconectar'];
 
 let fallos = 0;
 const pase = (n) => console.log(`  PASS ${n}`);

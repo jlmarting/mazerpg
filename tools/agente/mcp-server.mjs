@@ -11,7 +11,7 @@
  *   "mcp": { "mazerpg": { "type": "local", "command": ["node", "tools/agente/mcp-server.mjs"] } }
  */
 import { createInterface } from 'node:readline';
-import { lanzar, cerrar, iniciarSolo, configurarPersonaje, snapshot, mapa, pulsar, mover, usarCasa, esperar, evaluar, SLEEP } from './driver.mjs';
+import { lanzar, cerrar, iniciarSolo, configurarPersonaje, snapshot, mapa, pulsar, mover, usarCasa, salirCasa, esperar, evaluar, SLEEP } from './driver.mjs';
 
 const VERSION = '1.0.0';
 const PROTOCOLO = '2024-11-05';
@@ -91,6 +91,11 @@ const HERRAMIENTAS = [
   {
     name: 'usar_casa',
     description: 'Abre la casa del agente por la vía legítima del juego (travesía por el portal de housing).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'salir_casa',
+    description: 'Sale de la casa del agente por el portal de vuelta (si está dentro).',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -178,6 +183,10 @@ async function ejecutar(nombre, args = {}) {
     case 'usar_casa': {
       const h = await sesionActiva();
       return await usarCasa(h);
+    }
+    case 'salir_casa': {
+      const h = await sesionActiva();
+      return await salirCasa(h);
     }
     case 'esperar': {
       const ms = Math.min(30000, Math.max(0, Number(args.ms ?? 0)));

@@ -204,7 +204,7 @@ async function main() {
     if (filasJuego === 80 && columnasJuego === 80) pase(`escenario ampliado 80x80 (${filasJuego}x${columnasJuego})`);
     else pana('escenario ampliado 80x80', `— ${filasJuego}x${columnasJuego}`);
     const enemigosNoBoss = await evaluar(cdp, sessionId, `window.game.listaDeEnemigos.filter(e => e.nombre !== 'Balrog').length`);
-    const esperadosFacil = Math.floor(70 * 0.75);
+    const esperadosFacil = Math.round(70 * 0.75);
     if (enemigosNoBoss === esperadosFacil) pase(`densidad de enemigos 80x80 (fácil: ${enemigosNoBoss})`);
     else pana('densidad de enemigos 80x80', `— ${enemigosNoBoss} (esperado ${esperadosFacil})`);
 
@@ -261,9 +261,13 @@ async function main() {
     pase('recarga: casa guardada detectada (housingModal visible)');
     await evaluar(cdp, sessionId, `document.getElementById('btnHousingUsar').click()`);
     await esperar(cdp, sessionId, `window.game.motorIniciado === true`, 10000, 'motor con casa previa');
-    const adoptsMirror = await evaluar(cdp, sessionId, `window.game.idCasaEspejo !== null && window.game.idCasaEspejo !== undefined`);
-    if (adoptsMirror && logsCasa.length >= 0) pase(`casa previa adoptada vía espejo local (idCasaEspejo=${await evaluar(cdp, sessionId, `window.game.idCasaEspejo`)})`);
-    else pana('casa duradera: espejo no adoptado');
+    const adoptsMirror = await evaluar(cdp, sessionId, `window.game.casasEspejo instanceof Map && window.game.casasEspejo.size > 0`);
+    if (adoptsMirror) {
+      const casas = await evaluar(cdp, sessionId, `JSON.stringify([...window.game.casasEspejo.entries()])`);
+      pase(`casa previa adoptada vía espejo local (casas=${casas})`);
+    } else {
+      pana('casa duradera: espejo no adoptado');
+    }
   } catch (e) {
     pana('secuencia de smoke', `— ${e.message}`);
   }

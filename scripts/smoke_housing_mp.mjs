@@ -190,56 +190,98 @@ async function main() {
     await esperar(cdp, host, 'window.game.remotosActivos.size >= 1', 15000, 'host ve invitado');
     await esperar(cdp, invitado, 'window.game.mapaLaberinto.length > 0', 10000, 'invitado con mapa inicial');
 
+    // El invitado arranca en el mundo del host (aún no en su casa).
     const inicio = await evaluar(cdp, invitado, contarDecor);
-    if (inicio.filas !== 80 || inicio.columnas !== 80) {
-      throw new Error(`mapa inicial inesperado: ${inicio.filas}×${inicio.columnas}`);
-    }
-    console.log('  PASS invitado arranca en la mazmorra 80×80');
+    const guestSesion = await evaluar(cdp, invitado, `(() => ({
+      id: window.game.networkHttp?.idLocal ?? window.game.network?.idLocal,
+      tipo: window.game.nodoActivo?.tipo,
+      owner: window.game.nodoActivo?.ownerId,
+      filas: window.game.mapaLaberinto.length,
+      columnas: window.game.mapaLaberinto[0]?.length,
+    }))()`);
+    if (guestSesion.tipo === 'personal') throw new Error(`el invitado arrancó en una casa: ${JSON.stringify(guestSesion)}`);
+    if (inicio.filas !== 80 || inicio.columnas !== 80) throw new Error(`mapa inicial inesperado: ${inicio.filas}×${inicio.columnas}`);
+    console.log('  PASS invitado arranca en el mundo del host (80×80)');
 
-    // El host entra en su casa por el conector real.
+    // El host sembró la casa del invitado.
+    const hostVeCasaGuest = await evaluar(cdp, host, `(() => {
+      const g = window.game;
+      const n = g.gestorMundo.mundo.get('casa-' + ${JSON.stringify(guestSesion.id)});
+      return n ? { id: n.id, owner: n.ownerId } : null;
+    })()`);
+    if (!hostVeCasaGuest || hostVeCasaGuest.owner !== guestSesion.id) {
+      throw new Error(`el host no sembró la casa del invitado: ${JSON.stringify(hostVeCasaGuest)}`);
+    }
+    console.log(`  PASS host tiene la casa del invitado (${hostVeCasaGuest.id})`);
+
+    // El invitado visita su propia casa por el portal (dueño: puede editar).
+    const visitaPropia = await evaluar(cdp, invitado, `(() => {
+      const g = window.game;
+      const portal = g.gestorMundo.conectores.get('housing-portal-' + ${JSON.stringify(guestSesion.id)});
+      if (!portal) return { ok: false, error: 'sin portal propio' };
+      g.atravesarConector(g.protagonista, portal);
+      return { ok: true, activo: g.nodoActivo?.id, owner: g.nodoActivo?.ownerId, puede: g.puedeEditarNodoActivo() };
+    })()`);
+    if (!visitaPropia.ok) throw new Error(visitaPropia.error);
+    if (visitaPropia.owner !== guestSesion.id) throw new Error(`la visita propia no llegó: ${JSON.stringify(visitaPropia)}`);
+    if (visitaPropia.puede !== true) throw new Error('el dueño no puede editar su casa');
+    console.log(`  PASS invitado entra en su casa (${visitaPropia.activo}) y puede editarla`);
+
+    const spritesPropia = await evaluar(cdp, invitado, capturarSprites);
+    if (spritesPropia.casaSuelo === 0) {
+      throw new Error(`el invitado no dibuja su casa: ${JSON.stringify(spritesPropia)}`);
+    }
+    console.log(`  PASS invitado dibuja casa_suelo_* (${spritesPropia.casaSuelo} variantes)`);
+
+    // Vuelta al mundo del host.
+    await evaluar(cdp, invitado, `(() => {
+      const g = window.game;
+      const c = g.gestorMundo.conectores.get('housing-portal-' + ${JSON.stringify(guestSesion.id)} + '-vuelta');
+      if (c) g.atravesarConector(g.protagonista, c);
+    })()`);
+    await esperar(cdp, invitado, `window.game.nodoActivo?.tipo !== 'personal'`, 8000, 'invitado vuelve al mundo');
+    console.log('  PASS invitado vuelve al mundo del host');
+
+    // El host entra en su casa; el invitado conserva su nodo.
     await evaluar(cdp, host, `window.game.teleportHousing()`);
     await esperar(cdp, host, `window.game.nodoActivo?.tipo === 'personal'`, 8000, 'host en casa');
-    await esperar(
-      cdp,
-      invitado,
-      'window.game.mapaLaberinto.length === 9 && window.game.mapaLaberinto[0]?.length === 16',
-      8000,
-      'invitado recibe la casa 9×16',
-    );
-    console.log('  PASS invitado recibe el mapa de la casa 9×16 al cruzar el host');
-    const compactoCasa = await evaluar(cdp, invitado, `window.game.mundoRemotoCompacto === true`);
-    if (!compactoCasa) throw new Error('el invitado no recibió mundo compacto al entrar en la casa');
-    console.log('  PASS invitado recibe la casa por mundo compacto (personal con datos)');
+    const hostSesion = await evaluar(cdp, host, `(() => ({
+      id: window.game.networkHttp?.idLocal ?? window.game.network?.idLocal,
+      casa: window.game.nodoActivo?.id,
+      owner: window.game.nodoActivo?.ownerId,
+    }))()`);
+    const guestSigue = await evaluar(cdp, invitado, `window.game.nodoActivo?.tipo`);
+    if (guestSigue === 'personal') throw new Error('el invitado fue arrastrado a una casa');
+    console.log(`  PASS host en su casa (${hostSesion.casa}); el invitado conserva el mundo`);
 
-    const hostCasa = await evaluar(cdp, host, contarDecor);
-    const guestCasa = await evaluar(cdp, invitado, contarDecor);
-    if (hostCasa.suelo === 0 || guestCasa.suelo !== hostCasa.suelo || guestCasa.muebles !== hostCasa.muebles) {
-      throw new Error(`decor distinto host/invitado: host=${JSON.stringify(hostCasa)} guest=${JSON.stringify(guestCasa)}`);
-    }
-    await esperar(cdp, invitado, `window.game.renderer.ambiente === 'casa'`, 8000, 'tema casa en el invitado');
-    console.log(`  PASS invitado conserva el decor (${guestCasa.suelo} suelos, ${guestCasa.muebles} muebles) y tema casa`);
+    // El invitado visita la casa del host (no puede editarla).
+    const visitaHost = await evaluar(cdp, invitado, `(() => {
+      const g = window.game;
+      const portal = g.gestorMundo.conectores.get('housing-portal-' + ${JSON.stringify(hostSesion.owner)});
+      if (!portal) return { ok: false, error: 'sin portal del host' };
+      g.atravesarConector(g.protagonista, portal);
+      return { ok: true, activo: g.nodoActivo?.id, owner: g.nodoActivo?.ownerId, puede: g.puedeEditarNodoActivo() };
+    })()`);
+    if (!visitaHost.ok) throw new Error(visitaHost.error);
+    if (visitaHost.owner !== hostSesion.owner) throw new Error(`la visita no llegó: ${JSON.stringify(visitaHost)}`);
+    if (visitaHost.puede !== false) throw new Error('el invitado puede editar la casa del host');
+    console.log(`  PASS invitado visita la casa del host (${visitaHost.activo}) y no puede editarla`);
 
-    const spritesGuest = await evaluar(cdp, invitado, capturarSprites);
-    if (spritesGuest.ambiente !== 'casa' || spritesGuest.casaSuelo === 0) {
-      throw new Error(`el invitado no dibuja el tiling de la casa: ${JSON.stringify(spritesGuest)}`);
+    const spritesVisita = await evaluar(cdp, invitado, capturarSprites);
+    if (spritesVisita.casaSuelo === 0) {
+      throw new Error(`el invitado no dibuja la casa visitada: ${JSON.stringify(spritesVisita)}`);
     }
-    console.log(`  PASS invitado dibuja casa_suelo_* (${spritesGuest.casaSuelo} variantes) y ${spritesGuest.casaMueble} muebles`);
+    console.log(`  PASS invitado dibuja casa_suelo_* (${spritesVisita.casaSuelo} variantes) en la visita`);
 
-    // Vuelta a la mazmorra: el invitado no puede quedarse «pegado» en casa.
-    await evaluar(cdp, host, `window.game.teleportHousing()`);
-    await esperar(cdp, host, `window.game.nodoActivo?.tipo !== 'personal'`, 8000, 'host de vuelta');
-    await esperar(
-      cdp,
-      invitado,
-      'window.game.mapaLaberinto.length === 80 && window.game.renderer.ambiente === "dungeon"',
-      8000,
-      'invitado de vuelta a la mazmorra',
-    );
-    const spritesVuelta = await evaluar(cdp, invitado, capturarSprites);
-    if (spritesVuelta.ambiente !== 'dungeon' || spritesVuelta.dungeonSuelo === 0) {
-      throw new Error(`el invitado no recuperó el tiling de mazmorra: ${JSON.stringify(spritesVuelta)}`);
-    }
-    console.log('  PASS invitado recupera 80×80 y tema dungeon al volver');
+    // Vuelta al mundo del host por la casa del host.
+    await evaluar(cdp, invitado, `(() => {
+      const g = window.game;
+      const c = g.gestorMundo.conectores.get('housing-portal-' + ${JSON.stringify(hostSesion.owner)} + '-vuelta');
+      if (c) g.atravesarConector(g.protagonista, c);
+    })()`);
+    await esperar(cdp, invitado, `window.game.nodoActivo?.tipo !== 'personal'`, 8000, 'invitado vuelve del host');
+    console.log('  PASS invitado vuelve al mundo tras la visita');
+
 
     console.log('SMOKE_HOUSING_MP_OK');
   } finally {

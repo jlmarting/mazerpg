@@ -235,6 +235,27 @@ function main(): void {
     'crearPortalPersonal por defecto mantiene (0,0) como origen (retrocompat)',
   );
 
+  const casaAjena = crearNodo('casa-L2', 'personal', 'L2');
+  const portalAjeno = housing.crearPortalPara(
+    'L2',
+    casaAjena,
+    { fila: 2, columna: 2 },
+    'raiz',
+    { fila: 5, columna: 6 },
+  );
+  assert(
+    portalAjeno.housingOwnerId === 'L2',
+    'crearPortalPara liga el portal al dueño indicado, no al idLocal',
+  );
+  assert(
+    portalAjeno.nodoDestinoId === 'casa-L2',
+    'crearPortalPara apunta a la casa del dueño indicado',
+  );
+  assert(
+    portalAjeno.id === 'housing-portal-L2',
+    'crearPortalPara usa el id del dueño indicado',
+  );
+
   // --- Disponibilidad estricta (fase 1) ---
   const portalSinDueno: ConectorMundo = { ...portal, housingOwnerId: null };
   assert(

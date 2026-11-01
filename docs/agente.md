@@ -52,6 +52,7 @@ Configuración en OpenCode (ejemplo):
 | `estado` | Snapshot completo o sección (`sesion`, `personaje`, `entorno`, `inventario`, `habilidades`, `eventos`, `mapa`). |
 | `eventos` | Combate/botín desde un `seq` (ring buffer de 100). |
 | `usar_casa` | Entra en la casa del agente por el portal real. |
+| `salir_casa` | Sale de la casa del agente por el portal de vuelta. |
 | `esperar` | Deja avanzar la simulación (máx. 30 s). |
 | `desconectar` | Cierre limpio (vuelca `localStorage`). |
 
@@ -72,7 +73,7 @@ Configuración en OpenCode (ejemplo):
 ```bash
 pnpm test                        # specs de src/agent/* (rojo→verde)
 node scripts/smoke_agente.mjs    # mover, combate real, botín, casa, persistencia
-node scripts/smoke_mcp_agente.mjs# protocolo MCP E2E (9 herramientas)
+node scripts/smoke_mcp_agente.mjs# protocolo MCP E2E (10 herramientas)
 node scripts/smoke_agente_mp.mjs # host Firebase real + sesion_unirse (movimiento sincronizado)
 ```
 

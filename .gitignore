@@ -77,3 +77,6 @@ dist/
 # Python
 __pycache__/
 *.pyc
+
+# symlink accidental (no ignorar solo con /)
+node_modules

@@ -4,6 +4,7 @@ body {
     align-items: center;
     justify-content: center;
     min-height: 100vh;
+    min-height: 100dvh; /* Alto visible real: con 100vh el lobby quedaba bajo la barra de direcciones */
     margin: 0;
     background-color: #222; /* Fondo oscuro más inmersivo */
     font-family: 'Courier New', monospace;
@@ -151,10 +152,12 @@ canvas {
     max-width: 500px;
     background: rgba(15, 15, 15, 0.95);
     padding: 30px;
+    padding-bottom: calc(30px + env(safe-area-inset-bottom, 0px));
     border-radius: 15px;
     border: 2px solid #e67e22;
     box-shadow: 0 0 50px rgba(0,0,0,0.9);
     max-height: 90vh;
+    max-height: 90dvh; /* Nunca más alto que la pantalla visible */
     overflow-y: auto;
 }
 
@@ -486,7 +489,7 @@ body.esquema-dock .key-badge { display: none; }
 
 .trueque-socio button:hover { background: #555; }
 
-/* ===== Dock táctil (tablet) — translúcido, no tapa el mapa ===== */
+/* ===== Dock de acciones uniforme (móvil, tablet y PC) ===== */
 #actionDock {
     position: fixed;
     bottom: 0;
@@ -496,7 +499,7 @@ body.esquema-dock .key-badge { display: none; }
     display: none;
     flex-direction: column;
     align-items: center;
-    padding: 6px 12px;
+    padding: 6px 8px;
     background: rgba(34, 34, 34, 0.55);
     border-top: 2px solid #ff4444;
     font-family: monospace;
@@ -505,26 +508,27 @@ body.esquema-dock .key-badge { display: none; }
 
 body.esquema-dock #actionDock { display: flex; }
 
-#dockToggle {
-    position: absolute;
-    top: 6px;
-    right: 10px;
-    color: #fff;
-    background: rgba(0,0,0,0.5);
-    padding: 3px 10px;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 12px;
-    z-index: 1;
+/* El dock es la única UI de acciones: sin plegado ni acordeón. */
+#dockToggle { display: none; }
+
+body.esquema-dock .actions-content {
+    padding: 8px;
+    gap: 6px;
+    width: 100%;
+    max-width: 480px;
+    margin: 0 auto;
 }
 
-/* Botones táctiles amplios dentro del dock */
+/* Mismos botones que en móvil: icono grande, sin texto y reparto uniforme. */
 body.esquema-dock .action-btn {
-    min-width: 56px;
+    min-width: 0;
     min-height: 48px;
-    padding: 10px 12px;
+    padding: 8px 6px;
+    flex: 1 1 0;
     font-size: 11px;
 }
+
+body.esquema-dock .action-btn .btn-text { display: none; }
 
 /* Colapso a pastilla (el mapa se libera casi del todo) */
 body.dock-collapsed #actionDock .actions-content { display: none; }
@@ -612,6 +616,7 @@ body.esquema-acordeon-movil .action-btn .btn-text { display: none; }
     #lobby {
         width: 95%;
         padding: 15px;
+        padding-bottom: calc(15px + env(safe-area-inset-bottom, 0px));
     }
     #lobby h1 {
         font-size: 1.5em;
@@ -916,6 +921,8 @@ body.esquema-acordeon-movil .action-btn .btn-text { display: none; }
 .manual-btn.orange { background: #e67e22; }
 .manual-btn.green { background: #28a745; }
 .manual-label { font-size: 10px; color: #888; margin: 5px 0; }
+.manual-avanzado { margin-top: 5px; }
+.manual-avanzado summary { cursor: pointer; color: #888; font-size: 10px; font-family: monospace; }
 .manual-textarea {
     width: 100%;
     height: 60px;
@@ -1169,7 +1176,8 @@ body.esquema-acordeon-movil .action-btn .btn-text { display: none; }
     border-radius: 10px;
     text-align: center;
 }
-.qr-modal-box img { width: 250px; height: 250px; display: block; margin: 0 auto; }
+.qr-modal-box img { width: 300px; height: 300px; max-width: 76vw; max-height: 76vw; display: block; margin: 0 auto; }
+.qr-modal-box button:disabled { opacity: 0.4; cursor: default; }
 .qr-modal-box p { color: #000; margin-top: 15px; font-weight: bold; font-family: monospace; }
 .btn-close-qr { margin-top: 10px; padding: 8px 15px; background: #444; color: white; border: none; cursor: pointer; font-family: monospace; }
 
@@ -1486,11 +1494,23 @@ body.esquema-acordeon-movil .action-btn .btn-text { display: none; }
 }
 
 /* Panel de equipo y mochila (piloto inventario v1) */
+.equipo-modal-box {
+    width: min(960px, 96vw);
+    max-width: min(960px, 96vw);
+    max-height: 90dvh;
+    overflow-y: auto;
+    box-sizing: border-box;
+}
 #equipoPreview { margin-bottom: 8px; }
 .equipo-stats { text-align: center; font-family: monospace; font-size: 11px; color: #e9d8a6; margin-bottom: 8px; }
 
 /* Old-school: muñeco (ranuras) + bulto (arrastrar y soltar) */
-.equipo-layout { display: flex; gap: 12px; align-items: flex-start; }
+.equipo-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.35fr);
+    gap: 12px;
+    align-items: start;
+}
 .equipo-doll {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -1528,9 +1548,42 @@ body.esquema-acordeon-movil .action-btn .btn-text { display: none; }
     border-radius: 3px; font-family: monospace; font-size: 9px; cursor: grab; user-select: none;
 }
 .equipo-chip:active { cursor: grabbing; }
-.equipo-objetos { display: flex; flex-direction: column; gap: 3px; }
+.equipo-objetos {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 6px;
+    align-content: start;
+    max-height: min(42vh, 420px);
+    overflow-y: auto;
+    padding-right: 3px;
+}
+.equipo-objeto-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 7px;
+    border: 1px solid #6b5320;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.35);
+    font-family: monospace;
+    font-size: 10px;
+    color: #ccc;
+}
+.equipo-objeto-nombre { color: #e9d8a6; }
+.equipo-objeto-peso { color: #8f7d50; font-size: 9px; }
 .equipo-mochila-row { display: flex; align-items: center; justify-content: space-between; font-family: monospace; font-size: 10px; color: #ccc; margin-bottom: 3px; }
 .equipo-mochila-btn {
+    align-self: flex-start;
     padding: 3px 8px; background: #3a2f22; color: #e9d8a6; border: 1px solid #6b5320;
     border-radius: 3px; cursor: pointer; font-family: monospace; font-size: 10px;
+}
+
+@media (max-width: 720px) {
+    .equipo-modal-box { width: 96vw; max-height: 92dvh; padding: 16px; }
+    .equipo-layout { grid-template-columns: 1fr; }
+    .equipo-objetos { max-height: 34dvh; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+}
+
+@media (max-width: 480px) {
+    .equipo-objetos { grid-template-columns: 1fr; }
 }

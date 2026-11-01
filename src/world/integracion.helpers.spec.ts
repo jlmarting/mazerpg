@@ -8,6 +8,7 @@ import {
   esLadoAutoritativo,
   planificarArranque,
   rehidratarNodoTrasCruce,
+  sembrarCadenaZonas,
   sembrarMundoBase,
   type NodoPersistidoLike,
   type PersistenciaMundoLike,
@@ -132,6 +133,40 @@ function mismosMundos(a: Celda[][], b: Celda[][]): boolean {
     }
   }
   return true;
+}
+
+function alcanzable(
+  celdas: Celda[][],
+  desde: { fila: number; columna: number },
+  hasta: { fila: number; columna: number },
+): boolean {
+  const clave = (f: number, c: number): string => `${f},${c}`;
+  const vistos = new Set<string>([clave(desde.fila, desde.columna)]);
+  const cola: Array<{ fila: number; columna: number }> = [desde];
+  while (cola.length > 0) {
+    const p = cola.shift()!;
+    if (p.fila === hasta.fila && p.columna === hasta.columna) return true;
+    const celda = celdas[p.fila]?.[p.columna];
+    if (!celda?.esTransitable) continue;
+    const pasos = [
+      { df: -1, dc: 0, muro: 'superior' as const, opuesto: 'inferior' as const },
+      { df: 1, dc: 0, muro: 'inferior' as const, opuesto: 'superior' as const },
+      { df: 0, dc: -1, muro: 'izquierdo' as const, opuesto: 'derecho' as const },
+      { df: 0, dc: 1, muro: 'derecho' as const, opuesto: 'izquierdo' as const },
+    ];
+    for (const paso of pasos) {
+      if (celda.muros[paso.muro]) continue;
+      const nf = p.fila + paso.df;
+      const nc = p.columna + paso.dc;
+      const vecino = celdas[nf]?.[nc];
+      if (!vecino?.esTransitable || vecino.muros[paso.opuesto]) continue;
+      const k = clave(nf, nc);
+      if (vistos.has(k)) continue;
+      vistos.add(k);
+      cola.push({ fila: nf, columna: nc });
+    }
+  }
+  return false;
 }
 
 async function main(): Promise<void> {
@@ -490,6 +525,53 @@ async function main(): Promise<void> {
         sembrado.conectorInter,
       'conectorEn localiza el conector de zona desde su celda',
     );
+    assert(
+      sembrado.conectorInter.lado === 'este' && sembrado.conectorInterVuelta.lado === 'oeste',
+      'los conectores de zona son costuras continuas este/oeste',
+    );
+    assert(
+      sembrado.nodoHijo.transform.df === 0 && sembrado.nodoHijo.transform.dc === 20,
+      'el hijo se coloca al este de la raíz (transform derivado, dc=columnas)',
+    );
+    assert(
+      JSON.stringify(gestorSembrado.transformAbsoluto(sembrado.nodoHijo.id)) ===
+        JSON.stringify({ df: 0, dc: 20 }),
+      'transformAbsoluto del hijo coincide con su colocación espacial',
+    );
+    assert(
+      raizSembrada.celdas[sembrado.conectorInter.filaO][sembrado.conectorInter.columnaO].esTransitable &&
+        raizSembrada.celdas[sembrado.conectorInter.filaO][sembrado.conectorInter.columnaO].muros.derecho === false,
+      'la celda de salida este de la raíz queda transitable y con el muro derecho abierto',
+    );
+    assert(
+      sembrado.nodoHijo.celdas[sembrado.conectorInter.filaD][sembrado.conectorInter.columnaD].esTransitable &&
+        sembrado.nodoHijo.celdas[sembrado.conectorInter.filaD][sembrado.conectorInter.columnaD].muros.izquierdo === false,
+      'la celda de llegada oeste del hijo queda transitable y con el muro izquierdo abierto',
+    );
+    assert(
+      sembrado.portalHousing.lado === null && sembrado.portalHousingVuelta.lado === null,
+      'el portal de housing sigue siendo teletransporte (lado null)',
+    );
+    const inicioRaiz = raizSembrada.celdas.flat().find((c) => c.esTransitable);
+    const inicioHijo = sembrado.nodoHijo.celdas.flat().find((c) => c.esTransitable);
+    assert(
+      !!inicioRaiz &&
+        alcanzable(
+          raizSembrada.celdas,
+          { fila: inicioRaiz.fila, columna: inicioRaiz.columna },
+          { fila: sembrado.conectorInter.filaO, columna: sembrado.conectorInter.columnaO },
+        ),
+      'la celda de la costura este es alcanzable caminando desde el interior de la raíz',
+    );
+    assert(
+      !!inicioHijo &&
+        alcanzable(
+          sembrado.nodoHijo.celdas,
+          { fila: inicioHijo.fila, columna: inicioHijo.columna },
+          { fila: sembrado.conectorInter.filaD, columna: sembrado.conectorInter.columnaD },
+        ),
+      'la celda de llegada oeste es alcanzable caminando desde el interior del hijo',
+    );
 
     assert(
       gestorSembrado.conectorEn(sembrado.portalHousing.filaO, sembrado.portalHousing.columnaO) ===
@@ -810,6 +892,75 @@ async function main(): Promise<void> {
     rehidratarNodoTrasCruce(gestorCruce, 'casa-L1', { gen: GEN_RAIZ, ownerId: null, deltas: [] }) === false,
     'I1: doc sin historia (sin deltas ni snapshot) no rehidrata',
   );
+
+
+  // F4b: cadena determinista de zonas (20×20 para el test)
+  const gestorCadena = new GestorMundo();
+  gestorCadena.crearMundoInicial(GEN_RAIZ, 20, 20);
+  const baseCadena = sembrarMundoBase({
+    gestor: gestorCadena,
+    housing: new HousingLocal('L1', new AlmacenTest()),
+    idLocal: 'L1',
+    filas: 20,
+    columnas: 20,
+  });
+  assert(baseCadena !== null, 'la base de la cadena se siembra');
+  if (baseCadena) {
+    const creadas = sembrarCadenaZonas(gestorCadena, baseCadena.nodoHijo, 3, { filas: 20, columnas: 20 });
+    assert(creadas.length === 3, 'sembrarCadenaZonas crea 3 zonas nuevas (2..4)');
+    assert(
+      creadas.map((n) => n.id).join(',') === 'zona-abierto-2,zona-abierto-3,zona-abierto-4',
+      'las zonas nuevas tienen ids consecutivos',
+    );
+    const z2 = gestorCadena.mundo.get('zona-abierto-2')!;
+    const z3 = gestorCadena.mundo.get('zona-abierto-3')!;
+    const z4 = gestorCadena.mundo.get('zona-abierto-4')!;
+    assert(
+      gestorCadena.transformAbsoluto(z2.id).dc === 40 &&
+        gestorCadena.transformAbsoluto(z3.id).dc === 60 &&
+        gestorCadena.transformAbsoluto(z4.id).dc === 80,
+      'la cadena coloca las zonas al este con dc creciente',
+    );
+    assert(
+      gestorCadena.transformAbsoluto(z2.id).df === 0 &&
+        gestorCadena.transformAbsoluto(z3.id).df === 0 &&
+        gestorCadena.transformAbsoluto(z4.id).df === 0,
+      'con las mismas dimensiones la cadena mantiene la fila',
+    );
+    assert(
+      gestorCadena.mundo.size === 6,
+      'la cadena deja root + zona1 + 3 zonas + casa en el gestor',
+    );
+    const ida2 = gestorCadena.conectores.get('conector-zona-abierto-2');
+    gestorCadena.activarNodo('zona-abierto-1');
+    assert(
+      !!ida2 && ida2.lado === 'este' && gestorCadena.conectorEn(ida2.filaO, ida2.columnaO) === ida2,
+      'el conector zona1→zona2 es una costura este registrada en su celda',
+    );
+    const vuelta2 = gestorCadena.conectores.get('conector-zona-abierto-2-vuelta');
+    assert(
+      !!vuelta2 && vuelta2.lado === 'oeste' && vuelta2.nodoDestinoId === 'zona-abierto-1',
+      'la cadena crea el espejo oeste zona2→zona1',
+    );
+    const inicioZ2 = z2.celdas.flat().find((c) => c.esTransitable);
+    assert(
+      !!inicioZ2 &&
+        !!ida2 &&
+        alcanzable(
+          z2.celdas,
+          { fila: inicioZ2.fila, columna: inicioZ2.columna },
+          { fila: ida2.filaD, columna: ida2.columnaD },
+        ),
+      'la llegada a zona2 es alcanzable desde su interior',
+    );
+    const conectoresAntes = gestorCadena.conectores.size;
+    const creadas2 = sembrarCadenaZonas(gestorCadena, baseCadena.nodoHijo, 3, { filas: 20, columnas: 20 });
+    assert(creadas2.length === 3, 'la cadena es idempotente en nodos');
+    assert(
+      gestorCadena.mundo.size === 6 && gestorCadena.conectores.size === conectoresAntes,
+      'la cadena no duplica nodos ni conectores al repetirse',
+    );
+  }
 
   console.log(`${ok}/${total} ok`);
 }

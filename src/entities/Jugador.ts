@@ -23,7 +23,7 @@ export class Jugador extends EntidadRPG {
   personajeCreado: boolean = false;
   /** Equipo puesto (7 ranuras) e inventario (pilas de consumibles/materiales). */
   equipo: Equipo = equipoVacio();
-  inventario: Inventario = { pocion_vida: 3, flecha: 20 };
+  inventario: Inventario = { pocion_vida: 3, flecha: 20, mapa: 1 };
   /** Equipo poseído pero no puesto (bulto del loot). Se llena al recoger botín. */
   bulto: string[] = ['casco_hierro', 'daga'];
   /** Vida máxima sin equipo; `vidaMaxima` = base + bonus de vida del equipo. */
@@ -174,10 +174,19 @@ export class Jugador extends EntidadRPG {
     this.equipo = g.puesto;
     this.bulto = g.bulto;
     this.inventario = g.mochila;
+    this.asegurarHerramientasBase();
     this.aplicarEquipo();
   }
 
+  /** Herramientas permanentes que deben existir aunque la sesión sea antigua. */
+  asegurarHerramientasBase(): void {
+    if ((this.inventario.mapa ?? 0) <= 0) {
+      this.inventario = { ...this.inventario, mapa: 1 };
+    }
+  }
+
   consumirItem(id: string, cantidad: number = 1): void {
+    if (ITEMS[id]?.tipo === 'herramienta') return;
     this.inventario = consumir(this.inventario, id, cantidad);
   }
 
@@ -209,7 +218,13 @@ export class Jugador extends EntidadRPG {
   }
 
 
+  /** Inmunidad de depuración (activada con ?inmune=1). No afecta a partidas normales. */
+  public inmuneDebug: boolean = false;
+
   recibirDano(cantidad: number, atacante?: EntidadRPG | null): number {
+    if (this.inmuneDebug) {
+        return 0;
+    }
     if (Date.now() < this.inmunidadHasta) {
         return 0;
     }
@@ -221,7 +236,7 @@ export class Jugador extends EntidadRPG {
   }
 
   intentarMover(deltaFila: number, deltaColumna: number, game: IGame): boolean {
-    if (!this.estaVivo) return false;
+    if (!this.estaVivo && this.estadoVida !== 'fantasma') return false;
 
     const ahora = Date.now();
     const costePaso = 100 * (1 + this.penalizacion().movimiento);
@@ -241,26 +256,11 @@ export class Jugador extends EntidadRPG {
         if (game.esHost) {
             (game as any).colaAcciones.push({ id: idLocal, accion: { tipo: 'mover', df: deltaFila, dc: deltaColumna } });
         } else {
+            // El invitado manda la acción al host para su copia remota y además
+            // la resuelve en local: así recoge botín, abre cofres, recoge llaves
+            // y usa portales con la misma lógica que el anfitrión.
             enviar({ tipo: 'action', accion: { tipo: 'mover', df: deltaFila, dc: deltaColumna } });
-
-            // Predicción local para feedback inmediato
-            const sigF = this.fila + deltaFila;
-            const sigC = this.columna + deltaColumna;
-
-            // Solo predecir movimiento si no hay colisiones obvias con muros o NPCs
-            const celdaActual = game.mapaLaberinto[this.fila]?.[this.columna];
-            let muroBloquea = false;
-            if (deltaFila === -1 && celdaActual?.muros?.superior) muroBloquea = true;
-            if (deltaFila === 1 && celdaActual?.muros?.inferior) muroBloquea = true;
-            if (deltaColumna === -1 && celdaActual?.muros?.izquierdo) muroBloquea = true;
-            if (deltaColumna === 1 && celdaActual?.muros?.derecho) muroBloquea = true;
-
-            const npcEnCasilla = game.listaDeEnemigos.some(e => e.estaVivo && e.fila === sigF && e.columna === sigC);
-
-            if (!muroBloquea && !npcEnCasilla && game.mapaLaberinto[sigF]?.[sigC]?.esTransitable) {
-                this.fila = sigF;
-                this.columna = sigC;
-            }
+            (game as any).colaAcciones.push({ id: idLocal, accion: { tipo: 'mover', df: deltaFila, dc: deltaColumna } });
         }
         this.estaCaminando = true;
         return true;

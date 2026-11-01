@@ -4,6 +4,32 @@ import { SpriteManager } from './SpriteManager';
 import { AvatarCompositor } from './AvatarCompositor';
 import { aparienciaEfectiva } from './avatarTintes';
 import { carasHaciaSuelo, hashCelda, varianteSuelo } from '../world/autotile';
+import type { NivelNodo } from '../world/streaming';
+
+const LOD_TAMANO_CELDA = 8;
+
+interface CacheNodo {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  valido: boolean;
+  ambiente: 'dungeon' | 'casa' | 'campo';
+  nivel: 'hot' | 'lod';
+  tamanoCelda: number;
+}
+
+interface NodoRender {
+  id: string;
+  celdas: Celda[][];
+  filas: number;
+  columnas: number;
+  tipo: string;
+}
+
+interface NodoRenderEntry {
+  nodo: NodoRender;
+  transform: { df: number; dc: number };
+  nivel?: NivelNodo;
+}
 
 /**
  * Clase responsable de toda la lógica de renderizado del juego.
@@ -14,14 +40,12 @@ export class Renderer {
   private ctx: CanvasRenderingContext2D;
   public spriteManager: SpriteManager;
   public avatarCompositor: AvatarCompositor;
-  private mazeCache: HTMLCanvasElement | null = null;
-  private mazeCacheCtx: CanvasRenderingContext2D | null = null;
-  private mazeCacheValida: boolean = false;
+  private cacheNodos: Map<string, CacheNodo> = new Map();
   private portalesHousingInactivos: Set<string> = new Set();
   /** Portales de housing (todos: ida y vuelta) para dibujarlos como casita con pulso. */
   private portalesHousing: Set<string> = new Set();
   /** Ambiente del nodo activo: 'casa' cambia el tema de suelos/muros. */
-  private ambiente: 'dungeon' | 'casa' = 'dungeon';
+  private ambiente: 'dungeon' | 'casa' | 'campo' = 'dungeon';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -86,30 +110,162 @@ export class Renderer {
   }
 
   /**
-   * Dibuja el suelo, muros y objetos estáticos del laberinto.
+   * Offset de cámara en coordenadas de **mundo**: centra la posición visual de
+   * mundo del protagonista en el viewport.
+   */
+  obtenerOffsetCamaraMundo(
+    worldVisual: { fila: number; columna: number },
+    config: GameConfig,
+  ): CameraOffset {
+    const { TAMANO_CELDA, ALTO_UI_TOP, ALTO_UI_BOTTOM } = config;
+    const mazeWidth = this.canvas.width;
+    const mazeHeight = this.canvas.height - ALTO_UI_TOP - ALTO_UI_BOTTOM;
+    const colOffset = worldVisual.columna - (mazeWidth / TAMANO_CELDA / 2) + 0.5;
+    const filaOffset = worldVisual.fila - (mazeHeight / TAMANO_CELDA / 2) + 0.5;
+    return { colOffset, filaOffset };
+  }
+
+  /**
+   * Dibuja todos los nodos visibles con cámara de mundo. El nodo activo aporta
+   * además drops y capas dinámicas; los vecinos se dibujan congelados.
+   */
+  dibujarMundo(
+    nodos: ReadonlyArray<NodoRenderEntry>,
+    offsetMundo: CameraOffset,
+    config: GameConfig,
+    drops?: { f: number; c: number; id: string }[],
+    nodoActivoId?: string,
+    persistenceOverride?: number,
+  ): void {
+    const orden: Record<NivelNodo, number> = { cold: 0, lod: 1, hot: 2, activo: 3 };
+    const ordenados = [...nodos].sort(
+      (a, b) => (orden[a.nivel ?? 'hot'] ?? 2) - (orden[b.nivel ?? 'hot'] ?? 2),
+    );
+    let offsetActivo: CameraOffset | null = null;
+    for (const entry of ordenados) {
+      const offset = {
+        colOffset: offsetMundo.colOffset - entry.transform.dc,
+        filaOffset: offsetMundo.filaOffset - entry.transform.df,
+      };
+      const nivel = entry.nivel ?? 'hot';
+      if (nivel === 'lod') {
+        // LOD: miniatura atenuada, sin capas dinámicas ni niebla por celda.
+        this.cacheNodoDibujar(entry.nodo, offset, config, 'lod');
+        continue;
+      }
+      this.cacheNodoDibujar(entry.nodo, offset, config, 'hot');
+      this.dibujarPulsoHousing(entry.nodo.celdas, offset, config);
+      this.dibujarTesoros(entry.nodo.celdas, offset, config);
+      this.dibujarSalida(entry.nodo.celdas, offset, config);
+      this.dibujarConectoresDebug(entry.nodo.celdas, offset, config);
+      this.dibujarNiebla(entry.nodo.celdas, offset, config, persistenceOverride);
+      if (entry.nodo.id === nodoActivoId) offsetActivo = offset;
+    }
+    if (offsetActivo) this.dibujarDrops(offsetActivo, config, drops);
+  }
+
+  /**
+   * Wrapper de compatibilidad para el editor (un solo mapa local).
    */
   dibujarLaberinto(mapaLaberinto: Celda[][], offset: CameraOffset, config: GameConfig, drops?: { f: number; c: number; id: string }[]) {
-    this.cacheMazeDibujar(mapaLaberinto, offset, config);
-
-    const { TAMANO_CELDA, ALTO_UI_TOP, NUMERO_FILAS, NUMERO_COLUMNAS } = config;
-    const { colOffset, filaOffset } = offset;
-    const filaMeta = NUMERO_FILAS - 1;
-    const colMeta = NUMERO_COLUMNAS - 1;
-    const metaEnNodo = filaMeta < mapaLaberinto.length && colMeta < (mapaLaberinto[0]?.length ?? 0);
-    if (metaEnNodo &&
-        filaMeta >= filaOffset && filaMeta < filaOffset + config.CELDAS_VISIBLES_Y &&
-        colMeta >= colOffset && colMeta < colOffset + config.CELDAS_VISIBLES_X) {
-      this.ctx.fillStyle = 'rgba(0, 200, 0, 0.6)';
-      this.ctx.fillRect((colMeta - colOffset) * TAMANO_CELDA + 2, (filaMeta - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP + 2, TAMANO_CELDA - 4, TAMANO_CELDA - 4);
-      this.ctx.fillStyle = '#050';
-      this.ctx.font = 'bold 10px monospace';
-      this.ctx.textAlign = 'center';
-      this.ctx.fillText('META', (colMeta - colOffset) * TAMANO_CELDA + TAMANO_CELDA / 2, (filaMeta - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP + TAMANO_CELDA / 2 + 4);
-      this.ctx.textAlign = 'left';
-    }
-
+    const nodo = this.nodoSintetico(mapaLaberinto);
+    this.cacheNodoDibujar(nodo, offset, config);
     this.dibujarPulsoHousing(mapaLaberinto, offset, config);
     this.dibujarDrops(offset, config, drops);
+    this.dibujarTesoros(mapaLaberinto, offset, config);
+    this.dibujarSalida(mapaLaberinto, offset, config);
+    this.dibujarConectoresDebug(mapaLaberinto, offset, config);
+  }
+
+  private nodoSintetico(mapaLaberinto: Celda[][]): NodoRender {
+    return {
+      id: '__laberinto__',
+      celdas: mapaLaberinto,
+      filas: mapaLaberinto.length,
+      columnas: mapaLaberinto[0]?.length ?? 0,
+      tipo: 'mazmorra',
+    };
+  }
+
+  /** Portal de salida aleatorio (F4): pulso verde sobre la celda marcada. */
+  private dibujarSalida(mapaLaberinto: Celda[][], offset: CameraOffset, config: GameConfig) {
+    const { TAMANO_CELDA, ALTO_UI_TOP, CELDAS_VISIBLES_X, CELDAS_VISIBLES_Y } = config;
+    const { colOffset, filaOffset } = offset;
+    const fInicio = Math.max(0, Math.floor(filaOffset));
+    const fFin = Math.min(mapaLaberinto.length - 1, Math.ceil(filaOffset + CELDAS_VISIBLES_Y));
+    const cInicio = Math.max(0, Math.floor(colOffset));
+    const cFin = Math.min((mapaLaberinto[0]?.length ?? 0) - 1, Math.ceil(colOffset + CELDAS_VISIBLES_X));
+    const fase = (performance.now() % 1200) / 1200;
+    const alpha = 0.3 + 0.35 * (1 - fase);
+    for (let fila = fInicio; fila <= fFin; fila++) {
+      for (let columna = cInicio; columna <= cFin; columna++) {
+        const celda = mapaLaberinto[fila]?.[columna];
+        if (!celda?.esSalida) continue;
+        const x = (columna - colOffset) * TAMANO_CELDA;
+        const y = (fila - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP;
+        this.ctx.fillStyle = `rgba(0, 220, 120, ${alpha})`;
+        this.ctx.fillRect(x + 2, y + 2, TAMANO_CELDA - 4, TAMANO_CELDA - 4);
+        this.ctx.strokeStyle = '#00ff88';
+        this.ctx.lineWidth = 2;
+        this.ctx.strokeRect(x + 2, y + 2, TAMANO_CELDA - 4, TAMANO_CELDA - 4);
+        this.ctx.fillStyle = '#004d26';
+        this.ctx.font = 'bold 9px monospace';
+        this.ctx.textAlign = 'center';
+        this.ctx.fillText('SALIDA', x + TAMANO_CELDA / 2, y + TAMANO_CELDA / 2 + 3);
+        this.ctx.textAlign = 'left';
+      }
+    }
+  }
+
+  /** DEBUG: parpadea sobre las celdas con conector (costuras) cuando la vista debug está activa. */
+  private dibujarConectoresDebug(mapaLaberinto: Celda[][], offset: CameraOffset, config: GameConfig) {
+    if (!config.vistaDebugActivada) return;
+    const { TAMANO_CELDA, ALTO_UI_TOP, CELDAS_VISIBLES_X, CELDAS_VISIBLES_Y } = config;
+    const { colOffset, filaOffset } = offset;
+    const fInicio = Math.max(0, Math.floor(filaOffset));
+    const fFin = Math.min(mapaLaberinto.length - 1, Math.ceil(filaOffset + CELDAS_VISIBLES_Y));
+    const cInicio = Math.max(0, Math.floor(colOffset));
+    const cFin = Math.min((mapaLaberinto[0]?.length ?? 0) - 1, Math.ceil(colOffset + CELDAS_VISIBLES_X));
+    const fase = (performance.now() % 800) / 800;
+    const alpha = 0.25 + 0.5 * (1 - fase);
+    for (let fila = fInicio; fila <= fFin; fila++) {
+      for (let columna = cInicio; columna <= cFin; columna++) {
+        const celda = mapaLaberinto[fila]?.[columna];
+        if (celda?.conectorId === null || celda?.conectorId === undefined) continue;
+        const x = (columna - colOffset) * TAMANO_CELDA;
+        const y = (fila - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP;
+        this.ctx.fillStyle = `rgba(255, 0, 255, ${alpha})`;
+        this.ctx.fillRect(x + 1, y + 1, TAMANO_CELDA - 2, TAMANO_CELDA - 2);
+        this.ctx.strokeStyle = '#ff00ff';
+        this.ctx.lineWidth = 2;
+        this.ctx.strokeRect(x + 1, y + 1, TAMANO_CELDA - 2, TAMANO_CELDA - 2);
+      }
+    }
+  }
+
+  /** Dibuja cofres y llaves visibles (capa dinámica: el estado cambia al abrir/recoger). */
+  private dibujarTesoros(mapaLaberinto: Celda[][], offset: CameraOffset, config: GameConfig) {
+    const { TAMANO_CELDA, ALTO_UI_TOP, CELDAS_VISIBLES_X, CELDAS_VISIBLES_Y } = config;
+    const { colOffset, filaOffset } = offset;
+    const emojiCofre: Record<string, string> = { hierro: '📦', acero: '🗃️', titanio: '💎' };
+    const emojiLlave: Record<string, string> = { hierro: '🗝️', acero: '🔑', titanio: '💠' };
+    const fInicio = Math.max(0, Math.floor(filaOffset));
+    const fFin = Math.min(mapaLaberinto.length - 1, Math.ceil(filaOffset + CELDAS_VISIBLES_Y));
+    const cInicio = Math.max(0, Math.floor(colOffset));
+    const cFin = Math.min((mapaLaberinto[0]?.length ?? 0) - 1, Math.ceil(colOffset + CELDAS_VISIBLES_X));
+    for (let fila = fInicio; fila <= fFin; fila++) {
+      for (let columna = cInicio; columna <= cFin; columna++) {
+        const celda = mapaLaberinto[fila]?.[columna];
+        if (!celda) continue;
+        const x = (columna - colOffset) * TAMANO_CELDA;
+        const y = (fila - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP;
+        if (celda.cofre) {
+          this.dibujarItemCache(this.ctx, `cofre_${celda.cofre}`, celda.cofre, x, y, TAMANO_CELDA, celda.cofreAbierto ? '📭' : (emojiCofre[celda.cofre] ?? '📦'));
+        } else if (celda.llave) {
+          this.dibujarItemCache(this.ctx, `llave_${celda.llave}`, celda.llave, x, y, TAMANO_CELDA, emojiLlave[celda.llave] ?? '🔑');
+        }
+      }
+    }
   }
 
   /** Dibuja el botín caído en el suelo (capa dinámica, fuera de la caché del laberinto). */
@@ -117,7 +273,7 @@ export class Renderer {
     if (!drops || drops.length === 0) return;
     const { TAMANO_CELDA, ALTO_UI_TOP } = config;
     const { colOffset, filaOffset } = offset;
-    const emoji: Record<string, string> = { pico: '⛏️', comida: '🍎', pocion_vida: '🧪', flecha: '➶' };
+    const emoji: Record<string, string> = { pico: '⛏️', comida: '🍎', pocion_vida: '🧪', flecha: '➶', oro: '🪙' };
     for (const d of drops) {
       const x = (d.c - colOffset) * TAMANO_CELDA;
       const y = (d.f - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP;
@@ -227,10 +383,12 @@ export class Renderer {
 
     const x = (entidad.visualColumna - colOffset) * TAMANO_CELDA + TAMANO_CELDA / 2;
     const y = (entidad.visualFila - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP + TAMANO_CELDA / 2;
+    const tamEntidad = TAMANO_CELDA * (entidad.escalaVisual ?? 1);
 
     this.ctx.save();
 
     const esNPC = entidad.tipo !== undefined;
+    const esFantasma = !esNPC && (entidad as any).estadoVida === 'fantasma';
     const clase = entidad.clase || entidad.tipo?.toLowerCase() || 'guerrero';
     const genero = !esNPC && aparienciaEfectiva(clase, entidad.apariencia).genero === 'f' ? 'player_f' : 'player';
     const prefix = esNPC ? 'npc' : genero;
@@ -240,7 +398,12 @@ export class Renderer {
     // Cadena de fallback visual: preferir siempre un sprite real sobre figuras geométricas
     let keyADibujar: string | null = null;
 
-    if (entidad.estaVivo) {
+    if (esFantasma) {
+        const idleKey = `${prefix}_${clase}_idle`;
+        if (this.spriteManager.obtenerSprite(idleKey)) keyADibujar = idleKey;
+        else if (this.spriteManager.obtenerSprite(`${idleKey}_0`)) keyADibujar = `${idleKey}_0`;
+        else if (this.spriteManager.obtenerSprite(`${prefix}_${clase}`)) keyADibujar = `${prefix}_${clase}`;
+    } else if (entidad.estaVivo) {
         if (this.spriteManager.obtenerSprite(spriteKey)) {
             keyADibujar = spriteKey;
         } else if (this.spriteManager.obtenerSprite(keyBase)) {
@@ -266,6 +429,11 @@ export class Renderer {
         }
     }
 
+    if (esFantasma) {
+        this.ctx.globalAlpha = 0.45;
+        this.ctx.filter = 'sepia(1) hue-rotate(160deg) saturate(2) brightness(1.2)';
+    }
+
     let dibujado = false;
     if (keyADibujar) {
         // Avatar personalizado: variante tineada si la apariencia no es el defecto
@@ -275,17 +443,19 @@ export class Renderer {
                 keyADibujar, clase, entidad.estadoActual, aparienciaEfectiva(clase, entidad.apariencia));
             if (variante) keyADibujar = variante;
         }
-        dibujado = this.spriteManager.dibujarSprite(this.ctx, keyADibujar, x - TAMANO_CELDA / 2, y - TAMANO_CELDA / 2, TAMANO_CELDA, TAMANO_CELDA);
+        dibujado = this.spriteManager.dibujarSprite(this.ctx, keyADibujar, x - tamEntidad / 2, y - tamEntidad / 2, tamEntidad, tamEntidad);
     }
 
     if (!dibujado) {
-        if (!entidad.estaVivo) {
-            this.dibujarTumba(x, y, TAMANO_CELDA);
+        if (esFantasma) {
+            this.dibujarJugadorFallback(entidad, x, y, tamEntidad);
+        } else if (!entidad.estaVivo) {
+            this.dibujarTumba(x, y, tamEntidad);
         } else {
             if (esNPC) {
-                this.dibujarNPCFallback(entidad, x, y, TAMANO_CELDA);
+                this.dibujarNPCFallback(entidad, x, y, tamEntidad);
             } else {
-                this.dibujarJugadorFallback(entidad, x, y, TAMANO_CELDA);
+                this.dibujarJugadorFallback(entidad, x, y, tamEntidad);
             }
         }
     }
@@ -293,8 +463,18 @@ export class Renderer {
     this.ctx.restore();
 
     // Dibujar elementos adicionales
-    this.dibujarBarraVida(entidad, offset, config, mapaLaberinto, x, y);
+    this.dibujarBarraVida(entidad, offset, config, mapaLaberinto, x, y, tamEntidad);
     this.dibujarBubbleChat(entidad, offset, config, x, y);
+
+    // Balrog: etiqueta roja visible a distancia
+    if (entidad.tipo === 'Balrog' && entidad.estaVivo) {
+        this.ctx.save();
+        this.ctx.fillStyle = '#ff3b30';
+        this.ctx.font = 'bold 12px monospace';
+        this.ctx.textAlign = 'center';
+        this.ctx.fillText('BALROG', x, y - tamEntidad * 0.65);
+        this.ctx.restore();
+    }
 
     // Dibujar etiqueta de nombre para otros jugadores
     if (!esNPC && prefix === 'player') {
@@ -308,16 +488,45 @@ export class Renderer {
   private dibujarEtiquetaNombre(entidad: IEntidadRPG, x: number, y: number, tamanoCelda: number) {
       const escala = tamanoCelda * 0.6;
       this.ctx.save();
-      this.ctx.fillStyle = entidad.estaVivo ? (entidad.color || '#fff') : '#555';
+      const esFantasma = (entidad as any).estadoVida === 'fantasma';
+      this.ctx.fillStyle = esFantasma ? '#7fd4ff' : (entidad.estaVivo ? (entidad.color || '#fff') : '#555');
       this.ctx.font = 'bold 10px monospace';
       this.ctx.textAlign = 'center';
-      this.ctx.fillText(entidad.nombre, x, y - escala);
+      const nombre = (entidad as any).esHost ? `[HOST] ${entidad.nombre}` : entidad.nombre;
+      this.ctx.fillText(nombre, x, y - escala);
       this.ctx.restore();
   }
 
   /**
    * Dibuja una lápida en la posición indicada.
    */
+  /** F5: marca el cuerpo de un fantasma (ancla de resurrección). */
+  dibujarCuerpoFantasma(entidad: IEntidadRPG, offset: CameraOffset, config: GameConfig, mapaLaberinto?: Celda[][]) {
+    if ((entidad as any).estadoVida !== 'fantasma') return;
+    const f = (entidad as any).cuerpoF;
+    const c = (entidad as any).cuerpoC;
+    if (f == null || c == null) return;
+    const { colOffset, filaOffset } = offset;
+    const { TAMANO_CELDA, ALTO_UI_TOP, CELDAS_VISIBLES_X, CELDAS_VISIBLES_Y, TIEMPO_DESVANECIMIENTO_NIEBLA, vistaDebugActivada } = config;
+    if (f < filaOffset - 1 || f >= filaOffset + CELDAS_VISIBLES_Y + 1 ||
+        c < colOffset - 1 || c >= colOffset + CELDAS_VISIBLES_X + 1) return;
+    if (!vistaDebugActivada && mapaLaberinto) {
+      const celda = mapaLaberinto[f]?.[c];
+      if (!celda || celda.ultimoAvistamiento === 0 || Date.now() - celda.ultimoAvistamiento > TIEMPO_DESVANECIMIENTO_NIEBLA) return;
+    }
+    const x = (c - colOffset) * TAMANO_CELDA + TAMANO_CELDA / 2;
+    const y = (f - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP + TAMANO_CELDA / 2;
+    this.ctx.save();
+    this.ctx.globalAlpha = 0.5;
+    this.dibujarTumba(x, y + TAMANO_CELDA * 0.15, TAMANO_CELDA * 0.8);
+    this.ctx.globalAlpha = 0.9;
+    this.ctx.fillStyle = '#7fd4ff';
+    this.ctx.font = 'bold 9px monospace';
+    this.ctx.textAlign = 'center';
+    this.ctx.fillText(`cuerpo de ${entidad.nombre}`, x, y - TAMANO_CELDA * 0.45);
+    this.ctx.restore();
+  }
+
   private dibujarTumba(x: number, y: number, tamanoCelda: number) {
     this.ctx.fillStyle = '#888';
     this.ctx.strokeStyle = '#444';
@@ -413,6 +622,56 @@ export class Renderer {
       this.ctx.ellipse(x, y + 2, escala, escala * 1.2, 0, 0, Math.PI * 2);
       this.ctx.fill();
       this.ctx.stroke();
+    } else if (tipo === "Balrog") {
+      const pulso = 0.8 + 0.2 * Math.sin(performance.now() / 160);
+      this.ctx.save();
+      this.ctx.shadowColor = '#ff3300';
+      this.ctx.shadowBlur = 18 * pulso;
+      // Alas
+      this.ctx.fillStyle = '#4a0000';
+      this.ctx.beginPath();
+      this.ctx.moveTo(x - escala * 0.4, y);
+      this.ctx.lineTo(x - escala * 1.8, y - escala * 0.9);
+      this.ctx.lineTo(x - escala * 1.2, y + escala * 0.8);
+      this.ctx.closePath();
+      this.ctx.fill();
+      this.ctx.beginPath();
+      this.ctx.moveTo(x + escala * 0.4, y);
+      this.ctx.lineTo(x + escala * 1.8, y - escala * 0.9);
+      this.ctx.lineTo(x + escala * 1.2, y + escala * 0.8);
+      this.ctx.closePath();
+      this.ctx.fill();
+      // Cuerpo
+      this.ctx.fillStyle = '#b30000';
+      this.ctx.beginPath();
+      this.ctx.ellipse(x, y, escala * 1.1, escala * 1.35, 0, 0, Math.PI * 2);
+      this.ctx.fill();
+      this.ctx.strokeStyle = '#ffcc00';
+      this.ctx.lineWidth = 2;
+      this.ctx.stroke();
+      // Cuernos
+      this.ctx.strokeStyle = '#1a0000';
+      this.ctx.lineWidth = 3;
+      this.ctx.beginPath();
+      this.ctx.moveTo(x - escala * 0.6, y - escala * 0.9);
+      this.ctx.lineTo(x - escala * 0.9, y - escala * 1.6);
+      this.ctx.moveTo(x + escala * 0.6, y - escala * 0.9);
+      this.ctx.lineTo(x + escala * 0.9, y - escala * 1.6);
+      this.ctx.stroke();
+      // Ojos
+      this.ctx.fillStyle = '#ffe600';
+      this.ctx.beginPath();
+      this.ctx.arc(x - escala * 0.35, y - escala * 0.2, escala * 0.14, 0, Math.PI * 2);
+      this.ctx.arc(x + escala * 0.35, y - escala * 0.2, escala * 0.14, 0, Math.PI * 2);
+      this.ctx.fill();
+      // Boca
+      this.ctx.strokeStyle = '#1a0000';
+      this.ctx.lineWidth = 2;
+      this.ctx.beginPath();
+      this.ctx.moveTo(x - escala * 0.3, y + escala * 0.45);
+      this.ctx.quadraticCurveTo(x, y + escala * 0.7, x + escala * 0.3, y + escala * 0.45);
+      this.ctx.stroke();
+      this.ctx.restore();
     } else {
       this.ctx.fillStyle = '#5C4033';
       this.ctx.fillRect(x - escala, y - escala/2, escala * 2, escala * 1.5);
@@ -423,7 +682,8 @@ export class Renderer {
   /**
    * Dibuja la barra de vida sobre una entidad.
    */
-  dibujarBarraVida(entidad: IEntidadRPG, offset: CameraOffset, config: GameConfig, mapaLaberinto?: Celda[][], preCalcX?: number, preCalcY?: number) {
+  dibujarBarraVida(entidad: IEntidadRPG, offset: CameraOffset, config: GameConfig, mapaLaberinto?: Celda[][], preCalcX?: number, preCalcY?: number, tamanoEntidad: number = config.TAMANO_CELDA) {
+    if ((entidad as any).estadoVida === 'fantasma') return;
     const { colOffset, filaOffset } = offset;
     const { TAMANO_CELDA, ALTO_UI_TOP, vistaDebugActivada, TIEMPO_DESVANECIMIENTO_NIEBLA } = config;
 
@@ -440,9 +700,9 @@ export class Renderer {
         }
     }
 
-    const x = preCalcX ? preCalcX - TAMANO_CELDA / 2 + 2 : (entidad.visualColumna - colOffset) * TAMANO_CELDA + 2;
-    const y = preCalcY ? preCalcY - TAMANO_CELDA / 2 + 2 : (entidad.visualFila - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP + 2;
-    const anchoBarra = TAMANO_CELDA - 4;
+    const x = preCalcX ? preCalcX - tamanoEntidad / 2 + 2 : (entidad.visualColumna - colOffset) * TAMANO_CELDA + 2;
+    const y = preCalcY ? preCalcY - tamanoEntidad / 2 + 2 : (entidad.visualFila - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP + 2;
+    const anchoBarra = tamanoEntidad - 4;
     const altoBarra = 4;
 
     const pct = entidad.vidaActual / entidad.vidaMaxima;
@@ -512,7 +772,23 @@ export class Renderer {
     this.ctx.fillText(`HP: ${game.protagonista.vidaActual}/${game.protagonista.vidaMaxima}`, 20, 32);
     const stHeroe = game.protagonista.statsEfectivos();
     this.ctx.fillText(`FUE:${stHeroe.fuerza} AGI:${stHeroe.agilidad}`, 20, 44);
-    this.ctx.fillText(`INT:${stHeroe.inteligencia} XP:${game.protagonista.puntosExperiencia}`, 20, 56);
+    this.ctx.fillText(`INT:${stHeroe.inteligencia} XP:${game.protagonista.puntosExperiencia} ORO:${game.protagonista.inventario.oro ?? 0}`, 20, 56);
+    this.ctx.textAlign = 'right';
+    this.ctx.fillText(
+      `LLAVES:H${game.protagonista.inventario.llave_hierro ?? 0} A${game.protagonista.inventario.llave_acero ?? 0} T${game.protagonista.inventario.llave_titanio ?? 0}`,
+      this.canvas.width - 10,
+      56,
+    );
+    this.ctx.textAlign = 'left';
+
+    if (game.mpActivo && game.hostNick) {
+      this.ctx.save();
+      this.ctx.fillStyle = '#ffd700';
+      this.ctx.font = 'bold 11px monospace';
+      this.ctx.textAlign = 'center';
+      this.ctx.fillText(`HOST: ${game.esHost ? 'tú' : game.hostNick}`, this.canvas.width / 2, 20);
+      this.ctx.restore();
+    }
 
     let enemigoVisible = game.obtenerEnemigoAMostrar();
     if (enemigoVisible) {
@@ -532,14 +808,60 @@ export class Renderer {
       this.ctx.fillText(msj, 10, this.canvas.height - ALTO_UI_BOTTOM + 20 + (i * 15));
     });
 
+    if (!game.juegoTerminado) {
+      const celdaActual = game.mapaLaberinto?.[game.protagonista.fila]?.[game.protagonista.columna];
+      if (celdaActual?.esSalida) {
+        const info = game.esperaInfo;
+        const texto = info
+          ? `EN LA SALIDA — esperando a ${info.esperando} jugador(es)`
+          : 'EN LA SALIDA';
+        this.ctx.save();
+        this.ctx.fillStyle = 'rgba(0, 80, 40, 0.85)';
+        this.ctx.fillRect(this.canvas.width / 2 - 170, ALTO_UI_TOP + 10, 340, 24);
+        this.ctx.fillStyle = '#7dffb0';
+        this.ctx.font = 'bold 12px monospace';
+        this.ctx.textAlign = 'center';
+        this.ctx.fillText(texto, this.canvas.width / 2, ALTO_UI_TOP + 26);
+        this.ctx.textAlign = 'left';
+        this.ctx.restore();
+      } else if (!game.protagonista.estaVivo) {
+        this.ctx.save();
+        this.ctx.fillStyle = 'rgba(0,0,0,0.55)';
+        this.ctx.fillRect(this.canvas.width / 2 - 150, ALTO_UI_TOP + 10, 300, 24);
+        this.ctx.fillStyle = '#ff6666';
+        this.ctx.font = 'bold 12px monospace';
+        this.ctx.textAlign = 'center';
+        this.ctx.fillText('HAS CAÍDO — esperando el final', this.canvas.width / 2, ALTO_UI_TOP + 26);
+        this.ctx.textAlign = 'left';
+        this.ctx.restore();
+      }
+    }
+
     if (game.juegoTerminado) {
       this.ctx.fillStyle = 'rgba(0,0,0,0.7)';
       this.ctx.fillRect(0, ALTO_UI_TOP, this.canvas.width, this.canvas.height - ALTO_UI_TOP - ALTO_UI_BOTTOM);
       this.ctx.fillStyle = '#fff';
-      this.ctx.font = 'bold 16px monospace';
       this.ctx.textAlign = 'center';
-      const msjFin = game.protagonista.vidaActual > 0 ? "¡VICTORIA!" : "HAS CAÍDO";
-      this.ctx.fillText(msjFin, this.canvas.width / 2, ALTO_UI_TOP + 100);
+      const resultados = [...(game.resultados ?? [])].sort((a: any, b: any) => b.puntuacion - a.puntuacion);
+      if (resultados.length > 0) {
+        this.ctx.font = 'bold 18px monospace';
+        this.ctx.fillText('RESULTADOS', this.canvas.width / 2, ALTO_UI_TOP + 60);
+        const columnas = [0.15, 0.4, 0.52, 0.62, 0.72, 0.85];
+        const cabeceras = ['JUGADOR', 'ORO', 'XP', 'BAJAS', 'TIEMPO', 'PUNTOS'];
+        this.ctx.font = 'bold 11px monospace';
+        cabeceras.forEach((h, i) => this.ctx.fillText(h, this.canvas.width * columnas[i], ALTO_UI_TOP + 90));
+        this.ctx.font = '12px monospace';
+        resultados.forEach((r: any, idx: number) => {
+          const y = ALTO_UI_TOP + 115 + idx * 20;
+          const nombre = r.nombre === game.hostNick ? `[HOST] ${r.nombre}` : r.nombre;
+          const valores = [nombre, String(r.oro), String(r.xp), String(r.bajas), `${r.segundos}s`, String(r.puntuacion)];
+          valores.forEach((v, i) => this.ctx.fillText(v, this.canvas.width * columnas[i], y));
+        });
+      } else {
+        this.ctx.font = 'bold 16px monospace';
+        const msjFin = game.protagonista.vidaActual > 0 ? "¡VICTORIA!" : "HAS CAÍDO";
+        this.ctx.fillText(msjFin, this.canvas.width / 2, ALTO_UI_TOP + 100);
+      }
       this.ctx.textAlign = 'left';
     }
   }
@@ -782,52 +1104,73 @@ export class Renderer {
 
   getCtx() { return this.ctx; }
 
-  inicializarCacheLaberinto(mapaLaberinto: Celda[][], config: GameConfig) {
-    const { TAMANO_CELDA, NUMERO_FILAS, NUMERO_COLUMNAS } = config;
-    const w = NUMERO_COLUMNAS * TAMANO_CELDA;
-    const h = NUMERO_FILAS * TAMANO_CELDA;
-    if (!this.mazeCache || this.mazeCache.width !== w || this.mazeCache.height !== h) {
-      this.mazeCache = document.createElement('canvas');
-      this.mazeCache.width = w;
-      this.mazeCache.height = h;
-      this.mazeCacheCtx = this.mazeCache.getContext('2d')!;
+  private inicializarCacheNodo(
+    nodo: NodoRender,
+    config: GameConfig,
+    nivel: 'hot' | 'lod' = 'hot',
+  ): CacheNodo {
+    const tam = nivel === 'lod' ? LOD_TAMANO_CELDA : config.TAMANO_CELDA;
+    const clave = nivel === 'lod' ? `${nodo.id}:lod` : nodo.id;
+    const w = Math.max(1, nodo.columnas) * tam;
+    const h = Math.max(1, nodo.filas) * tam;
+    const ambiente: 'dungeon' | 'casa' | 'campo' =
+      nodo.id === '__laberinto__' ? this.ambiente : nodo.tipo === 'personal' ? 'casa' : nodo.tipo === 'abierto' ? 'campo' : 'dungeon';
+
+    let entry = this.cacheNodos.get(clave);
+    if (!entry || entry.canvas.width !== w || entry.canvas.height !== h || entry.ambiente !== ambiente || entry.nivel !== nivel) {
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      entry = { canvas, ctx: canvas.getContext('2d')!, valido: false, ambiente, nivel, tamanoCelda: tam };
+      this.cacheNodos.set(clave, entry);
     }
-    const ctx = this.mazeCacheCtx!;
+    if (entry.valido) return entry;
+
+    const anterior = this.ambiente;
+    this.ambiente = ambiente;
+    const ctx = entry.ctx;
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, w, h);
 
-    // El nodo activo puede ser más pequeño que el mundo (p.ej. la casa contenida):
-    // iterar por las dimensiones reales del nodo para no leer celdas inexistentes.
-    const filasNodo = mapaLaberinto.length;
-    const columnasNodo = filasNodo > 0 ? mapaLaberinto[0].length : 0;
+    const mapaLaberinto = nodo.celdas;
+    const filasNodo = nodo.filas;
+    const columnasNodo = nodo.columnas;
 
     for (let fila = 0; fila < filasNodo; fila++) {
       const filaCeldas = mapaLaberinto[fila];
-      for (let columna = 0; columna < filaCeldas.length; columna++) {
+      if (!filaCeldas) continue;
+      for (let columna = 0; columna < columnasNodo; columna++) {
         const celda = filaCeldas[columna];
-        const x = columna * TAMANO_CELDA;
-        const y = fila * TAMANO_CELDA;
+        if (!celda) continue;
+        const x = columna * tam;
+        const y = fila * tam;
 
         if (!celda.esTransitable) {
-          this.pintarBloqueMuro(ctx, mapaLaberinto, fila, columna, x, y, TAMANO_CELDA, filasNodo, columnasNodo);
+          this.pintarBloqueMuro(ctx, mapaLaberinto, fila, columna, x, y, tam, filasNodo, columnasNodo);
           continue;
         }
 
-        this.pintarSuelo(ctx, celda, fila, columna, x, y, TAMANO_CELDA);
+        this.pintarSuelo(ctx, celda, fila, columna, x, y, tam);
 
-        // Sombra interior en los bordes que dan a muro: profundidad barata (en caché)
+        // Sombra interior en los bordes que dan a muro: profundidad barata (en caché).
+        // En una costura abierta (muro false) no se pinta, para que el nodo vecino
+        // se lea como continuación y no como borde de mapa.
         ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-        const banda = Math.max(3, Math.floor(TAMANO_CELDA * 0.12));
-        if (fila === 0 || !mapaLaberinto[fila - 1][columna].esTransitable || celda.muros.superior) ctx.fillRect(x, y, TAMANO_CELDA, banda);
-        if (fila === filasNodo - 1 || !mapaLaberinto[fila + 1][columna].esTransitable || celda.muros.inferior) ctx.fillRect(x, y + TAMANO_CELDA - banda, TAMANO_CELDA, banda);
-        if (columna === 0 || !mapaLaberinto[fila][columna - 1].esTransitable || celda.muros.izquierdo) ctx.fillRect(x, y, banda, TAMANO_CELDA);
-        if (columna === columnasNodo - 1 || !mapaLaberinto[fila][columna + 1].esTransitable || celda.muros.derecho) ctx.fillRect(x + TAMANO_CELDA - banda, y, banda, TAMANO_CELDA);
+        const banda = Math.max(3, Math.floor(tam * 0.12));
+        const sombraSuperior = celda.muros.superior || (fila > 0 && !mapaLaberinto[fila - 1][columna].esTransitable);
+        const sombraInferior = celda.muros.inferior || (fila < filasNodo - 1 && !mapaLaberinto[fila + 1][columna].esTransitable);
+        const sombraIzquierda = celda.muros.izquierdo || (columna > 0 && !mapaLaberinto[fila][columna - 1].esTransitable);
+        const sombraDerecha = celda.muros.derecho || (columna < columnasNodo - 1 && !mapaLaberinto[fila][columna + 1].esTransitable);
+        if (sombraSuperior) ctx.fillRect(x, y, tam, banda);
+        if (sombraInferior) ctx.fillRect(x, y + tam - banda, tam, banda);
+        if (sombraIzquierda) ctx.fillRect(x, y, banda, tam);
+        if (sombraDerecha) ctx.fillRect(x + tam - banda, y, banda, tam);
 
         if (celda.burbuja) {
           ctx.strokeStyle = '#87CEEB';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(x + TAMANO_CELDA / 2, y + TAMANO_CELDA / 2, TAMANO_CELDA / 2.5, 0, Math.PI * 2);
+          ctx.arc(x + tam / 2, y + tam / 2, tam / 2.5, 0, Math.PI * 2);
           ctx.stroke();
           ctx.fillStyle = 'rgba(135, 206, 235, 0.3)';
           ctx.fill();
@@ -841,14 +1184,14 @@ export class Renderer {
           ctx.globalAlpha = atenuado ? 0.25 : 1;
           if (esHousing && this.spriteManager.obtenerSprite('casa_portal_casita')) {
             // El portal de housing se ve como una casita (el pulso se dibuja en la capa viva).
-            this.spriteManager.dibujarSprite(ctx, 'casa_portal_casita', x, y, TAMANO_CELDA, TAMANO_CELDA);
+            this.spriteManager.dibujarSprite(ctx, 'casa_portal_casita', x, y, tam, tam);
           } else {
             ctx.fillStyle = 'rgba(0, 0, 255, 0.4)';
             ctx.beginPath();
-            ctx.moveTo(x + TAMANO_CELDA / 2, y + 5);
-            ctx.lineTo(x + TAMANO_CELDA - 5, y + TAMANO_CELDA / 2);
-            ctx.lineTo(x + TAMANO_CELDA / 2, y + TAMANO_CELDA - 5);
-            ctx.lineTo(x + 5, y + TAMANO_CELDA / 2);
+            ctx.moveTo(x + tam / 2, y + 5);
+            ctx.lineTo(x + tam - 5, y + tam / 2);
+            ctx.lineTo(x + tam / 2, y + tam - 5);
+            ctx.lineTo(x + 5, y + tam / 2);
             ctx.closePath();
             ctx.fill();
             ctx.strokeStyle = '#0000ff';
@@ -858,25 +1201,35 @@ export class Renderer {
         }
 
         if (celda.alimento) {
-          this.dibujarItemCache(ctx, celda.alimento.tipo, 'food', x, y, TAMANO_CELDA, '🍎');
+          this.dibujarItemCache(ctx, celda.alimento.tipo, 'food', x, y, tam, '🍎');
         }
 
         if (celda.tienePico) {
-          this.dibujarItemCache(ctx, 'pickaxe', 'pickaxe', x, y, TAMANO_CELDA, '⛏️');
+          this.dibujarItemCache(ctx, 'pickaxe', 'pickaxe', x, y, tam, '⛏️');
         }
 
         if (celda.tipoEscenario !== 'ninguno') {
           const spriteDyn = `dynamic_${celda.tipoEscenario}_${celda.estadoEscenario}_0`;
           if (this.spriteManager.obtenerSprite(spriteDyn)) {
-            this.spriteManager.dibujarSprite(ctx, spriteDyn, x, y, TAMANO_CELDA, TAMANO_CELDA);
+            this.spriteManager.dibujarSprite(ctx, spriteDyn, x, y, tam, tam);
           }
         }
       }
     }
-    this.mazeCacheValida = true;
+    entry.valido = true;
+    this.ambiente = anterior;
+    return entry;
+  }
+
+  inicializarCacheLaberinto(mapaLaberinto: Celda[][], config: GameConfig) {
+    this.inicializarCacheNodo(this.nodoSintetico(mapaLaberinto), config);
   }
 
   private pintarSuelo(ctx: CanvasRenderingContext2D, celda: Celda, fila: number, columna: number, x: number, y: number, tam: number) {
+    if (this.ambiente === 'campo') {
+      this.pintarSueloCampo(ctx, celda, fila, columna, x, y, tam);
+      return;
+    }
     // Tema casa: suelo según el material de la habitación (madera/baldosa/alfombra).
     if (this.ambiente === 'casa') {
       const material = celda.sueloDecor ?? 'madera';
@@ -905,7 +1258,61 @@ export class Renderer {
     ctx.fill();
   }
 
+  /** Césped, caminos de tierra y flores deterministas para zonas abiertas. */
+  private pintarSueloCampo(ctx: CanvasRenderingContext2D, celda: Celda, fila: number, columna: number, x: number, y: number, tam: number) {
+    const h = hashCelda(fila, columna);
+    const abiertos = [!celda.muros.superior, !celda.muros.inferior, !celda.muros.izquierdo, !celda.muros.derecho];
+    const nAbiertos = abiertos.filter(Boolean).length;
+    const esCamino = nAbiertos >= 3 || (!celda.muros.superior && !celda.muros.inferior) || (!celda.muros.izquierdo && !celda.muros.derecho);
+    if (esCamino) {
+      ctx.fillStyle = `rgb(${150 + Math.floor(h * 20)}, ${125 + Math.floor(h * 15)}, ${85 + Math.floor(h * 10)})`;
+      ctx.fillRect(x, y, tam, tam);
+      ctx.fillStyle = 'rgba(0,0,0,0.06)';
+      ctx.fillRect(x + tam * h, y + tam * 0.3, Math.max(1, tam * 0.05), Math.max(1, tam * 0.04));
+    } else {
+      const g = 120 + Math.floor(h * 50);
+      ctx.fillStyle = `rgb(${45 + Math.floor(h * 20)}, ${g}, ${55 + Math.floor(h * 20)})`;
+      ctx.fillRect(x, y, tam, tam);
+      if (h > 0.75) {
+        const colores = ['#ff6b8a', '#ffd93d', '#a78bfa', '#ffffff'];
+        ctx.fillStyle = colores[Math.floor(hashCelda(columna, fila) * 4) % 4];
+        ctx.beginPath();
+        ctx.arc(x + tam * 0.5, y + tam * 0.5, Math.max(1.5, tam * 0.08), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  /** Árboles y arbustos en las celdas no transitables (sustituyen la piedra). */
+  private pintarBloqueMuroCampo(ctx: CanvasRenderingContext2D, fila: number, columna: number, x: number, y: number, tam: number) {
+    const h = hashCelda(fila + 7, columna + 13);
+    ctx.fillStyle = `rgb(40, ${95 + Math.floor(h * 30)}, 45)`;
+    ctx.fillRect(x, y, tam, tam);
+    if (h > 0.35) {
+      ctx.fillStyle = '#5b3a1a';
+      const tw = Math.max(2, tam * 0.12);
+      ctx.fillRect(x + tam * 0.5 - tw / 2, y + tam * 0.6, tw, tam * 0.35);
+      ctx.fillStyle = '#2e7d32';
+      ctx.beginPath();
+      ctx.arc(x + tam * 0.5, y + tam * 0.45, tam * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#43a047';
+      ctx.beginPath();
+      ctx.arc(x + tam * 0.38, y + tam * 0.38, tam * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#388e3c';
+      ctx.beginPath();
+      ctx.arc(x + tam * 0.5, y + tam * 0.6, tam * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   private pintarBloqueMuro(ctx: CanvasRenderingContext2D, mapa: Celda[][], fila: number, columna: number, x: number, y: number, tam: number, numFilas: number, numColumnas: number) {
+    if (this.ambiente === 'campo') {
+      this.pintarBloqueMuroCampo(ctx, fila, columna, x, y, tam);
+      return;
+    }
     if (this.ambiente === 'casa') {
       const celda = mapa[fila][columna];
       if (celda.mueble && this.spriteManager.obtenerSprite(`casa_mueble_${celda.mueble}`)) {
@@ -1031,8 +1438,45 @@ export class Renderer {
     }
   }
 
+  invalidarCacheNodo(nodoId: string): void {
+    for (const clave of [nodoId, `${nodoId}:lod`]) {
+      const entry = this.cacheNodos.get(clave);
+      if (entry) entry.valido = false;
+    }
+  }
+
+  private eliminarCacheNodo(nodoId: string): void {
+    this.cacheNodos.delete(nodoId);
+    this.cacheNodos.delete(`${nodoId}:lod`);
+  }
+
+  private eliminarCacheCompleta(nodoId: string): void {
+    this.cacheNodos.delete(nodoId);
+  }
+
+  private eliminarCacheLod(nodoId: string): void {
+    this.cacheNodos.delete(`${nodoId}:lod`);
+  }
+
+  /** F4b: ajusta las cachés al nivel de streaming (cold se elimina). */
+  aplicarNiveles(
+    niveles: ReadonlyMap<string, NivelNodo>,
+    nodos: ReadonlyArray<{ nodo: NodoRender; transform: { df: number; dc: number } }>,
+  ): void {
+    for (const { nodo } of nodos) {
+      const nivel = niveles.get(nodo.id) ?? 'cold';
+      if (nivel === 'cold') {
+        this.eliminarCacheNodo(nodo.id);
+      } else if (nivel === 'lod') {
+        this.eliminarCacheCompleta(nodo.id);
+      } else {
+        this.eliminarCacheLod(nodo.id);
+      }
+    }
+  }
+
   invalidarCacheLaberinto() {
-    this.mazeCacheValida = false;
+    for (const entry of this.cacheNodos.values()) entry.valido = false;
   }
 
   setPortalesHousingInactivos(ids: ReadonlySet<string>): void {
@@ -1046,7 +1490,7 @@ export class Renderer {
       }
     }
     this.portalesHousingInactivos = new Set(ids);
-    if (cambia) this.mazeCacheValida = false;
+    if (cambia) this.invalidarCacheLaberinto();
   }
 
   /** Portales de housing (ida y vuelta): se dibujan como casita con pulso. */
@@ -1058,40 +1502,37 @@ export class Renderer {
       }
     }
     this.portalesHousing = new Set(ids);
-    if (cambia) this.mazeCacheValida = false;
+    if (cambia) this.invalidarCacheLaberinto();
   }
 
-  /** Cambia el tema de render (dungeon vs casa). Invalida la caché al cambiar. */
-  setAmbiente(ambiente: 'dungeon' | 'casa'): void {
+  /** Cambia el tema de render (dungeon vs casa). Invalida las cachés al cambiar. */
+  setAmbiente(ambiente: 'dungeon' | 'casa' | 'campo'): void {
     if (this.ambiente !== ambiente) {
       this.ambiente = ambiente;
-      this.mazeCacheValida = false;
+      this.invalidarCacheLaberinto();
     }
   }
 
-  private cacheMazeDibujar(mapaLaberinto: Celda[][], offset: CameraOffset, config: GameConfig) {
-    const { TAMANO_CELDA, ALTO_UI_TOP, CELDAS_VISIBLES_X, CELDAS_VISIBLES_Y } = config;
-    const { colOffset, filaOffset } = offset;
-
-    if (!this.mazeCacheValida || !this.mazeCache) {
-      this.inicializarCacheLaberinto(mapaLaberinto, config);
-    }
-
-    const viewW = CELDAS_VISIBLES_X * TAMANO_CELDA;
-    const viewH = CELDAS_VISIBLES_Y * TAMANO_CELDA;
-    let srcX = colOffset * TAMANO_CELDA;
-    let srcY = filaOffset * TAMANO_CELDA;
-    let dx = 0;
-    let dy = ALTO_UI_TOP;
-
-    if (srcX < 0) { dx = -srcX; srcX = 0; }
-    if (srcY < 0) { dy = -srcY + ALTO_UI_TOP; srcY = 0; }
-
-    const srcW = Math.min(this.mazeCache!.width - srcX, viewW);
-    const srcH = Math.min(this.mazeCache!.height - srcY, viewH);
-
+  private cacheNodoDibujar(
+    nodo: NodoRender,
+    offset: CameraOffset,
+    config: GameConfig,
+    nivel: 'hot' | 'lod' = 'hot',
+  ) {
+    const { TAMANO_CELDA, ALTO_UI_TOP } = config;
+    const entry = this.inicializarCacheNodo(nodo, config, nivel);
+    const dx = -offset.colOffset * TAMANO_CELDA;
+    const dy = -offset.filaOffset * TAMANO_CELDA + ALTO_UI_TOP;
     this.ctx.imageSmoothingEnabled = false;
-    this.ctx.drawImage(this.mazeCache!, srcX, srcY, srcW, srcH, dx, dy, srcW, srcH);
+    if (nivel === 'lod') {
+      const ancho = Math.max(1, nodo.columnas) * TAMANO_CELDA;
+      const alto = Math.max(1, nodo.filas) * TAMANO_CELDA;
+      this.ctx.globalAlpha = 0.55;
+      this.ctx.drawImage(entry.canvas, dx, dy, ancho, alto);
+      this.ctx.globalAlpha = 1;
+    } else {
+      this.ctx.drawImage(entry.canvas, dx, dy);
+    }
     this.ctx.imageSmoothingEnabled = true;
   }
 }

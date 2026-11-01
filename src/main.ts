@@ -6,15 +6,34 @@ import { EnemigoNPC } from './entities/EnemigoNPC';
 import { Renderer } from './core/Renderer';
 import { UIManager } from './ui/UIManager';
 import { LobbyManager, type LobbyMode } from './ui/LobbyManager';
+import { MapamundiUI, type EntradaMapaUI } from './ui/MapamundiUI';
 import { FirebaseManager } from './network/FirebaseManager';
 import { NetworkManager } from './network/NetworkManager';
 import { NetworkManagerHttp } from './network/NetworkManagerHttp';
 import { SignalingClient, crearSignalingClient, getSignalingUrl } from './network/SignalingClient';
+import { crearIdConexion, obtenerPlayerId } from './network/identidad';
+import { CoordinadorFirebase, CoordinadorHttp, type CoordinadorSala, type MetadatosPartida, type ProgresoJugador } from './network/coordinadorSala';
+import { diagMp, diagMpActivo, diagMpContar, diagMpVolcar } from './network/diagnosticoMp';
+import {
+  ESPERA_ELECCION_MS,
+  INTERVALO_LATIDO_HOST_MS,
+  INTERVALO_PRESENCIA_MS,
+  INTERVALO_VIGILANCIA_MS,
+  hostVivo,
+  resolverHost,
+} from './network/migracionHost';
 import { eliminarMurosEntre } from './world/generation';
+import { elegirCeldaLejos, elegirCeldaParaLlave } from './world/spawn';
 import { serializarMapa, deserializarMapa } from './world/serialization';
+import { generarNodo } from './world/generadores';
+import { generarPoblacion } from './world/poblacion';
 import { generateSessionName } from './utils/session';
 import { aparienciaEfectiva, aplicarAparienciaRemota, sanearApariencia, fichaJugador } from './core/avatarTintes';
 import { bonosEquipo } from './core/equipo';
+import { LLAVE_POR_COFRE, oroDeCofre, puedeAbrirCofre, cofreSueltaPocimaResurreccion, textoRecolectadoCofre } from './core/tesoros';
+import { adyacenteAlCuerpo, calcularVidaResurreccion, debeTerminarPartida, elegirDestinoTeletransporte, type EstadoRoster } from './core/fantasma';
+import { reensamblarPartes as reensamblarPartesQr } from './core/qrPartes';
+import { calcularPuntuacion, type ResultadoPartida } from './core/puntuacion';
 import { sanearEquipoGuardado } from './core/inventario';
 import { GestorTrueques, clavePar } from './core/gestorTrueques';
 import { aplicarIntercambio, sanearCesta, type EstadoParte } from './core/intercambio';
@@ -23,26 +42,28 @@ import type { InventarioGuardado } from './core/inventario';
 import { TruequeUI } from './ui/TruequeUI';
 import { anadirLinea } from './ui/truequeModelo';
 import { ITEMS } from './config/items';
-import { elegirBotin } from './config/botin';
+import { elegirBotin, sortearOro } from './config/botin';
 import { inicializarSpritesheets, SpriteConfig } from './core/SpriteConfig';
-import { GameConfig, IGame } from './types';
+import { GameConfig, IEntidadRPG, IGame } from './types';
 import { RegistroAgente } from './agent/registroAgente';
 import { construirSnapshot, mapaCompacto } from './agent/snapshot';
 import { cargarKeybinds, guardarKeybinds, asignarTecla, accionParaTecla, KEYBINDS_DEFECTO, ACCIONES_VALIDAS, type IdAccion } from './ui/keybinds';
-import { sanearPreferencia, resolverEsquema, esAcordeonMovil } from './ui/esquemaAcciones';
-import {
-    NUMERO_FILAS, NUMERO_COLUMNAS, TAMANO_CELDA,
+import { NUMERO_FILAS, NUMERO_COLUMNAS, TAMANO_CELDA,
     ALTO_UI_TOP, ALTO_UI_BOTTOM, RADIO_VISION,
     TIEMPO_DESVANECIMIENTO_NIEBLA
 } from './world/constants';
 import { dentroDeBurbuja, radioSimPorDefecto } from './world/burbuja';
+import { calcularRadiosInteres, RADIO_SIM_AUTORIDAD, type Dispositivo, type EstadoInteres } from './world/interes';
 import { PersistenciaMundo } from './world/PersistenciaMundo';
 import { HousingLocal } from './world/housing';
 import { EspejoLocal, type DocNodoLocal } from './world/espejoLocal';
 import { GestorMundo } from './world/GestorMundo';
-import { arrancarMundoGestor, aplicarDeltaConPersistencia, celdasCompatibilidad, rehidratarNodoTrasCruce, sembrarMundoBase, esLadoAutoritativo } from './world/integracion';
+import { arrancarMundoGestor, aplicarDeltaConPersistencia, celdasCompatibilidad, rehidratarNodoTrasCruce, sembrarCadenaZonas, sembrarMundoBase, esLadoAutoritativo } from './world/integracion';
 import { ArbitroDeltas } from './world/ArbitroDeltas';
-import { conTickAutor, consolidarCeldasLWW, FMT_DELTA, leerSnapshotNodo, rehidratarHistoria, restaurarEnemigos, type ConectorMundo, type DeltaMundo, type EnemigoFoto, type GenSpec, type NodoMundo, type SnapshotNodo } from './world/mundo';
+import { abrirCeldaCostura, celdaDestinoEnCostura } from './world/costura';
+import { consolidarDeltasNodo, costurasDeNodo, type NodoRemoto } from './world/mundoRemoto';
+import { calcularStreaming, type NivelNodo, type SeleccionStreaming } from './world/streaming';
+import { aplicarDelta, conTickAutor, consolidarCeldasLWW, FMT_DELTA, leerSnapshotNodo, rehidratarHistoria, restaurarEnemigos, type ConectorMundo, type DeltaMundo, type EnemigoFoto, type GenSpec, type NodoMundo, type SnapshotNodo } from './world/mundo';
 
 declare global {
     interface Window {
@@ -63,7 +84,11 @@ class Game implements IGame {
   public renderer: Renderer;
   public ui: UIManager = new UIManager();
   public firebase: FirebaseManager = new FirebaseManager();
-  public network: NetworkManager = new NetworkManager();
+  public network: NetworkManager;
+  /** Identidad estable de la persona (localStorage). */
+  public playerId: string;
+  /** Identidad de esta pestaña (sessionStorage); es el `idLocal` de red. */
+  public connId: string;
   public housing: HousingLocal;
   public signaling: SignalingClient | null = null;
   public networkHttp: NetworkManagerHttp | null = null;
@@ -72,6 +97,7 @@ class Game implements IGame {
     NUMERO_FILAS, NUMERO_COLUMNAS, TAMANO_CELDA,
     ALTO_UI_TOP, ALTO_UI_BOTTOM, RADIO_VISION,
     radioSim: radioSimPorDefecto(RADIO_VISION),
+    radioVis: RADIO_VISION,
     TIEMPO_DESVANECIMIENTO_NIEBLA,
     CELDAS_VISIBLES_X: 10,
     CELDAS_VISIBLES_Y: 10,
@@ -83,11 +109,42 @@ class Game implements IGame {
     tickRate: 16
   };
   public juegoTerminado: boolean = false;
+  /** Resultados finales (solo o fin de partida MP). */
+  public resultados: ResultadoPartida[] = [];
+  /** Estado de espera en la salida (MP). */
+  public esperaInfo: { total: number; esperando: number } | null = null;
+  public inicioPartida: number = Date.now();
+  private roster: Set<string> | null = null;
+  /** Roster por `playerId` (sobrevive a reconexiones con otro connId). */
+  private rosterJugadores: Set<string> | null = null;
+  /** F5: abandonos definitivos (no se revierten al desconectar). */
+  private fueraDefinitivo: Set<string> = new Set();
+  /** Nick del host vigente (corona en lobby/HUD/tabla). */
+  public hostNick: string = '';
+  /** Epoch de host que este cliente considera vigente. */
+  public hostEpoch: number = 1;
+  /** Coordinador de sala (Firebase o HTTP). */
+  private coordinador: CoordinadorSala | null = null;
+  /** Id de conexión del host al que estamos unidos como invitados. */
+  private hostConocidoId: string | null = null;
+  private presenciaInterval: number | null = null;
+  private vigilanciaHostInterval: number | null = null;
+  private migracionEnCurso: boolean = false;
+  private reconectando: boolean = false;
+  /** Progreso conocido por playerId, para cerrar una tabla justa tras migrar. */
+  private progresoSala: Record<string, ProgresoJugador & { playerId: string }> = {};
+  private ultimoPublicadoMeta: number = 0;
+  /** Inicio de partida que debe sobrevivir a `iniciarMotorJuego` tras una migración. */
+  private inicioPartidaPreservado: number | null = null;
+  private ultimoChequeoFin: number = 0;
+  private ultimoProgreso: number = 0;
   /** Mapa de teclas por acción (predeterminado 1-6 / 'e', remapeable persistente). */
   public keybinds: Record<IdAccion, string> = { ...KEYBINDS_DEFECTO };
   /** true mientras el panel ASIGNAR TECLAS espera la siguiente pulsación. */
   public capturandoTecla: boolean = false;
   public mundoSincronizado: boolean = false;
+  /** true cuando el invitado ya recibió un mundo/mapa del host (puede promocionar). */
+  private mundoDelHostRecibido: boolean = false;
   public esHost: boolean = false;
   public motorIniciado: boolean = false;
   public colaDeMensajes: string[] = [];
@@ -117,17 +174,39 @@ class Game implements IGame {
   private ultimoFrameTime: number = 0;
   private fpsBajoContador: number = 0;
   private readonly FPS_MINIMO: number = 15;
+  /** F4a: estado del interés adaptativo (expuesto para debug/smoke). */
+  public interesActual: EstadoInteres | null = null;
+  /** F4b: clasificación hot/lod/cold del último frame (debug/smoke). */
+  public streamingActual: SeleccionStreaming | null = null;
+  /** F4b.3: mundo compacto recibido del host (gen+deltas). */
+  public mundoRemotoCompacto: boolean = false;
+  /** F4b.3: deltas de la sesión por nodo (host) para el invitado. */
+  private deltasMundo: Map<string, DeltaMundo[]> = new Map();
+  /** Mapamundi: descubrimiento por jugador y overlay. */
+  public nodosDescubiertos: Set<string> = new Set();
+  public mapaAbierto: boolean = false;
+  private mapamundi: MapamundiUI | null = null;
+  private ultimoRefrescoMapa: number = 0;
+  private fpsEma: number = 60;
+  private fpsBajoMs: number = 0;
+  private fpsAltoMs: number = 0;
+  private ultimaActualizacionInteres: number = 0;
   private readonly FPS_UMBRAL_SEGUNDOS: number = 3;
   private diagTimer: number | null = null;
+  private diagMpTimer: number | null = null;
   private diagFrameCount: number = 0;
   private diagLastLog: number = 0;
   private fundidoInicio: number = Number.NEGATIVE_INFINITY;
   private readonly fundidoDuracion: number = 400;
+  /** Interpolación de cámara al cambiar de nodo en el invitado (F3.3). */
+  private transicionCamara: { desde: { colOffset: number; filaOffset: number }; inicio: number; duracion: number } | null = null;
   private tickMundo: number = 0;
   private mundoCargado: boolean = false;
   private readonly arbitroDeltas: ArbitroDeltas = new ArbitroDeltas();
   private portalesInactivosCache: Set<string> = new Set();
   private portalesInactivosRecalculadoEn: number = Number.NEGATIVE_INFINITY;
+  /** Tema de render del nodo que el host tiene activo; el invitado no tiene árbol propio. */
+  private ambienteRemoto: 'casa' | 'dungeon' | 'campo' | null = null;
   private readonly INTERVALO_PORTALES_MS: number = 250;
   /** Debounce del guardado del espejo de la casa (solo sin Firebase). */
   private static readonly DEBOUNCE_ESPEJO_CASA_MS = 1500;
@@ -162,23 +241,61 @@ class Game implements IGame {
     const badgeVersion = document.getElementById('lobbyVersion');
     if (badgeVersion) badgeVersion.textContent = `v${__VERSION__}`;
     console.log(`mazerpg v${__VERSION__}`);
+    // Identidad: playerId por pestaña (sessionStorage) ⇒ cada cliente es un
+    // jugador distinto; al reanudar se adopta el playerId de la sesión guardada.
+    this.playerId = obtenerPlayerId(window.sessionStorage);
+    this.connId = crearIdConexion(this.playerId, window.sessionStorage);
+    this.network = new NetworkManager(this.connId, this.playerId);
     // Keybinds de usuario (mazerpg.ui.keybinds); JSON corrupto o ausente → defaults.
     this.keybinds = cargarKeybinds(() => localStorage.getItem('mazerpg.ui.keybinds'));
     this.capturandoTecla = false;
     const canvas = document.getElementById('mazeCanvas') as HTMLCanvasElement;
     this.renderer = new Renderer(canvas);
+    const worldMapCanvas = document.getElementById('worldMapCanvas') as HTMLCanvasElement | null;
+    if (worldMapCanvas) this.mapamundi = new MapamundiUI(worldMapCanvas);
     this.housing = new HousingLocal(this.idLocalActivo);
     this.inicializarAssets();
     this.setupEntity(this.protagonista);
     this.initMap();
     this.ajustarDimensiones();
     window.addEventListener('resize', () => {
+      // Solo se recalculan dimensiones: aplicar el esquema de UI de partida aquí
+      // encendía el dock de acciones en el lobby (en móvil `resize` se dispara
+      // al moverse la barra de direcciones) y tapaba los botones de inicio.
       this.ajustarDimensiones();
-      this.aplicarEsquemaUI();
     });
     this.setupEventListeners();
     this.verificarUrlParams();
     this.lobbyManager = new LobbyManager(this);
+    const btn = document.createElement('button');
+    btn.id = 'btnReanudarCanal';
+    btn.textContent = 'REANUDAR CANAL';
+    btn.style.cssText = 'display:none;position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9999;padding:10px 20px;background:#c0392b;color:#fff;border:none;border-radius:6px;cursor:pointer;';
+    btn.addEventListener('click', () => { void this.reanudarCanal(); });
+    document.body.appendChild(btn);
+    window.setInterval(() => {
+      if (!this.mpActivo) return;
+        if (!this.esHost) {
+        const last = (this as any)._ultimoSnapshotMs ?? 0;
+        const btn = document.getElementById('btnReanudarCanal') as HTMLButtonElement | null;
+        if (last > 0 && Date.now() - last >= 8000) {
+          this.registrarEventoLog?.('⚠ canal silencioso (sin snapshot ≥8s)');
+          if (btn) btn.style.display = 'block';
+          (this as any)._ultimoSnapshotMs = Date.now();
+        } else if (btn && last > 0 && Date.now() - last < 4000) {
+          btn.style.display = 'none';
+        }
+      } else {
+        const pings = (this as any)._ultimoPingGuest || {};
+        const now = Date.now();
+        for (const id of Object.keys(pings)) {
+          if (now - pings[id] >= 8000) {
+            this.registrarEventoLog?.(`⚠ guest silencioso: ${id} (sin posición ≥8s)`);
+            pings[id] = now;
+          }
+        }
+      }
+    }, 2000);
     // Los errores de Firebase se muestran en el front (log + banner), no solo en consola.
     this.firebase.setErrorReporter((contexto, e) => {
       const msg = (e as any)?.message ?? String(e);
@@ -241,6 +358,134 @@ class Game implements IGame {
     return this.gestorMundo.mundo.get(this.gestorMundo.nodoActivoId) ?? null;
   }
 
+  /** Convierte una celda local del nodo activo a coordenadas de mundo. */
+  worldDesdeCeldaActiva(fila: number, columna: number): { fila: number; columna: number } {
+    if (!this.gestorMundo.nodoActivoId) return { fila, columna };
+    const t = this.gestorMundo.transformAbsoluto(this.gestorMundo.nodoActivoId);
+    return { fila: t.df + fila, columna: t.dc + columna };
+  }
+
+  /** Interpola la cámara hacia el objetivo vivo durante 400 ms (invitado). */
+  private aplicarTransicionCamara(objetivo: { colOffset: number; filaOffset: number }): {
+    colOffset: number;
+    filaOffset: number;
+  } {
+    const transicion = this.transicionCamara;
+    if (!transicion) return objetivo;
+    const t = Math.min(1, (performance.now() - transicion.inicio) / transicion.duracion);
+    const suave = t * t * (3 - 2 * t);
+    const offset = {
+      colOffset: transicion.desde.colOffset + (objetivo.colOffset - transicion.desde.colOffset) * suave,
+      filaOffset: transicion.desde.filaOffset + (objetivo.filaOffset - transicion.desde.filaOffset) * suave,
+    };
+    if (t >= 1) this.transicionCamara = null;
+    return offset;
+  }
+
+  /** Nodos visibles para el renderer (con transform absoluto). */
+  /**
+   * F4b: clasifica los nodos cargados en activo/hot/lod/cold y devuelve las
+   * entradas que se dibujan (todo menos cold), la lista completa (para evictar
+   * caches) y la selección para debug/smoke.
+   */
+  private nodosStreaming(offsetMundo: { colOffset: number; filaOffset: number }): {
+    entradas: Array<{ nodo: NodoMundo; transform: { df: number; dc: number }; nivel: NivelNodo }>;
+    candidatos: Array<{ nodo: NodoMundo; transform: { df: number; dc: number } }>;
+    seleccion: SeleccionStreaming;
+  } {
+    let candidatos: Array<{ nodo: NodoMundo; transform: { df: number; dc: number } }>;
+    if (this.gestorMundo.mundo.size === 0 || !this.gestorMundo.nodoActivoId) {
+      const nodo: NodoMundo = {
+        id: '__activo__',
+        padreId: null,
+        transform: { df: 0, dc: 0 },
+        filas: this.mapaLaberinto.length,
+        columnas: this.mapaLaberinto[0]?.length ?? 0,
+        tipo: this.ambienteRemoto === 'casa' ? 'personal' : 'mazmorra',
+        gen: { nombre: 'mazmorra', version: 1, seed: 0, params: {} },
+        celdas: this.mapaLaberinto,
+        ownerId: null,
+      };
+      candidatos = [{ nodo, transform: { df: 0, dc: 0 } }];
+    } else {
+      const activo = this.nodoActivo;
+      if (activo?.tipo === 'personal') {
+        candidatos = [{ nodo: activo, transform: this.gestorMundo.transformAbsoluto(activo.id) }];
+      } else {
+        const entries = Array.from(this.gestorMundo.mundo.values()).map((nodo) => ({
+          nodo,
+          transform: this.gestorMundo.transformAbsoluto(nodo.id),
+        }));
+        candidatos = entries.filter((e) => {
+          if (e.nodo.id === this.gestorMundo.nodoActivoId) return true;
+          // Los portales (casa) y nodos sin colocar no se cosen al mundo.
+          if (e.nodo.tipo === 'personal') return false;
+          if (e.nodo.padreId === null) return true;
+          return e.transform.df !== 0 || e.transform.dc !== 0;
+        });
+      }
+    }
+
+    const vista = {
+      minFila: offsetMundo.filaOffset,
+      maxFila: offsetMundo.filaOffset + this.config.CELDAS_VISIBLES_Y,
+      minColumna: offsetMundo.colOffset,
+      maxColumna: offsetMundo.colOffset + this.config.CELDAS_VISIBLES_X,
+    };
+    const activoId = this.gestorMundo.nodoActivoId || '__activo__';
+    const seleccion = calcularStreaming(
+      candidatos.map((e) => ({
+        id: e.nodo.id,
+        transform: e.transform,
+        filas: e.nodo.filas,
+        columnas: e.nodo.columnas,
+      })),
+      activoId,
+      vista,
+    );
+    const entradas = candidatos
+      .filter((e) => seleccion.niveles.get(e.nodo.id) !== 'cold')
+      .map((e) => ({ ...e, nivel: seleccion.niveles.get(e.nodo.id) ?? 'cold' }));
+    return { entradas, candidatos, seleccion };
+  }
+
+  /** Mapamundi: marca un nodo como descubierto para este jugador. */
+  private marcarNodoDescubierto(nodoId: string): void {
+    if (nodoId) this.nodosDescubiertos.add(nodoId);
+  }
+
+  /** Estado actual para el overlay del mapamundi. */
+  private entradaMapa(): EntradaMapaUI {
+    const nodos = Array.from(this.gestorMundo.mundo.values()).map((nodo) => ({
+      ...nodo,
+      transform: this.gestorMundo.transformAbsoluto(nodo.id),
+    }));
+    return {
+      nodos,
+      descubiertos: this.nodosDescubiertos,
+      activoId: this.gestorMundo.nodoActivoId,
+      jugador: this.worldDesdeCeldaActiva(this.protagonista.fila, this.protagonista.columna),
+      casaActiva: this.nodoActivo?.tipo === 'personal',
+    };
+  }
+
+  toggleMapamundi(): void {
+    if (this.mapaAbierto) this.cerrarMapamundi();
+    else this.abrirMapamundi();
+  }
+
+  private abrirMapamundi(): void {
+    if (!this.motorIniciado || this.juegoTerminado || !this.mapamundi) return;
+    this.mapaAbierto = true;
+    this.ultimoRefrescoMapa = performance.now();
+    this.mapamundi.abrir(this.entradaMapa());
+  }
+
+  private cerrarMapamundi(): void {
+    this.mapaAbierto = false;
+    this.mapamundi?.cerrar();
+  }
+
   initMap() {
     this._mapaLaberinto = [];
     for (let fila = 0; fila < this.config.NUMERO_FILAS; fila++) {
@@ -289,6 +534,10 @@ class Game implements IGame {
   private verificarUrlParams() {
     // Primero verificar si viene de la URL como parámetro
     const params = new URLSearchParams(window.location.search);
+    if (params.get('inmune') === '1') {
+      this.protagonista.inmuneDebug = true;
+      this.registrarEventoLog('🛡 Inmunidad de depuración activada (?inmune=1)');
+    }
     const partidaIdFromUrl = params.get('id');
     
     // Si no hay en URL, verificar si fue inyectado por el servidor
@@ -332,16 +581,6 @@ class Game implements IGame {
     document.getElementById('btnChat')?.addEventListener('click', () => this.ui.toggleChat(this));
     document.getElementById('chkAdmitir')?.addEventListener('change', () => this.iniciarAutoAdmision());
 
-    document.getElementById('uiSchemeSelect')?.addEventListener('change', (e) => {
-      const valor = sanearPreferencia((e.target as HTMLSelectElement).value);
-      localStorage.setItem('mazerpg.ui.scheme', valor);
-      this.aplicarEsquemaUI();
-      const esquema = resolverEsquema(valor, window.matchMedia('(pointer: coarse)').matches, window.innerWidth);
-      this.registrarEventoLog(`Interfaz de acciones: ${esquema === 'dock' ? 'DOCK TÁCTIL' : 'ACORDEÓN'}`);
-    });
-    const selScheme = document.getElementById('uiSchemeSelect') as HTMLSelectElement | null;
-    if (selScheme) selScheme.value = sanearPreferencia(localStorage.getItem('mazerpg.ui.scheme'));
-
     document.getElementById('btnKeybindsPanel')?.addEventListener('click', () => this.abrirPanelKeybinds());
     document.getElementById('btnCerrarKeybinds')?.addEventListener('click', () => {
       document.getElementById('keybindsModal')!.style.display = 'none';
@@ -373,24 +612,87 @@ class Game implements IGame {
       window.location.reload();
     });
     document.getElementById('btnAbandonar')?.addEventListener('click', () => this.abandonarPartida());
+    document.getElementById('btnFantasmaTeleport')?.addEventListener('click', () => this.teletransportarFantasma());
+    document.getElementById('btnFantasmaAbandonar')?.addEventListener('click', () => this.abandonarFantasma());
 
 
 
-    document.getElementById('btnProcesarResp')?.addEventListener('click', () => {
-        const sdp = (document.getElementById('manualAnswerIn') as HTMLTextAreaElement).value;
-        if (sdp) this.network.procesarRespuestaManual(sdp);
+    document.getElementById('btnProcesarResp')?.addEventListener('click', async () => {
+        const input = document.getElementById('manualAnswerIn') as HTMLTextAreaElement;
+        const sdp = this.reensamblarPartes(input.value);
+        if (!sdp) return;
+        input.value = sdp;
+        const tokenOferta = document.getElementById('manualOfferToken')?.textContent?.trim();
+        const tokenRespuesta = this.tokenDeSdp(sdp);
+        this.actualizarTokenManual('manualAnswerTokenHost', sdp);
+        if (tokenOferta && tokenOferta !== '—' && tokenRespuesta && tokenOferta !== tokenRespuesta) {
+            this.registrarEventoLog(`⚠ Token de respuesta (${tokenRespuesta}) ≠ oferta actual (${tokenOferta}); se usará el de la respuesta.`);
+        }
+        const resultado = await this.network.procesarRespuestaManual(sdp);
+        if (resultado.ok) {
+            input.value = '';
+            this.actualizarTokenManual('manualAnswerTokenHost', '');
+            this.registrarEventoLog('Respuesta manual procesada; esperando DataChannel...');
+        } else {
+            const msg = resultado.error ?? 'No se pudo procesar la respuesta.';
+            this.registrarEventoLog(`❌ ${msg}`);
+            alert(msg);
+        }
     });
 
     document.getElementById('btnProcesarOferta')?.addEventListener('click', async () => {
-        const offer = (document.getElementById('manualOfferIn') as HTMLTextAreaElement).value;
+        const ofertaInput = document.getElementById('manualOfferIn') as HTMLTextAreaElement;
+        const offer = this.reensamblarPartes(ofertaInput.value);
         if (offer) {
-            const answer = await this.network.aceptarOfertaManual(offer, this);
-            (document.getElementById('manualAnswerOut') as HTMLTextAreaElement).value = answer;
-            this.registrarEventoLog("Respuesta manual generada.");
-            this.esHost = false;
-            this.network.esHost = false;
+            try {
+                ofertaInput.value = offer;
+                const answer = await this.network.aceptarOfertaManual(offer, this);
+                (document.getElementById('manualAnswerOut') as HTMLTextAreaElement).value = answer;
+                this.actualizarTokenManual('manualOfferTokenGuest', offer);
+                this.actualizarTokenManual('manualAnswerToken', answer);
+                this.registrarEventoLog("Respuesta manual generada.");
+                this.esHost = false;
+                this.network.esHost = false;
+                this.modoMultijugador = 'manual';
+            } catch (e) {
+                const msg = e instanceof Error ? e.message : String(e);
+                this.registrarEventoLog(`❌ ${msg}`);
+                alert(msg);
+            }
         }
     });
+
+    document.getElementById('btnInvitarCoop')?.addEventListener('click', () => {
+        if (this.modoMultijugador !== 'manual' || !this.esHost) {
+            this.registrarEventoLog('Activa COOPERATIVO como host para invitar por WebRTC.');
+            return;
+        }
+        this.lobbyManager.showManualMode('host');
+        this.registrarEventoLog('Panel de invitación WebRTC abierto. Pulsa NUEVA OFERTA para otro invitado.');
+    });
+
+    document.getElementById('btnCopyOffer')?.addEventListener('click', () => {
+        this.copiarTexto((document.getElementById('manualOfferOut') as HTMLTextAreaElement).value);
+    });
+    document.getElementById('btnCopyAnswer')?.addEventListener('click', () => {
+        this.copiarTexto((document.getElementById('manualAnswerOut') as HTMLTextAreaElement).value);
+    });
+    const manualOfferIn = document.getElementById('manualOfferIn') as HTMLTextAreaElement | null;
+    if (manualOfferIn) {
+        manualOfferIn.addEventListener('input', () => {
+            const normalizado = this.reensamblarPartes(manualOfferIn.value);
+            if (normalizado !== manualOfferIn.value) manualOfferIn.value = normalizado;
+            this.actualizarTokenManual('manualOfferTokenGuest', manualOfferIn.value);
+        });
+    }
+    const manualAnswerIn = document.getElementById('manualAnswerIn') as HTMLTextAreaElement | null;
+    if (manualAnswerIn) {
+        manualAnswerIn.addEventListener('input', () => {
+            const normalizado = this.reensamblarPartes(manualAnswerIn.value);
+            if (normalizado !== manualAnswerIn.value) manualAnswerIn.value = normalizado;
+            this.actualizarTokenManual('manualAnswerTokenHost', manualAnswerIn.value);
+        });
+    }
 
     document.getElementById('btnFireball')?.addEventListener('click', () => this.lanzarBolaDeFuego(this.protagonista, true));
     document.getElementById('btnFireballAction')?.addEventListener('click', () => this.lanzarBolaDeFuego(this.protagonista, true));
@@ -402,6 +704,9 @@ class Game implements IGame {
     document.getElementById('btnRadarAction')?.addEventListener('click', () => this.lanzarRadar(this.protagonista, true));
     document.getElementById('btnRestartAction')?.addEventListener('click', () => window.location.reload());
     document.getElementById('btnTeleportHousing')?.addEventListener('click', () => this.teleportHousing());
+    document.getElementById('btnTeleportCostura')?.addEventListener('click', () => this.teleportCosturaDebug());
+    document.getElementById('btnWorldMap')?.addEventListener('click', () => this.toggleMapamundi());
+    document.getElementById('btnCloseWorldMap')?.addEventListener('click', () => this.cerrarMapamundi());
     document.getElementById('btnEquipoAction')?.addEventListener('click', () => this.abrirEquipo());
     document.getElementById('btnBotinAction')?.addEventListener('click', () => this.soltarBotin(this.protagonista.fila, this.protagonista.columna));
 
@@ -431,6 +736,13 @@ class Game implements IGame {
       if (document.getElementById('chatModal')?.style.display === 'flex') return;
 
       const tecla = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+
+      // Mapamundi: con el overlay abierto se bloquea el input; M/Esc lo cierran.
+      if (this.mapaAbierto) {
+        if (e.key === 'Escape' || tecla === 'm') this.cerrarMapamundi();
+        return;
+      }
+
       const accion = accionParaTecla(this.keybinds, tecla);
 
       const panelEquipo = document.getElementById('equipoModal');
@@ -443,6 +755,11 @@ class Game implements IGame {
       if (panelEquipo?.style.display === 'flex') return;
 
       if (this.juegoTerminado) return;
+
+      if (tecla === 'm') {
+        this.abrirMapamundi();
+        return;
+      }
 
       let haMovido = false;
       if (e.key === 'ArrowUp' || tecla === 'w') haMovido = this.protagonista.intentarMover(-1, 0, this);
@@ -464,7 +781,7 @@ class Game implements IGame {
       if (accion === 'radar') this.lanzarRadar(this.protagonista, true);
 
       if (haMovido) {
-        this.comprobarVictoria();
+        this.comprobarSalida();
       }
     });
 
@@ -572,6 +889,12 @@ class Game implements IGame {
       this.iniciarModoHttp();
     } else if (modo === 'cooperativo') {
       this.modoMultijugador = 'manual';
+      // El coop manual no usa signaling/HTTP: cerrar restos de una partida
+      // HTTP evita que `remotosActivos` resuelva contra el transporte viejo.
+      this.networkHttp?.desconectar();
+      this.networkHttp = null;
+      this.signaling?.desconectar();
+      this.signaling = null;
     } else if (modo === 'solo') {
       this.modoMultijugador = 'manual';
       this.signaling?.desconectar();
@@ -648,14 +971,155 @@ class Game implements IGame {
     this.lobbyManager.openEquipoModal();
   }
 
+  /** Cierra la mochila y abre el mapamundi desde el objeto Mapa. */
+  abrirMapaDesdeMochila(): void {
+    this.lobbyManager.closeEquipoModal();
+    this.abrirMapamundi();
+  }
+
   /** Usa un consumible (cura) y refresca el panel. */
   usarItem(id: string): void {
+    if (id === 'pocima_resurreccion') {
+      this.usarPocimaResurreccion();
+      return;
+    }
     const antes = this.protagonista.vidaActual;
     this.protagonista.usarItem(id);
     const curado = this.protagonista.vidaActual - antes;
     this.registrarEventoLog(curado > 0 ? `Usado ${id}: +${curado} vida` : `Usado ${id}`);
     this.lobbyManager.renderEquipo();
     this.guardarSesionActual();
+  }
+
+  /** F5: revive a un fantasma adyacente a su cuerpo (host valida; invitado pide). */
+  private usarPocimaResurreccion(): void {
+    if (!this.mpActivo) {
+      this.registrarEventoLog('La pócima de resurrección solo funciona en multijugador.');
+      return;
+    }
+    if (this.protagonista.estadoVida !== 'vivo' || !this.protagonista.estaVivo) {
+      this.registrarEventoLog('Solo un jugador vivo puede usar la pócima.');
+      return;
+    }
+    if ((this.protagonista.inventario.pocima_resurreccion ?? 0) <= 0) {
+      this.registrarEventoLog('No llevas ninguna pócima de resurrección.');
+      return;
+    }
+    let objetivoId: string | null = null;
+    let objetivo: any = null;
+    for (const [id, j] of this.remotosActivos) {
+      const e = j.entidad;
+      if (!e || e.estadoVida !== 'fantasma' || e.cuerpoF == null || e.cuerpoC == null) continue;
+      if (!adyacenteAlCuerpo(this.protagonista, { fila: e.cuerpoF, columna: e.cuerpoC })) continue;
+      objetivoId = id;
+      objetivo = e;
+      break;
+    }
+    if (!objetivoId || !objetivo) {
+      this.registrarEventoLog('No hay ningún fantasma adyacente a su cuerpo.');
+      return;
+    }
+
+    if (!this.esHost) {
+      this.enviarMultiplayer({ tipo: 'action', accion: { tipo: 'resucitar', objetivoId } });
+      this.registrarEventoLog('Pócima de resurrección lanzada...');
+      return;
+    }
+
+    this.protagonista.consumirItem('pocima_resurreccion', 1);
+    const hp = calcularVidaResurreccion(objetivo.vidaMaxima);
+    this.resucitarEntidad(objetivo, this.protagonista.nombre, hp);
+    this.enviarMultiplayer({
+      tipo: 'resurreccion', id: objetivoId, f: objetivo.fila, c: objetivo.columna,
+      hp, por: this.playerId,
+    });
+    this.lobbyManager.renderEquipo();
+    this.guardarSesionActual();
+  }
+
+  /** F5: convierte a un jugador muerto en fantasma (solo MP). */
+  private convertirEnFantasma(entidad: any): void {
+    if (!entidad || entidad.estadoVida === 'fantasma' || entidad.estadoVida === 'fuera') return;
+    entidad.estadoVida = 'fantasma';
+    entidad.cuerpoF = entidad.fila;
+    entidad.cuerpoC = entidad.columna;
+    entidad.vidaActual = 0;
+    entidad.estaVivo = false;
+    entidad.enCombateCon = null;
+    entidad.estadoActual = 'idle';
+    entidad.frameActual = 0;
+    entidad.estaCaminando = false;
+    this.registrarEventoLog(`${entidad.nombre} ha caído y vaga como fantasma.`);
+    if (entidad === this.protagonista) this.mostrarOverlayFantasma();
+  }
+
+  /** F5: devuelve el fantasma a su cuerpo con vida e inmunidad breve. */
+  private resucitarEntidad(entidad: any, por: string, hp: number = calcularVidaResurreccion(entidad.vidaMaxima)): void {
+    if (!entidad || entidad.estadoVida !== 'fantasma') return;
+    if (entidad.cuerpoF != null && entidad.cuerpoC != null) {
+      entidad.fila = entidad.cuerpoF;
+      entidad.columna = entidad.cuerpoC;
+      entidad.visualFila = entidad.cuerpoF;
+      entidad.visualColumna = entidad.cuerpoC;
+    }
+    entidad.cuerpoF = null;
+    entidad.cuerpoC = null;
+    entidad.estadoVida = 'vivo';
+    entidad.estaVivo = true;
+    entidad.vidaActual = Math.max(1, hp);
+    entidad.enCombateCon = null;
+    entidad.estadoActual = 'idle';
+    entidad.frameActual = 0;
+    entidad.inmunidadHasta = Date.now() + 3000;
+    this.registrarEventoLog(`${entidad.nombre} ha resucitado (${por}).`);
+    if (entidad === this.protagonista) this.ocultarOverlayFantasma();
+  }
+
+  /** F5: overlay compacto del fantasma (no bloquea el movimiento). */
+  private mostrarOverlayFantasma(): void {
+    const ui = document.getElementById('fantasmaUI');
+    if (!ui) return;
+    ui.style.display = 'flex';
+    const msg = document.getElementById('fantasmaMsg');
+    if (msg) {
+      const f = this.protagonista.cuerpoF;
+      const c = this.protagonista.cuerpoC;
+      const host = this.esHost ? ' · sigues siendo HOST' : '';
+      msg.textContent = `Cuerpo: ${f ?? '—'},${c ?? '—'}${host} · un vivo junto al cuerpo puede resucitarte con la pócima.`;
+    }
+  }
+
+  private ocultarOverlayFantasma(): void {
+    const ui = document.getElementById('fantasmaUI');
+    if (ui) ui.style.display = 'none';
+  }
+
+  /** F5: teletransporte aleatorio cerca de otro jugador. */
+  private teletransportarFantasma(): void {
+    if (this.protagonista.estadoVida !== 'fantasma') return;
+    if (this.esHost) {
+      this.resolverAccion(this.idLocalActivo, { tipo: 'fantasma_teleport' });
+    } else {
+      this.enviarMultiplayer({ tipo: 'action', accion: { tipo: 'fantasma_teleport' } });
+      this.registrarEventoLog('Buscando un jugador cercano...');
+    }
+  }
+
+  /** F5: abandono del fantasma con ranking guardado (y migración si era host). */
+  private abandonarFantasma(): void {
+    if (!confirm('¿Abandonar el mundo como fantasma? Tu ranking quedará guardado.')) return;
+    this.protagonista.estadoVida = 'fuera';
+    this.protagonista.estaVivo = false;
+    this.fueraDefinitivo.add(this.idLocalActivo);
+    this.publicarMetadatosHost(true);
+    this.enviarMultiplayer({
+      tipo: 'progreso', id: this.idLocalActivo,
+      oro: this.protagonista.inventario.oro ?? 0,
+      xp: this.protagonista.puntosExperiencia,
+      bajas: this.protagonista.bajas,
+    });
+    this.enviarMultiplayer({ tipo: 'fantasma_abandono', id: this.idLocalActivo });
+    this.salirDePartida();
   }
 
   /** Difunde la apariencia actual por todos los transportes activos (cambio en caliente). */
@@ -718,6 +1182,9 @@ class Game implements IGame {
 
   empezarSolo() {
     this.mundoSincronizado = true;
+    this.progresoSala = {};
+    this.rosterJugadores = null;
+    this.mundoDelHostRecibido = false;
     this.guardarSesion('solo');
     this.ui.ocultarLobby();
     this.iniciarMotorJuego();
@@ -739,7 +1206,7 @@ class Game implements IGame {
     this.signaling?.desconectar();
     this.networkHttp?.desconectar();
     this.signaling = crearSignalingClient();
-    this.networkHttp = new NetworkManagerHttp();
+    this.networkHttp = new NetworkManagerHttp(this.connId, this.playerId);
     this.networkHttp.setSignaling(this.signaling);
     this.iniciarAutoAdmision();
     const hc = document.getElementById('hostControls');
@@ -748,8 +1215,13 @@ class Game implements IGame {
   }
 
   async crearPartidaHttp() {
+    this.progresoSala = {};
+    this.rosterJugadores = null;
+    this.mundoDelHostRecibido = false;
     const nombrePartida = `Partida de ${this.protagonista.nombre}`;
-    const resultado = await this.signaling!.crearPartida('', this.networkHttp!.idLocal, this.protagonista.nombre, nombrePartida);
+    const resultado = await this.signaling!.crearPartida(
+      '', this.networkHttp!.idLocal, this.protagonista.nombre, nombrePartida, this.playerId,
+    );
     
     if (!resultado) {
         this.registrarEventoLog("Error: No se pudo crear la partida en el servidor HTTP.");
@@ -761,6 +1233,16 @@ class Game implements IGame {
     this.networkHttp!.idPartidaActual = partidaId;
     this.networkHttp!.esHost = true;
     this.networkHttp!.multiplayerActivo = true;
+    this.networkHttp!.hostEpoch = 1;
+    this.esHost = true;
+    this.hostEpoch = 1;
+    this.hostNick = this.protagonista.nombre;
+    this.hostConocidoId = this.connId;
+    this.crearCoordinadorHttp(partidaId);
+    await this.coordinador?.registrarJugador(this.connId, this.playerId, this.protagonista.nombre);
+    this.iniciarPresencia();
+    this.iniciarVigilanciaHost();
+    this.actualizarIndicadorHost();
     this.guardarSesion('host', partidaId);
 
     const roomDisp = document.getElementById('roomDisplay');
@@ -778,6 +1260,11 @@ class Game implements IGame {
   }
 
   async unirseAPartidaHttp(id: string) {
+    if (!this.motorIniciado) {
+      this.progresoSala = {};
+      this.rosterJugadores = null;
+      this.mundoDelHostRecibido = false;
+    }
     if (!this.signaling) {
       this.iniciarModoHttp();
     }
@@ -786,6 +1273,19 @@ class Game implements IGame {
     this.networkHttp!.multiplayerActivo = true;
     this.guardarSesion('guest', id);
     this.esHost = false;
+    this.crearCoordinadorHttp(id);
+    const estado = await this.coordinador?.leerEstado();
+    if (estado) {
+      this.hostEpoch = estado.hostEpoch;
+      this.hostNick = estado.hostNick;
+      this.hostConocidoId = estado.hostId === this.connId ? null : estado.hostId;
+    } else {
+      this.hostConocidoId = null;
+    }
+    await this.coordinador?.registrarJugador(this.connId, this.playerId, this.protagonista.nombre);
+    this.iniciarPresencia();
+    this.iniciarVigilanciaHost();
+    this.actualizarIndicadorHost();
     
     const roomDisp = document.getElementById('roomDisplay');
     const roomIdVal = document.getElementById('roomIdVal');
@@ -796,6 +1296,8 @@ class Game implements IGame {
     
     this.registrarEventoLog(`Registrando en la partida ${id}...`);
     
+    // Drena el buzón viejo ANTES de anunciarse, para no perder una oferta nueva.
+    await this.signaling!.descartarSenales(id, this.networkHttp!.idLocal);
     // Registrar guest en el servidor
     await this.signaling!.registrarGuest(id, this.networkHttp!.idLocal, this.protagonista.nombre);
     
@@ -808,11 +1310,19 @@ class Game implements IGame {
 
   configurarIntervalosHostHttp() {
     this.detenerIntervalosHttp();
+    // El host necesita escuchar su buzón para recibir answer/ICE de los invitados,
+    // independientemente del check de auto-admisión.
+    if (this.signaling && this.networkHttp) {
+      this.signaling.iniciarPolling(this.networkHttp.idLocal);
+    }
     this.heartbeatInterval = window.setInterval(() => {
-        if (this.esHost && this.networkHttp?.idPartidaActual) {
-            this.signaling!.updateHeartbeat(this.networkHttp.idPartidaActual, this.networkHttp.jugadoresRemotos.size + 1);
-        }
-    }, 10000);
+        if (!this.esHost || !this.networkHttp?.idPartidaActual) return;
+        this.signaling!.updateHeartbeat(this.networkHttp.idPartidaActual, this.networkHttp.jugadoresRemotos.size + 1);
+        void this.coordinador?.latirHost(this.connId, this.hostEpoch).then((ok) => {
+            diagMp('lease-http', { ok, hostId: this.connId, epoch: this.hostEpoch });
+            if (!ok && this.esHost) this.degradarHost('lease rechazado');
+        });
+    }, INTERVALO_LATIDO_HOST_MS);
 
     this.npcSyncInterval = window.setInterval(() => {
         if (this.esHost && this.networkHttp?.multiplayerActivo) {
@@ -832,6 +1342,7 @@ class Game implements IGame {
                 }
             }
             this.networkHttp.enviarMensaje({ tipo: 'objetos', lista: objetos, is_update: true });
+            this.publicarMetadatosHost();
         }
     }, 5000);
   }
@@ -852,16 +1363,29 @@ class Game implements IGame {
   }
 
   async crearPartidaFirestore() {
+    this.progresoSala = {};
+    this.rosterJugadores = null;
+    this.mundoDelHostRecibido = false;
     const id = generateSessionName();
     // Primero creamos; si Firebase falla (reglas/permisos), NO se crea sala ni se arranca.
-    const ok = await this.firebase.crearPartida(id, this.idLocalActivo, this.protagonista.nombre);
+    const ok = await this.firebase.crearPartida(id, this.idLocalActivo, this.protagonista.nombre, this.playerId);
     if (!ok) {
       this.ui.registrarLogConexion('No se pudo crear la partida en Firebase (reglas/permisos).');
       this.mostrarAvisoFirebase('⚠ No se pudo crear la partida en Firebase. Prueba el modo SERVIDOR LOCAL.');
       return;
     }
     this.network.idPartidaActual = id;
+    this.network.hostEpoch = 1;
     this.persistenciaMundo = this.firebase.crearPersistenciaMundo(id);
+    this.esHost = true;
+    this.hostEpoch = 1;
+    this.hostNick = this.protagonista.nombre;
+    this.hostConocidoId = this.connId;
+    this.crearCoordinadorFirebase(id);
+    await this.coordinador?.registrarJugador(this.connId, this.playerId, this.protagonista.nombre);
+    this.iniciarPresencia();
+    this.iniciarVigilanciaHost();
+    this.actualizarIndicadorHost();
     this.guardarSesion('host', id);
 
     const roomDisp = document.getElementById('roomDisplay');
@@ -896,7 +1420,7 @@ class Game implements IGame {
     this.modoMultijugador = 'http';
     this.signaling?.desconectar();
     this.signaling = crearSignalingClient();
-    this.networkHttp = new NetworkManagerHttp();
+    this.networkHttp = new NetworkManagerHttp(this.connId, this.playerId);
     this.networkHttp.setSignaling(this.signaling);
   }
 
@@ -909,15 +1433,229 @@ class Game implements IGame {
   }
 
   async iniciarComoHostManual() {
-      const sdp = await this.network.crearOfertaManual(this);
-      (document.getElementById('manualOfferOut') as HTMLTextAreaElement).value = sdp;
-      this.registrarEventoLog(`Oferta manual generada (Dificultad: ${this.config.dificultad}).`);
       this.esHost = true;
       this.network.esHost = true;
-      this.iniciarMotorJuego();
+      this.modoMultijugador = 'manual';
+      await this.generarOfertaManual();
+      if (!this.motorIniciado) this.iniciarMotorJuego();
+      // El motor oculta el lobby; el panel manual debe seguir visible para
+      // copiar la oferta y conectar invitados (multi-invitado).
+      this.lobbyManager.showManualMode('host');
+      this.actualizarPanelAcciones();
+  }
+
+  /** Genera una oferta manual nueva sin reiniciar la partida (multi-invitado). */
+  async generarOfertaManual(): Promise<void> {
+      const sdp = await this.network.crearOfertaManual(this);
+      (document.getElementById('manualOfferOut') as HTMLTextAreaElement).value = sdp;
+      this.actualizarTokenManual('manualOfferToken', sdp);
+      const btnGen = document.getElementById('btnGenOferta');
+      if (btnGen) btnGen.style.display = 'none';
+      const btnNueva = document.getElementById('btnNuevaOferta');
+      if (btnNueva) btnNueva.style.display = '';
+      this.registrarEventoLog(`Oferta manual generada (Dificultad: ${this.config.dificultad}).`);
+  }
+
+  /** Entrada del botón NUEVA OFERTA del panel manual. */
+  onNewManualOffer(): void {
+      void this.generarOfertaManual();
+  }
+
+  /** Token opaco de una oferta/respuesta manual (base64 de `{token,sdp}`). */
+  private tokenDeSdp(sdpB64: string): string | null {
+      try {
+          const payload = JSON.parse(atob(sdpB64));
+          return typeof payload.token === 'string' ? payload.token : null;
+      } catch {
+          return null;
+      }
+  }
+
+  private actualizarTokenManual(id: string, sdpB64: string): void {
+      const span = document.getElementById(id);
+      if (!span) return;
+      const token = this.tokenDeSdp(sdpB64);
+      span.textContent = token ?? '—';
+  }
+
+  /** Reensambla las 3 partes `MZ3/i/n|` del QR; si no hay cabeceras, deja el texto tal cual. */
+  private reensamblarPartes(texto: string): string {
+      return reensamblarPartesQr(texto);
+  }
+
+  /** Copia texto al portapapeles con fallback para navegadores sin Clipboard API. */
+  private copiarTexto(valor: string): void {
+      if (!valor) return;
+      const fallback = (): void => {
+          const ta = document.createElement('textarea');
+          ta.value = valor;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } finally { ta.remove(); }
+      };
+      if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(valor)
+              .then(() => this.registrarEventoLog('Copiado al portapapeles.'))
+              .catch(() => { fallback(); this.registrarEventoLog('Copiado al portapapeles (fallback).'); });
+      } else {
+          fallback();
+          this.registrarEventoLog('Copiado al portapapeles (fallback).');
+      }
+  }
+
+  private crearCoordinadorFirebase(partidaId: string): void {
+    const db = this.firebase.getDb();
+    this.coordinador = db ? new CoordinadorFirebase(db, partidaId) : null;
+  }
+
+  private crearCoordinadorHttp(partidaId: string): void {
+    this.coordinador = this.signaling ? new CoordinadorHttp(this.signaling, partidaId) : null;
+  }
+
+  private iniciarPresencia(): void {
+    this.detenerPresencia();
+    if (!this.coordinador) return;
+    const latir = (): void => {
+      if (!this.coordinador || !this.mpActivo) return;
+      void this.coordinador.latirPresencia(this.connId, this.playerId, this.protagonista.nombre);
+    };
+    latir();
+    this.presenciaInterval = window.setInterval(latir, INTERVALO_PRESENCIA_MS);
+  }
+
+  private detenerPresencia(): void {
+    if (this.presenciaInterval !== null) {
+      window.clearInterval(this.presenciaInterval);
+      this.presenciaInterval = null;
+    }
+  }
+
+  private iniciarVigilanciaHost(): void {
+    this.detenerVigilanciaHost();
+    this.vigilanciaHostInterval = window.setInterval(() => { void this.vigilarHost(); }, INTERVALO_VIGILANCIA_MS);
+  }
+
+  private detenerVigilanciaHost(): void {
+    if (this.vigilanciaHostInterval !== null) {
+      window.clearInterval(this.vigilanciaHostInterval);
+      this.vigilanciaHostInterval = null;
+    }
+  }
+
+  async reanudarCanal(): Promise<void> {
+    if (!this.mpActivo || this.esHost) return;
+    const pc = (this.network as any)?.jugadoresRemotos?.values?.().next?.().value?.pc;
+    let intentos = 0;
+    while (intentos < 3) {
+      intentos++;
+      this.registrarEventoLog?.(`Reanudando canal (intento ${intentos}/3)…`);
+      try { pc?.restartIce?.(); } catch { /* noop */ }
+      await new Promise(r => setTimeout(r, 2000));
+      if (pc?.iceConnectionState === 'connected') { this.registrarEventoLog?.('Canal reanudado'); return; }
+    }
+    // Fallback Firestore
+    this.registrarEventoLog?.('ICE falló; re-negociando vía Firestore…');
+    try {
+      const pid = this.network?.idPartidaActual;
+      if (pid) {
+        try { await this.firebase.limpiarSignaling(pid, this.network.idLocal); } catch { /* noop */ }
+        await this.network.setupWebRTCGuest(pid, this);
+        this.registrarEventoLog?.('Re-negociación Firestore completada');
+        return;
+      }
+    } catch (e) {
+      this.registrarEventoLog?.(`Re-negociación falló: ${(e as any)?.message ?? e}`);
+    }
+    this.registrarEventoLog?.('Reconexión fallida');
+  }
+
+  private async vigilarHost(): Promise<void> {
+    if (!this.coordinador || !this.mpActivo || this.migracionEnCurso || this.reconectando) return;
+    const estado = await this.coordinador.leerEstado();
+    if (!estado) return;
+    // Una lectura de caché puede ser una foto parcial (p. ej. solo `jugadores`
+    // tras un `set(merge)` offline). No sirve para elegir ni degradar host.
+    if (estado.desdeCache) {
+      diagMpContar('vigilanciaCache');
+      return;
+    }
+    if (!estado.hostId) {
+      diagMp('estado-sin-host', {
+        epoch: estado.hostEpoch,
+        lastSeen: estado.lastSeen,
+        esHost: this.esHost,
+        jugadores: Object.keys(estado.jugadores).length,
+      });
+      if (this.esHost) {
+        const res = await this.coordinador.reclamarHost(
+          this.connId, this.protagonista.nombre, this.playerId, estado.hostEpoch,
+        );
+        if (res?.ok) {
+          this.hostEpoch = res.epoch;
+          this.network.hostEpoch = res.epoch;
+          if (this.networkHttp) this.networkHttp.hostEpoch = res.epoch;
+          diagMp('host-reparado', { epoch: res.epoch });
+        } else {
+          diagMp('host-reparar-fallo', { epoch: estado.hostEpoch });
+        }
+        return;
+      }
+      // Invitado: sin host en la sala, sigue el camino normal de elección.
+    }
+    this.hostEpoch = Math.max(this.hostEpoch, estado.hostEpoch);
+
+    if (estado.hostId === this.connId) {
+      if (!this.esHost) await this.recuperarRolHost(estado.hostEpoch);
+      return;
+    }
+
+    if (this.esHost) {
+      diagMp('democion-host', {
+        hostLeido: estado.hostId,
+        connId: this.connId,
+        epoch: estado.hostEpoch,
+        lastSeen: estado.lastSeen,
+        edadMs: Date.now() - estado.lastSeen,
+      });
+      this.degradarHost('la sala eligió otro host');
+      return;
+    }
+
+    if (!hostVivo(estado, Date.now())) {
+      diagMp('host-caido', {
+        hostId: estado.hostId,
+        lastSeen: estado.lastSeen,
+        edadMs: Date.now() - estado.lastSeen,
+        jugadores: Object.keys(estado.jugadores).length,
+        hostConocido: this.hostConocidoId,
+      });
+      await this.ejecutarEleccionHost(false);
+      return;
+    }
+
+    if (this.hostConocidoId && estado.hostId !== this.hostConocidoId) {
+      diagMp('nuevo-host', {
+        hostAnterior: this.hostConocidoId,
+        hostLeido: estado.hostId,
+        epoch: estado.hostEpoch,
+      });
+      await this.reconectarANuevoHost(estado.hostId);
+      return;
+    }
+
+    if (!this.hostConocidoId) {
+      this.hostConocidoId = estado.hostId;
+      this.hostNick = estado.hostNick || this.hostNick;
+      this.actualizarIndicadorHost();
+    }
   }
 
   async unirseAPartidaFirestore(id: string) {
+    if (!this.motorIniciado) {
+      this.progresoSala = {};
+      this.rosterJugadores = null;
+      this.mundoDelHostRecibido = false;
+    }
     if (!this.firebase.isInitialized()) {
       this.ui.registrarLogConexion('Firebase no configurado: no se puede unir. Prueba el modo SERVIDOR LOCAL.');
       this.mostrarAvisoFirebase('⚠ Firebase no configurado. Usa el modo SERVIDOR LOCAL.');
@@ -933,6 +1671,21 @@ class Game implements IGame {
     }
     this.esHost = false;
     this.network.esHost = false;
+    this.network.multiplayerActivo = true;
+    this.crearCoordinadorFirebase(id);
+    const estado = await this.coordinador?.leerEstado();
+    if (estado) {
+      this.hostEpoch = estado.hostEpoch;
+      this.network.hostEpoch = estado.hostEpoch;
+      this.hostNick = estado.hostNick;
+      this.hostConocidoId = estado.hostId === this.connId ? null : estado.hostId;
+    } else {
+      this.hostConocidoId = null;
+    }
+    await this.coordinador?.registrarJugador(this.connId, this.playerId, this.protagonista.nombre);
+    this.iniciarPresencia();
+    this.iniciarVigilanciaHost();
+    this.actualizarIndicadorHost();
     this.registrarEventoLog(`Uniéndote a la partida ${id}...`);
     this.network.setupWebRTCGuest(id, this);
     this.publicarFichaEnPartida();
@@ -943,7 +1696,7 @@ class Game implements IGame {
         this.ui.registrarLogConexion("Buscando candidatos...");
         const snapshot = await this.firebase.getDb()!.collection('partidas').doc(this.network.idPartidaActual!).collection('conexiones').get();
         snapshot.forEach((doc: any) => {
-            if (doc.id !== this.idLocalActivo && !this.remotosActivos.has(doc.id)) {
+            if (doc.id !== this.idLocalActivo) {
                 this.network.setupWebRTCHost(doc.id, this);
             }
         });
@@ -951,8 +1704,10 @@ class Game implements IGame {
         // Obtener lista de Guests esperando y conectar cada uno
         const guests = await this.signaling!.getGuests(this.networkHttp.idPartidaActual!);
         for (const guest of guests) {
-            if (!this.networkHttp.jugadoresRemotos.has(guest.guestId)) {
-                this.ui.registrarLogConexion(`Conectando con ${guest.nick}...`);
+            if (guest.guestId !== this.connId) {
+                if (!this.networkHttp.jugadoresRemotos.has(guest.guestId)) {
+                    this.ui.registrarLogConexion(`Conectando con ${guest.nick}...`);
+                }
                 await this.networkHttp.setupWebRTCHost(guest.guestId, this);
             }
         }
@@ -981,58 +1736,428 @@ class Game implements IGame {
     }
   }
 
-  iniciarEleccionHost() {
-    const misJugadores = Array.from(this.remotosActivos.keys())
-        .filter(id => id !== 'host');
-    misJugadores.push(this.idLocalActivo);
-    misJugadores.sort();
+  private esperarMs(ms: number): Promise<void> {
+    return new Promise((resolver) => window.setTimeout(resolver, ms));
+  }
 
-    const candidatoId = misJugadores[0];
-    if (candidatoId === this.idLocalActivo) {
-        this.registrarEventoLog("Has sido elegido como nuevo Host.");
-        this.promocionarAHost();
-    } else {
-        this.registrarEventoLog(`Esperando que ${candidatoId} tome el control como Host...`);
-        this.esperarNuevoHost();
+  /**
+   * `hostCaidoPorCierre` = true cuando el cierre del DataChannel o el trigger
+   * del host ya demuestran que murió; no esperamos al lease para elegir.
+   */
+  public iniciarEleccionHost(hostCaidoPorCierre: boolean = true): void {
+    void this.ejecutarEleccionHost(hostCaidoPorCierre);
+  }
+
+  private async ejecutarEleccionHost(hostCaidoPorCierre: boolean = false): Promise<void> {
+    if (this.esHost || this.juegoTerminado || this.migracionEnCurso || this.reconectando) return;
+    // Resincronizar antes de re-elegir: dar una oportunidad al host original.
+    if (hostCaidoPorCierre) {
+      this.registrarEventoLog?.('Intentando resincronizar con host original antes de elegir…');
+      await new Promise(r => setTimeout(r, 1500));
+      if (this.reconectando) return;
+    }
+    this.migracionEnCurso = true;
+    try {
+      if (!this.coordinador) {
+        this.cerrarSinHost('sin coordinador de sala');
+        return;
+      }
+      let estado = await this.coordinador.leerEstado();
+      if (!estado) {
+        this.cerrarSinHost('sala no disponible');
+        return;
+      }
+      // Host cuyo canal acabamos de perder: solo ÉL se marca como caído. Si la
+      // sala ya eligió a otro (hostId distinto y vivo), se reconecta a él.
+      const hostMuertoId = this.hostConocidoId;
+      if (hostCaidoPorCierre
+        && estado.hostId !== this.connId
+        && (hostMuertoId === null || estado.hostId === hostMuertoId)) {
+        // El lease puede seguir fresco unos segundos: lo forzamos a 0 para no
+        // reconectar al host que acabamos de ver morir.
+        estado = { ...estado, lastSeen: 0 };
+      }
+      this.hostEpoch = Math.max(this.hostEpoch, estado.hostEpoch);
+      const decision = resolverHost(estado, this.connId, Date.now());
+      this.registrarEventoLog(`Migración de host: ${decision.accion}.`);
+
+      if (decision.accion === 'ninguna') {
+        await this.recuperarRolHost(estado.hostEpoch);
+        return;
+      }
+      if (decision.accion === 'reconectar' && decision.hostId) {
+        await this.reconectarANuevoHost(decision.hostId);
+        return;
+      }
+      if (decision.accion === 'cerrar') {
+        this.cerrarSinHost('sin jugadores con presencia');
+        return;
+      }
+      if (decision.accion === 'reclamar') {
+        this.registrarEventoLog('Reclamando el host con CAS...');
+        const res = await this.coordinador.reclamarHost(
+          this.connId, this.protagonista.nombre, this.playerId, estado.hostEpoch,
+        );
+        if (res?.ok) {
+          await this.promocionarAHost(res.epoch);
+          return;
+        }
+        const epochEsperado = res?.epoch ?? estado.hostEpoch;
+        await this.esperarNuevoHost(epochEsperado, hostMuertoId);
+        return;
+      }
+      await this.esperarNuevoHost(estado.hostEpoch, hostMuertoId);
+    } finally {
+      this.migracionEnCurso = false;
     }
   }
 
-  esperarNuevoHost() {
-    if (!this.network.idPartidaActual) return;
-    const unsub = this.firebase.getDb()!.collection('partidas').doc(this.network.idPartidaActual)
-        .onSnapshot((doc: any) => {
-            const data = doc.data();
-            if (data && data.hostId && data.hostId !== this.idLocalActivo && data.hostId !== 'L_placeholder') {
-                this.registrarEventoLog(`Nuevo Host detectado: ${data.hostNick}. Reconectando...`);
-                unsub();
-                this.unirseAPartidaFirestore(this.network.idPartidaActual!);
-            }
-        });
+  /**
+   * Espera a que la sala tenga un host que no sea el que murió. El epoch solo
+   * es pista: la reclamación puede ocurrir ANTES de nuestra primera lectura, así
+   * que la condición real es `hostId` vivo y distinto del host muerto.
+   */
+  private async esperarNuevoHost(epochEsperado: number, hostMuertoId: string | null): Promise<void> {
+    if (!this.coordinador) {
+      this.cerrarSinHost('sin coordinador de sala');
+      return;
+    }
+    const inicio = Date.now();
+    while (Date.now() - inicio < ESPERA_ELECCION_MS) {
+      await this.esperarMs(500);
+      const estado = await this.coordinador.leerEstado();
+      if (!estado) continue;
+      if (estado.hostId === this.connId) {
+        await this.recuperarRolHost(estado.hostEpoch);
+        return;
+      }
+      const hayNuevoHost = estado.hostId !== hostMuertoId
+        && estado.hostId !== ''
+        && (hostVivo(estado, Date.now()) || estado.hostEpoch > epochEsperado);
+      if (hayNuevoHost) {
+        await this.reconectarANuevoHost(estado.hostId);
+        return;
+      }
+    }
+    this.cerrarSinHost('la elección no convergió');
   }
 
-  async promocionarAHost() {
+  private async recuperarRolHost(epoch: number): Promise<void> {
+    if (this.esHost) return;
+    await this.promocionarAHost(epoch, true);
+  }
+
+  private async promocionarAHost(epoch: number = this.hostEpoch + 1, recuperado: boolean = false): Promise<void> {
+    const salaId = this.modoMultijugador === 'http'
+      ? this.networkHttp?.idPartidaActual ?? null
+      : this.network.idPartidaActual;
+    if (!salaId) {
+      this.cerrarSinHost('sin partida activa');
+      return;
+    }
+    // Un invitado sin mundo compartido no puede ser autoridad: cerrar limpio.
+    if (!this.esHost && !this.mundoDelHostRecibido && !recuperado) {
+      this.cerrarSinHost('sin mundo compartido');
+      return;
+    }
+
+    // El invitado solo tenía el canal con el host difunto: se desmonta antes de
+    // asumir autoridad para no arrastrar entidades/channels fantasma al roster.
+    this.migracionEnCurso = true;
+    this.reconectando = true;
+    if (this.modoMultijugador === 'http' && this.networkHttp) {
+      this.networkHttp.reconectando = true;
+      this.networkHttp.reiniciarPeers();
+    } else {
+      this.network.reconectando = true;
+      this.network.desconectarPeers();
+    }
+    window.setTimeout(() => {
+      if (this.networkHttp) this.networkHttp.reconectando = false;
+      this.network.reconectando = false;
+    }, 1500);
+
     this.esHost = true;
+    this.hostEpoch = epoch;
+    this.hostConocidoId = this.connId;
+    this.hostNick = this.protagonista.nombre;
     this.network.esHost = true;
+    this.network.hostEpoch = epoch;
+    this.network.multiplayerActivo = true;
+    if (this.networkHttp) {
+      this.networkHttp.esHost = true;
+      this.networkHttp.hostEpoch = epoch;
+      this.networkHttp.multiplayerActivo = true;
+    }
+    this.reconectando = false;
+    this.migracionEnCurso = false;
     const hc = document.getElementById('hostControls');
     if (hc) hc.style.display = 'flex';
-    if (this.network.idPartidaActual) {
-        await this.firebase.getDb()!.collection('partidas').doc(this.network.idPartidaActual).update({
-            hostId: this.idLocalActivo,
-            hostNick: this.protagonista.nombre
-        });
-        this.registrarEventoLog("Ahora eres el Host de la partida.");
-        this.configurarIntervalosHost();
-        this.iniciarAutoAdmision();
+
+    if (this.modoMultijugador === 'http') {
+      this.configurarIntervalosHostHttp();
+    } else {
+      this.persistenciaMundo ??= this.firebase.crearPersistenciaMundo(salaId);
+      this.configurarIntervalosHost();
     }
+    this.iniciarPresencia();
+    this.iniciarAutoAdmision();
+    this.iniciarVigilanciaHost();
+    await this.adoptarMetadatosHost();
+    this.publicarMetadatosHost(true);
+    if (!this.motorIniciado) this.iniciarMotorJuego();
+    this.guardarSesion('host', salaId);
+    this.actualizarIndicadorHost();
+    this.registrarEventoLog(recuperado ? 'Sincronizado como Host.' : 'Ahora eres el Host de la partida.');
+    await this.admitirCandidatos();
+    // Los supervivientes tardan un instante en re-registrarse como invitados.
+    for (const ms of [1000, 3000, 6000]) {
+      window.setTimeout(() => {
+        if (this.esHost) void this.admitirCandidatos();
+      }, ms);
+    }
+  }
+
+  private degradarHost(motivo: string): void {
+    if (!this.esHost) return;
+    diagMp('degradar-host', { motivo, hostConocido: this.hostConocidoId, epoch: this.hostEpoch });
+    this.esHost = false;
+    this.network.esHost = false;
+    if (this.networkHttp) this.networkHttp.esHost = false;
+    this.detenerIntervalosFirebase();
+    this.detenerIntervalosHttp();
+    this.detenerAutoAdmision();
+    const hc = document.getElementById('hostControls');
+    if (hc) hc.style.display = 'none';
+    this.registrarEventoLog(`Has dejado de ser Host (${motivo}).`);
+    this.actualizarIndicadorHost();
+  }
+
+  private async reconectarANuevoHost(hostId: string): Promise<void> {
+    if (this.esHost || this.reconectando) return;
+    if (this.hostConocidoId === hostId && this.mpActivo && this.remotosActivos.size > 0) return;
+    this.reconectando = true;
+    this.migracionEnCurso = true;
+    this.registrarEventoLog('Host perdido. Reconectando al nuevo Host...');
+
+    let salaId: string | null = null;
+    try {
+      if (this.modoMultijugador === 'http' && this.networkHttp) {
+        salaId = this.networkHttp.idPartidaActual;
+        this.networkHttp.reconectando = true;
+        this.networkHttp.reiniciarPeers();
+        this.networkHttp.esHost = false;
+        this.networkHttp.multiplayerActivo = true;
+        this.crearCoordinadorHttp(salaId!);
+        await this.signaling?.registrarGuest(salaId!, this.connId, this.protagonista.nombre);
+        await this.coordinador?.registrarJugador(this.connId, this.playerId, this.protagonista.nombre);
+        // Sin drenar: la primera oferta del nuevo host puede estar ya en el buzón.
+        // El filtro `hostEsperado` descarta ofertas del host difunto.
+        void this.networkHttp.setupWebRTCGuest(salaId!, this, hostId);
+      } else if (this.network.idPartidaActual) {
+        salaId = this.network.idPartidaActual;
+        this.network.reconectando = true;
+        this.network.desconectarPeers();
+        this.network.esHost = false;
+        this.network.multiplayerActivo = true;
+        this.crearCoordinadorFirebase(salaId);
+        await this.firebase.limpiarSignaling(salaId, this.connId);
+        await this.coordinador?.registrarJugador(this.connId, this.playerId, this.protagonista.nombre);
+        void this.network.setupWebRTCGuest(salaId, this);
+      }
+      this.hostConocidoId = hostId;
+      this.hostNick = '';
+      this.esHost = false;
+      if (salaId) this.guardarSesion('guest', salaId);
+      this.iniciarPresencia();
+      this.iniciarVigilanciaHost();
+      this.actualizarIndicadorHost();
+    } finally {
+      window.setTimeout(() => {
+        this.reconectando = false;
+        this.migracionEnCurso = false;
+        if (this.networkHttp) this.networkHttp.reconectando = false;
+        this.network.reconectando = false;
+      }, 5000);
+      let intentos = 0;
+      const reintentar = (): void => {
+        if (this.esHost || !this.mpActivo || this.remotosActivos.size > 0) return;
+        intentos++;
+        this.registrarEventoLog(`No llegó el canal con el nuevo Host; reintentando (${intentos}/5).`);
+        this.reconectando = false;
+        this.migracionEnCurso = false;
+        if (this.networkHttp) this.networkHttp.reconectando = false;
+        this.network.reconectando = false;
+        if (intentos >= 5) {
+          this.cerrarSinHost('sin canal con el nuevo host');
+          return;
+        }
+        void this.ejecutarEleccionHost(false);
+        window.setTimeout(reintentar, 8000);
+      };
+      window.setTimeout(reintentar, 8000);
+    }
+  }
+
+  private cerrarSinHost(motivo: string): void {
+    if (this.juegoTerminado) return;
+    this.registrarEventoLog(`No se pudo migrar el host (${motivo}). Cerrando con resultados parciales.`);
+    this.resultados = this.resultadosParciales();
+    this.esperaInfo = null;
+    this.juegoTerminado = true;
+    this.detenerIntervalosFirebase();
+    this.detenerIntervalosHttp();
+    this.detenerAutoAdmision();
+    this.detenerPresencia();
+    this.detenerVigilanciaHost();
+    this.mostrarAvisoFirebase('Partida finalizada: no se pudo migrar el host.');
+  }
+
+  private playerIdDeConexion(id: string): string {
+    if (id === this.idLocalActivo) return this.playerId;
+    const entidad = this.remotosActivos.get(id)?.entidad;
+    return entidad?.playerId || id;
+  }
+
+  /** Entidad por conexión (`connId`): dos pestañas del mismo navegador son jugadores distintos. */
+  private entidadDeJugador(id: string): any | null {
+    if (id === this.idLocalActivo) return this.protagonista;
+    return this.remotosActivos.get(id)?.entidad ?? null;
+  }
+
+  /**
+   * Resultado por conexión (no por playerId): dos pestañas del mismo navegador
+   * comparten `playerId` pero deben aparecer como jugadores distintos.
+   */
+  private resultadoDeConexion(id: string): ResultadoPartida {
+    const e = this.entidadDeJugador(id);
+    if (e) {
+      const oro = e === this.protagonista
+        ? (this.protagonista.inventario.oro ?? 0)
+        : ((e as any).oro ?? 0);
+      return this.resultadoDeEntidad(e.nombre, oro, e.puntosExperiencia ?? 0, e.bajas ?? 0);
+    }
+    const p = this.progresoSala[id];
+    if (p) return this.resultadoDeEntidad(p.nick, p.oro, p.xp, p.bajas);
+    return this.resultadoDeEntidad(id, 0, 0, 0);
+  }
+
+  private resultadosParciales(): ResultadoPartida[] {
+    const resultados: ResultadoPartida[] = [];
+    const cubiertos = new Set<string>();
+
+    for (const id of this.roster ?? []) {
+      if (cubiertos.has(id)) continue;
+      resultados.push(this.resultadoDeConexion(id));
+      cubiertos.add(id);
+    }
+    for (const [id] of this.remotosActivos) {
+      if (cubiertos.has(id)) continue;
+      resultados.push(this.resultadoDeConexion(id));
+      cubiertos.add(id);
+    }
+    if (!cubiertos.has(this.idLocalActivo)) {
+      resultados.push(this.resultadoDeConexion(this.idLocalActivo));
+      cubiertos.add(this.idLocalActivo);
+    }
+    for (const p of Object.values(this.progresoSala)) {
+      if (cubiertos.has(p.playerId)) continue;
+      resultados.push(this.resultadoDeConexion(p.playerId));
+      cubiertos.add(p.playerId);
+    }
+    return resultados.sort((a, b) => b.puntuacion - a.puntuacion);
+  }
+
+  private async adoptarMetadatosHost(): Promise<void> {
+    const meta = await this.coordinador?.leerMetadatos();
+    if (!meta) return;
+    if (typeof meta.inicioPartida === 'number' && meta.inicioPartida > 0) {
+      this.inicioPartida = meta.inicioPartida;
+      if (!this.motorIniciado) this.inicioPartidaPreservado = meta.inicioPartida;
+    }
+    if (typeof meta.dificultad === 'string') {
+      this.config.dificultad = meta.dificultad as GameConfig['dificultad'];
+    }
+    if (Array.isArray(meta.roster)) {
+      this.rosterJugadores = new Set(meta.roster);
+    }
+    if (meta.jugadores) {
+      for (const [pid, p] of Object.entries(meta.jugadores)) {
+        if (!p || typeof p !== 'object') continue;
+        this.progresoSala[pid] = {
+          playerId: pid,
+          nick: p.nick,
+          oro: p.oro ?? 0,
+          xp: p.xp ?? 0,
+          bajas: p.bajas ?? 0,
+        };
+      }
+    }
+  }
+
+  private publicarMetadatosHost(forzar: boolean = false): void {
+    if (!this.esHost || !this.coordinador) return;
+    const ahora = Date.now();
+    if (!forzar && ahora - this.ultimoPublicadoMeta < 4500) return;
+    this.ultimoPublicadoMeta = ahora;
+
+    const capturar = (id: string, e: any): void => {
+      if (!e) return;
+      const oro = e === this.protagonista
+        ? (this.protagonista.inventario.oro ?? 0)
+        : ((e as any).oro ?? 0);
+      this.progresoSala[id] = {
+        playerId: id,
+        nick: e.nombre ?? id,
+        oro,
+        xp: e.puntosExperiencia ?? 0,
+        bajas: e.bajas ?? 0,
+      };
+    };
+    capturar(this.idLocalActivo, this.protagonista);
+    this.remotosActivos.forEach((j, id) => {
+      if (j.entidad) capturar(id, j.entidad);
+    });
+
+    const jugadores: Record<string, ProgresoJugador> = {};
+    for (const p of Object.values(this.progresoSala)) {
+      jugadores[p.playerId] = { nick: p.nick, oro: p.oro, xp: p.xp, bajas: p.bajas };
+    }
+    const meta: MetadatosPartida = {
+      inicioPartida: this.inicioPartida,
+      dificultad: this.config.dificultad,
+      hostNick: this.protagonista.nombre,
+      hostEpoch: this.hostEpoch,
+      roster: this.rosterJugadores ? [...this.rosterJugadores] : null,
+      jugadores,
+    };
+    void this.coordinador.guardarMetadatos(meta);
+  }
+
+  /** Actualiza la corona/badge de host en la barra superior. */
+  public actualizarIndicadorHost(): void {
+    const badge = document.getElementById('hostBadge');
+    if (!badge) return;
+    if (!this.mpActivo) {
+      badge.style.display = 'none';
+      return;
+    }
+    badge.style.display = 'inline-flex';
+    badge.textContent = this.esHost
+      ? `HOST: tú (${this.protagonista.nombre})`
+      : `HOST: ${this.hostNick || '…'}`;
   }
 
   configurarIntervalosHost() {
     this.detenerIntervalosFirebase();
     this.firebaseHeartbeatInterval = window.setInterval(() => {
-        if (this.esHost && this.network.idPartidaActual) {
-            this.firebase.updateHeartbeat(this.network.idPartidaActual, this.remotosActivos.size + 1);
-        }
-    }, 10000);
+        if (!this.esHost || !this.network.idPartidaActual) return;
+        this.firebase.updateHeartbeat(this.network.idPartidaActual, this.remotosActivos.size + 1);
+        void this.coordinador?.latirHost(this.connId, this.hostEpoch).then((ok) => {
+            diagMp('lease-firebase', { ok, hostId: this.connId, epoch: this.hostEpoch });
+            if (!ok && this.esHost) this.degradarHost('lease rechazado');
+        });
+    }, INTERVALO_LATIDO_HOST_MS);
 
     this.firebaseNpcSyncInterval = window.setInterval(() => {
         if (this.esHost && this.mpActivo) {
@@ -1054,6 +2179,7 @@ class Game implements IGame {
                 }
             }
             this.enviarMultiplayer({ tipo: 'objetos', lista: objetos, is_update: true });
+            this.publicarMetadatosHost();
         }
     }, 5000);
   }
@@ -1106,17 +2232,28 @@ class Game implements IGame {
 
   abandonarPartida() {
     if (confirm("¿Seguro que quieres abandonar la partida?")) {
-        if (this.esHost && this.mpActivo) {
-            this.enviarMultiplayer({ tipo: 'host_migration_trigger', reason: 'host_abandoned' });
-        }
-        this.detenerMotorJuego();
-        this.detenerIntervalosHttp();
-        this.detenerIntervalosFirebase();
-        if (this.networkHttp) this.networkHttp.desconectar();
-        this.signaling?.desconectar();
-        this.vaciarEspejoCasa();
-        window.location.reload();
+        this.salirDePartida();
     }
+  }
+
+  private salirDePartida(): void {
+    if (this.esHost && this.mpActivo) {
+        this.enviarMultiplayer({ tipo: 'host_migration_trigger', reason: 'host_abandoned' });
+    }
+    this.detenerMotorJuego();
+    this.detenerIntervalosHttp();
+    this.detenerIntervalosFirebase();
+    this.detenerAutoAdmision();
+    this.detenerPresencia();
+    this.detenerVigilanciaHost();
+    void this.coordinador?.salirJugador(this.connId);
+    this.network.desconectarPeers();
+    if (this.networkHttp) this.networkHttp.desconectar();
+    this.signaling?.desconectar();
+    this.vaciarEspejoCasa();
+    // El ex-host vuelve como invitado: si reanuda, no crea una segunda autoridad.
+    if (this.esHost && this.mpActivo) this.marcarSesionComoInvitado();
+    window.location.reload();
   }
 
   actualizarPanelAcciones() {
@@ -1129,6 +2266,8 @@ class Game implements IGame {
       const btnGuard = document.getElementById('btnGuardAction');
       const btnRestart = document.getElementById('btnRestartAction');
       const btnTeleportHousing = document.getElementById('btnTeleportHousing');
+      const btnTeleportCostura = document.getElementById('btnTeleportCostura');
+      const btnInvitarCoop = document.getElementById('btnInvitarCoop');
       const btnBotin = document.getElementById('btnBotinAction');
 
       if (btnWhirlwind) btnWhirlwind.style.display = this.protagonista.clase === 'guerrero' ? 'block' : 'none';
@@ -1147,6 +2286,56 @@ class Game implements IGame {
           ? '🏠 AL MAPA<div class="cooldown-overlay"></div>'
           : '🏠 A MI CASA<div class="cooldown-overlay"></div>';
       }
+      if (btnInvitarCoop) {
+        btnInvitarCoop.style.display = this.esHost && this.modoMultijugador === 'manual' ? 'block' : 'none';
+      }
+      if (btnTeleportCostura) {
+        const costura = this.costuraDelNodoActivo();
+        const visible = this.config.vistaDebugActivada && this.esLadoAutoritativo() && costura !== null;
+        btnTeleportCostura.style.display = visible ? 'block' : 'none';
+        btnTeleportCostura.innerHTML = costura
+          ? `🧵 ${costura.lado === 'este' ? '→' : costura.lado === 'oeste' ? '←' : costura.lado === 'sur' ? '↓' : '↑'}<div class="cooldown-overlay"></div>`
+          : '🧵 COSTURA<div class="cooldown-overlay"></div>';
+      }
+  }
+
+  /** Costura continua con origen en el nodo activo (para el botón DEBUG). */
+  private costuraDelNodoActivo(): ConectorMundo | null {
+    const activoId = this.gestorMundo.nodoActivoId;
+    if (!activoId) return null;
+    let primera: ConectorMundo | null = null;
+    for (const conector of this.gestorMundo.conectores.values()) {
+      if (!conector.lado || conector.nodoOrigenId !== activoId) continue;
+      // En una cadena hay ida (este) y vuelta (oeste); el atajo debe avanzar.
+      if (conector.lado === 'este') return conector;
+      if (!primera) primera = conector;
+    }
+    return primera;
+  }
+
+  /** DEBUG: coloca al protagonista en la celda de la costura para probar el cruce. */
+  teleportCosturaDebug(): void {
+    if (!this.esLadoAutoritativo()) {
+      this.registrarEventoLog('La costura solo se puede probar en host/solo.');
+      return;
+    }
+    const conector = this.costuraDelNodoActivo();
+    if (!conector) {
+      this.registrarEventoLog('No hay costura continua desde este nodo.');
+      return;
+    }
+    this.protagonista.fila = conector.filaO;
+    this.protagonista.columna = conector.columnaO;
+    this.protagonista.visualFila = conector.filaO;
+    this.protagonista.visualColumna = conector.columnaO;
+    const tecla = conector.lado === 'este'
+      ? '→ / D'
+      : conector.lado === 'oeste'
+        ? '← / A'
+        : conector.lado === 'sur'
+          ? '↓ / S'
+          : '↑ / W';
+    this.registrarEventoLog(`Costura ${conector.lado}: en (${conector.filaO},${conector.columnaO}). Pulsa ${tecla} para cruzar.`);
   }
 
   generarQR() {
@@ -1185,6 +2374,8 @@ class Game implements IGame {
     localStorage.setItem('mazeRPG_lastSession', JSON.stringify({
         roomId,
         rol,
+        modo: this.modoMultijugador,
+        playerId: this.playerId,
         name: this.protagonista.nombre,
         class: this.protagonista.clase,
         color: this.protagonista.color,
@@ -1192,6 +2383,18 @@ class Game implements IGame {
         inventario: this.protagonista.exportarInventario(),
         diff: this.config.dificultad
     }));
+  }
+
+  /** Cambia el rol guardado a invitado antes de recargar (ex-host que abandona). */
+  private marcarSesionComoInvitado(): void {
+    const dataStr = localStorage.getItem('mazeRPG_lastSession');
+    if (!dataStr) return;
+    try {
+      const data = JSON.parse(dataStr);
+      if (!data?.roomId) return;
+      data.rol = 'guest';
+      localStorage.setItem('mazeRPG_lastSession', JSON.stringify(data));
+    } catch { /* sesión corrupta: no se toca */ }
   }
 
   /** Re-guarda la sesión actual (si existe) preservando rol/roomId — al cambiar equipo/mochila. */
@@ -1208,6 +2411,14 @@ class Game implements IGame {
     const dataStr = localStorage.getItem('mazeRPG_lastSession');
     if (!dataStr) return;
     const data = JSON.parse(dataStr);
+    // Reanudar adopta la identidad guardada (continuidad de roster/progreso).
+    if (typeof data?.playerId === 'string' && /^P[A-Za-z0-9_-]{6,}$/.test(data.playerId)) {
+        this.playerId = data.playerId;
+        window.sessionStorage.setItem('mazerpg.playerId', data.playerId);
+        this.connId = crearIdConexion(this.playerId, window.sessionStorage);
+        this.network.idLocal = this.connId;
+        this.network.playerId = this.playerId;
+    }
 
     this.protagonista.nombre = data.name;
     this.protagonista.clase = data.class;
@@ -1218,35 +2429,109 @@ class Game implements IGame {
     this.protagonista.personajeCreado = true;
     (document.getElementById('nickInput') as HTMLInputElement).value = this.protagonista.nombre;
 
+    const modo: 'firebase' | 'http' = data.modo === 'http' ? 'http' : 'firebase';
+    this.modoMultijugador = modo;
+    if (modo === 'http') this.iniciarModoHttp();
+
     if (data.rol === 'solo') {
         this.empezarSolo();
     } else if (data.rol === 'host' && data.roomId) {
-        this.esHost = true;
-        this.network.esHost = true;
-        this.network.idPartidaActual = data.roomId;
-        this.persistenciaMundo = this.firebase.crearPersistenciaMundo(data.roomId);
-        const hc = document.getElementById('hostControls');
-        if (hc) hc.style.display = 'flex';
-        this.iniciarAutoAdmision();
-
-        const roomDisp = document.getElementById('roomDisplay');
-        const roomIdVal = document.getElementById('roomIdVal');
-        if (roomDisp && roomIdVal) {
-            roomDisp.style.display = 'block';
-            roomIdVal.textContent = data.roomId;
-        }
-
-        this.configurarIntervalosHost();
-        this.ui.ocultarLobby();
-        await this.prepararMundo();
-        this.iniciarMotorJuego();
+        await this.reanudarComoHost(data.roomId, modo);
     } else if (data.rol === 'host') {
         // roomId inválido o vacío: caer a modo solo
         this.registrarEventoLog('Sesión host guardada sin roomId válido; iniciando en modo solo.');
         this.empezarSolo();
-    } else if (data.rol === 'guest') {
-        this.unirseAPartidaFirestore(data.roomId);
+    } else if (data.rol === 'guest' && data.roomId) {
+        if (modo === 'http') await this.unirseAPartidaHttp(data.roomId);
+        else await this.unirseAPartidaFirestore(data.roomId);
     }
+  }
+
+  /**
+   * Reanudación del ex-host: si otro host sigue vivo entra como invitado; si no
+   * hay host, intenta reclamar el CAS. Nunca crea una segunda autoridad.
+   */
+  private async reanudarComoHost(roomId: string, modo: 'firebase' | 'http'): Promise<void> {
+    let epoch = 1;
+    if (modo === 'http' && this.networkHttp) {
+      this.networkHttp.idPartidaActual = roomId;
+      this.crearCoordinadorHttp(roomId);
+    } else {
+      this.network.idPartidaActual = roomId;
+      this.crearCoordinadorFirebase(roomId);
+    }
+
+    const estado = await this.coordinador?.leerEstado();
+    if (estado) {
+      epoch = estado.hostEpoch;
+      if (estado.hostId !== this.connId) {
+        const esMiHostAnterior = !!estado.hostPlayerId && estado.hostPlayerId === this.playerId;
+        if (!esMiHostAnterior && hostVivo(estado, Date.now())) {
+          this.registrarEventoLog('La partida ya tiene Host; entrando como invitado.');
+          this.guardarSesion('guest', roomId);
+          if (modo === 'http') await this.unirseAPartidaHttp(roomId);
+          else await this.unirseAPartidaFirestore(roomId);
+          return;
+        }
+        const res = await this.coordinador?.reclamarHost(
+          this.connId, this.protagonista.nombre, this.playerId, estado.hostEpoch,
+        );
+        if (!res?.ok) {
+          this.registrarEventoLog('Otro jugador reclamó el host; entrando como invitado.');
+          this.guardarSesion('guest', roomId);
+          if (modo === 'http') await this.unirseAPartidaHttp(roomId);
+          else await this.unirseAPartidaFirestore(roomId);
+          return;
+        }
+        epoch = res.epoch;
+      }
+    } else {
+      this.registrarEventoLog('No hay estado de sala; reanudando como Host (compatibilidad).');
+    }
+
+    await this.resumirComoHost(roomId, modo, epoch);
+  }
+
+  private async resumirComoHost(roomId: string, modo: 'firebase' | 'http', epoch: number): Promise<void> {
+    this.esHost = true;
+    this.hostEpoch = epoch;
+    this.hostNick = this.protagonista.nombre;
+    this.hostConocidoId = this.connId;
+    this.network.esHost = true;
+    this.network.hostEpoch = epoch;
+    this.network.idPartidaActual = modo === 'firebase' ? roomId : this.network.idPartidaActual;
+
+    const hc = document.getElementById('hostControls');
+    if (hc) hc.style.display = 'flex';
+
+    if (modo === 'http' && this.networkHttp) {
+      this.networkHttp.esHost = true;
+      this.networkHttp.hostEpoch = epoch;
+      this.networkHttp.multiplayerActivo = true;
+      this.networkHttp.idPartidaActual = roomId;
+      this.configurarIntervalosHostHttp();
+    } else {
+      this.persistenciaMundo = this.firebase.crearPersistenciaMundo(roomId);
+      this.configurarIntervalosHost();
+    }
+
+    await this.adoptarMetadatosHost();
+    this.iniciarPresencia();
+    this.iniciarVigilanciaHost();
+    this.iniciarAutoAdmision();
+    this.actualizarIndicadorHost();
+    this.guardarSesion('host', roomId);
+
+    const roomDisp = document.getElementById('roomDisplay');
+    const roomIdVal = document.getElementById('roomIdVal');
+    if (roomDisp && roomIdVal) {
+        roomDisp.style.display = 'block';
+        roomIdVal.textContent = roomId;
+    }
+
+    this.ui.ocultarLobby();
+    await this.prepararMundo();
+    this.iniciarMotorJuego();
   }
 
   private iniciarDiagnostico() {
@@ -1266,6 +2551,31 @@ class Game implements IGame {
       this.diagFrameCount = 0;
       this.diagLastLog = ahora;
     }, 10000);
+  }
+
+  /** Diagnóstico MP opt-in (`?diagmp=1`): resumen por segundo de red y lease. */
+  private iniciarDiagMp(): void {
+    if (!diagMpActivo() || this.diagMpTimer !== null) return;
+    this.diagMpTimer = window.setInterval(() => {
+      diagMpVolcar('resumen-1s', {
+        host: this.esHost,
+        mp: this.mpActivo,
+        rem: this.remotosActivos.size,
+        hostConocido: this.hostConocidoId,
+        epoch: this.hostEpoch,
+        bufferMax: this.bufferMaximoActivo(),
+        cola: this.colaAcciones.length,
+      });
+    }, 1000);
+  }
+
+  private bufferMaximoActivo(): number {
+    let maximo = 0;
+    this.remotosActivos.forEach((j: any) => {
+      const buffer = j?.dc?.bufferedAmount;
+      if (typeof buffer === 'number' && buffer > maximo) maximo = buffer;
+    });
+    return maximo;
   }
 
   private esLadoAutoritativo(): boolean {
@@ -1302,15 +2612,30 @@ class Game implements IGame {
   iniciarMotorJuego() {
     if (this.motorIniciado) return;
     this.motorIniciado = true;
+    if (this.inicioPartidaPreservado !== null) {
+      this.inicioPartida = this.inicioPartidaPreservado;
+      this.inicioPartidaPreservado = null;
+    } else {
+      this.inicioPartida = Date.now();
+    }
+    this.resultados = [];
+    this.esperaInfo = null;
+    this.roster = null;
+    this.juegoTerminado = false;
     // Quita el overlay de "conectando" (p. ej. el invitado ya tiene el canal P2P).
     this.lobbyManager.hideConnecting();
     this.ui.ocultarLobby();
     this.iniciarDiagnostico();
+    this.iniciarDiagMp();
 
     // Mostrar menús
     document.getElementById('topMenu')!.style.display = 'block';
     document.getElementById('actionsMenu')!.style.display = 'block';
     this.aplicarEsquemaUI();
+    this.actualizarIndicadorHost();
+    // F4a: fijar los radios base (dispositivo/clase) antes de asustar monstruos
+    // y del primer render; el game loop los reajustará cada segundo.
+    this.actualizarInteres(performance.now());
 
     if (this.esLadoAutoritativo()) {
         if (!this.gestorMundo.nodoActivoId) {
@@ -1321,41 +2646,50 @@ class Game implements IGame {
         this.protagonista.columna = pos.c;
         this.asustarMonstruosCercanos(pos.f, pos.c);
         this.sembrarMundoBase();
+        if (this.nodoActivo?.tipo === 'mazmorra') {
+            const salida = elegirCeldaLejos(
+                this.mapaLaberinto,
+                { fila: this.protagonista.fila, columna: this.protagonista.columna },
+                15,
+            ) ?? elegirCeldaLejos(
+                this.mapaLaberinto,
+                { fila: this.protagonista.fila, columna: this.protagonista.columna },
+                0,
+            );
+            if (salida) this.mapaLaberinto[salida.fila][salida.columna].esSalida = true;
+        }
         this.generarEnemigos();
+        if (this.gestorMundo.nodoActivoId) this.nodosEnemigosSembrados.add(this.gestorMundo.nodoActivoId);
         if (!this.mundoCargado) {
             this.generarEscenarioDinamicoDemo();
         }
     }
+    this.marcarNodoDescubierto(this.gestorMundo.nodoActivoId);
     this.ultimoFrameTime = performance.now();
     this.fpsBajoContador = 0;
     this.cicloDeJuego();
   }
 
   /**
-   * Aplica el esquema de acciones (dock táctil / acordeón) según la
-   * preferencia guardada y el dispositivo autodetectado (spec-2 §2).
+   * Dock de acciones uniforme en todos los dispositivos (decisión 2026-10-21):
+   * se abandona el acordeón inferior; el mismo nodo se monta siempre en el dock.
    */
   aplicarEsquemaUI(): void {
-    const preferencia = sanearPreferencia(localStorage.getItem('mazerpg.ui.scheme'));
-    const punteroTosco = window.matchMedia('(pointer: coarse)').matches;
-    const ancho = window.innerWidth;
-    const esquema = resolverEsquema(preferencia, punteroTosco, ancho);
-    const movil = esAcordeonMovil(esquema, punteroTosco, ancho);
     const body = document.body;
-    body.classList.remove('esquema-dock', 'esquema-acordeon', 'esquema-acordeon-movil');
-    body.classList.add(movil ? 'esquema-acordeon-movil' : `esquema-${esquema}`);
+    body.classList.remove('esquema-acordeon', 'esquema-acordeon-movil', 'dock-collapsed');
+    body.classList.add('esquema-dock');
 
-    // Montaje: el MISMO nodo .actions-content vive en el dock (táctil) o en el
-    // acordeón — nunca se clona, para que cooldowns y visibilidad sigan vivos.
     const contenido = document.querySelector('.actions-content');
     const actionsMenu = document.getElementById('actionsMenu');
     const dock = document.getElementById('actionDock');
-    if (contenido && actionsMenu && dock) {
-      const destino = esquema === 'dock' ? dock : actionsMenu;
-      if (contenido.parentElement !== destino) destino.appendChild(contenido);
+    if (contenido && dock && contenido.parentElement !== dock) {
+      dock.appendChild(contenido);
     }
-    // En móvil el acordeón nace desplegado full-width (spec-2 §6).
-    if (movil && actionsMenu) actionsMenu.classList.add('visible');
+    if (dock) dock.style.display = 'flex';
+    if (actionsMenu) {
+      actionsMenu.classList.remove('visible');
+      actionsMenu.style.display = 'none';
+    }
     this.ajustarDimensiones();
   }
 
@@ -1460,7 +2794,11 @@ class Game implements IGame {
     // los guests reciben el mapa serializado del host y usan el portal clásico.
     if (!this.esLadoAutoritativo()) return;
     if (!this.gestorMundo.nodoActivoId) return;
-    if (this.gestorMundo.conectores.size > 0) return;
+    if (this.gestorMundo.conectores.size > 0) {
+      // Mundo ya sembrado (reapertura): asegurar la cadena F4b si falta.
+      this.asegurarCadenaZonas();
+      return;
+    }
 
     // Decisión del modal "Housing encontrado": reutilizar la casa guardada o descartarla.
     let casaPrevia: NodoMundo | null = null;
@@ -1492,6 +2830,17 @@ class Game implements IGame {
       this.registrarEventoLog(
         'Mundo conectado: salida a zona y portal de casa personal registrados.',
       );
+      this.asegurarCadenaZonas(sembrado.nodoHijo);
+    }
+  }
+
+  /** F4b: completa la cadena de zonas east (zona-abierto-2..4) si falta. */
+  private asegurarCadenaZonas(zona1?: NodoMundo): void {
+    const inicio = zona1 ?? this.gestorMundo.mundo.get('zona-abierto-1');
+    if (!inicio) return;
+    const creadas = sembrarCadenaZonas(this.gestorMundo, inicio, 3, { filas: 40, columnas: 40 });
+    if (creadas.length > 0) {
+      this.registrarEventoLog(`Cadena de zonas: ${creadas.map((n) => n.id).join(', ')}.`);
     }
   }
 
@@ -1575,7 +2924,7 @@ class Game implements IGame {
 
     const haMovido = this.protagonista.intentarMover(deltaFila, deltaColumna, this);
     if (haMovido) {
-        this.comprobarVictoria();
+        this.comprobarSalida();
         setTimeout(() => {
             if (this.protagonista) this.protagonista.estaCaminando = false;
         }, 150);
@@ -1583,27 +2932,36 @@ class Game implements IGame {
   }
 
   generarEnemigos() {
-    const tipos = ["Esqueleto", "Orco", "Goblin", "Minotauro"];
-    let cantidad = 40;
-    if (this.config.dificultad === 'facil' || this.config.dificultad === 'medio') {
-        cantidad = Math.floor(cantidad * 0.75);
-    } else if (this.config.dificultad === 'locura') {
-        cantidad = Math.floor(cantidad * 1.75);
-    }
-
-    for (let i = 0; i < cantidad; i++) {
-        let f, c;
-        let s = 0;
-        const dims = this.dimsActivo();
-        do {
-            f = Math.floor(Math.random() * dims.filas);
-            c = Math.floor(Math.random() * dims.columnas);
-            s++;
-        } while (((f < 5 && c < 5) || !this.mapaLaberinto[f][c].esTransitable) && s < 1000);
-        const t = tipos[i % tipos.length];
-        const e = new EnemigoNPC(f, c, t, t, i, this.config.dificultad);
+    const nodo = this.nodoActivo;
+    const dims = this.dimsActivo();
+    // Población determinista: la existencia del mapa implica la de su población.
+    const sembrados = generarPoblacion({
+        seed: nodo?.gen?.seed ?? 0,
+        celdas: this.mapaLaberinto,
+        filas: dims.filas,
+        columnas: dims.columnas,
+        dificultad: this.config.dificultad,
+        spec: nodo?.poblacion,
+        spawn: { fila: this.protagonista.fila, columna: this.protagonista.columna },
+    });
+    for (const d of sembrados) {
+        const e = new EnemigoNPC(d.fila, d.columna, d.tipo, d.tipo, d.id, this.config.dificultad);
         this.setupEntity(e);
         this.listaDeEnemigos.push(e);
+    }
+
+    // F3: un Balrog por mazmorra, lejos del punto de entrada.
+    if (this.nodoActivo?.tipo === 'mazmorra') {
+        const pos = elegirCeldaLejos(
+            this.mapaLaberinto,
+            { fila: this.protagonista.fila, columna: this.protagonista.columna },
+            20,
+        );
+        if (pos) {
+            const boss = new EnemigoNPC(pos.fila, pos.columna, 'Balrog', 'Balrog', 1000, this.config.dificultad);
+            this.setupEntity(boss);
+            this.listaDeEnemigos.push(boss);
+        }
     }
   }
 
@@ -1656,20 +3014,87 @@ class Game implements IGame {
     if (xpVal) xpVal.textContent = "0";
     this.registrarEventoLog("Has renacido en el inicio.");
 
-    if (this.network && this.network.activo) {
-        this.enviarMultiplayer({
-            tipo: 'posicion',
-            f: this.protagonista.fila,
-            c: this.protagonista.columna,
-            cam: false,
-            id: this.idLocalActivo,
-            nick: this.protagonista.nombre,
-            hp: this.protagonista.vidaActual,
-            maxHp: this.protagonista.vidaMaxima,
-            est: this.protagonista.estadoActual,
-            fr: this.protagonista.frameActual
-        });
+    this.enviarMultiplayer({
+        tipo: 'posicion',
+        f: this.protagonista.fila,
+        c: this.protagonista.columna,
+        cam: false,
+        id: this.idLocalActivo,
+        nick: this.protagonista.nombre,
+        hp: this.protagonista.vidaActual,
+        maxHp: this.protagonista.vidaMaxima,
+        est: this.protagonista.estadoActual,
+        fr: this.protagonista.frameActual,
+        oro: this.protagonista.inventario.oro ?? 0,
+        xp: this.protagonista.puntosExperiencia,
+        bajas: this.protagonista.bajas,
+    });
+  }
+
+  /** F4a: detecta el dispositivo por viewport/pointer (la clase esquema-* ya no distingue móvil). */
+  private dispositivoActual(): Dispositivo {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'pc';
+    if (window.matchMedia('(max-width: 600px)').matches) return 'movil';
+    if (window.matchMedia('(max-width: 1024px)').matches || window.matchMedia('(pointer: coarse)').matches) return 'tablet';
+    return 'pc';
+  }
+
+  /** F4a: EMA de FPS y temporizadores para la histéresis del interés. */
+  private actualizarMetricasInteres(delta: number, fps: number): void {
+    if (!Number.isFinite(delta) || delta <= 0 || delta > 1000) {
+      this.fpsBajoMs = 0;
+      this.fpsAltoMs = 0;
+      return;
     }
+    if (Number.isFinite(fps) && fps > 0) {
+      this.fpsEma = this.fpsEma * 0.9 + fps * 0.1;
+    }
+    if (fps < 30) {
+      this.fpsBajoMs += delta;
+      this.fpsAltoMs = 0;
+    } else if (fps >= 50) {
+      this.fpsAltoMs += delta;
+      this.fpsBajoMs = 0;
+    } else {
+      this.fpsBajoMs = 0;
+      this.fpsAltoMs = 0;
+    }
+  }
+
+  /** F4a: recalcula radioSim/radioVis como máximo una vez por segundo. */
+  private actualizarInteres(ahora: number): void {
+    if (ahora - this.ultimaActualizacionInteres < 1000) return;
+    this.ultimaActualizacionInteres = ahora;
+
+    const dispositivo = this.dispositivoActual();
+    const jugadores = 1 + this.remotosActivos.size;
+    const anterior = this.interesActual
+      ? { radioSim: this.interesActual.radioSim, radioVis: this.interesActual.radioVis }
+      : null;
+    const radios = calcularRadiosInteres({
+      dispositivo,
+      clase: this.protagonista.clase,
+      jugadores,
+      fps: this.fpsEma,
+      fpsBajoMs: this.fpsBajoMs,
+      fpsAltoMs: this.fpsAltoMs,
+      anterior,
+    });
+    const cambio = !anterior || radios.radioSim !== anterior.radioSim || radios.radioVis !== anterior.radioVis;
+    if (cambio) {
+      if (anterior) {
+        if (this.fpsBajoMs >= 2000 && (radios.radioSim < anterior.radioSim || radios.radioVis < anterior.radioVis)) {
+          this.fpsBajoMs = 0;
+        }
+        if (this.fpsAltoMs >= 5000 && (radios.radioSim > anterior.radioSim || radios.radioVis > anterior.radioVis)) {
+          this.fpsAltoMs = 0;
+        }
+        this.registrarEventoLog(`[interés] ${dispositivo} vis ${anterior.radioVis}→${radios.radioVis} sim ${anterior.radioSim}→${radios.radioSim} (fps ${this.fpsEma.toFixed(0)}, jugadores ${jugadores})`);
+      }
+      this.config.radioSim = radios.radioSim;
+      this.config.radioVis = radios.radioVis;
+    }
+    this.interesActual = { ...radios, dispositivo, fps: this.fpsEma, jugadores };
   }
 
   cicloDeJuego() {
@@ -1678,6 +3103,7 @@ class Game implements IGame {
     if (this.ultimoFrameTime > 0) {
       const delta = ahora - this.ultimoFrameTime;
       const fps = 1000 / delta;
+      this.actualizarMetricasInteres(delta, fps);
       
       if (this.config.vistaDebugActivada) {
         const fpsDisplay = document.getElementById('fpsDisplay');
@@ -1707,23 +3133,56 @@ class Game implements IGame {
       }
     }
     this.ultimoFrameTime = ahora;
+    this.actualizarInteres(ahora);
 
     this.actualizar();
+    if (this.mapaAbierto && this.mapamundi && ahora - this.ultimoRefrescoMapa >= 500) {
+      this.ultimoRefrescoMapa = ahora;
+      this.mapamundi.actualizar(this.entradaMapa());
+    }
     this.renderer.limpiar();
-    const offset = this.renderer.obtenerOffsetCamara(this.protagonista, this.config);
+    const worldVisual = this.worldDesdeCeldaActiva(
+      this.protagonista.visualFila,
+      this.protagonista.visualColumna,
+    );
+    const offsetMundoObjetivo = this.renderer.obtenerOffsetCamaraMundo(worldVisual, this.config);
+    const offsetMundo = this.aplicarTransicionCamara(offsetMundoObjetivo);
+    const transformActivo = this.gestorMundo.nodoActivoId
+      ? this.gestorMundo.transformAbsoluto(this.gestorMundo.nodoActivoId)
+      : { df: 0, dc: 0 };
+    // Offset local del nodo activo: entidades, niebla y UI flotante siguen
+    // trabajando en coordenadas locales.
+    const offset = {
+      colOffset: offsetMundo.colOffset - transformActivo.dc,
+      filaOffset: offsetMundo.filaOffset - transformActivo.df,
+    };
 
     this.renderer.aplicarZoom(this.config);
     this.renderer.setPortalesHousingInactivos(this.portalesHousingInactivos());
     this.renderer.setPortalesHousing(this.idsPortalesHousing());
-    this.renderer.setAmbiente(this.nodoActivo?.tipo === 'personal' ? 'casa' : 'dungeon');
-    this.renderer.dibujarLaberinto(this.mapaLaberinto, offset, this.config, this.dropsSuelo);
+    // El invitado no tiene nodo propio en su gestor: el tema lo dicta el host
+    // en el mensaje 'mapa' (si no, la casa se pintaba como mazmorra).
+    const ambiente = !this.esHost && this.mpActivo && this.ambienteRemoto !== null
+      ? this.ambienteRemoto
+      : (this.nodoActivo?.tipo === 'personal' ? 'casa' : this.nodoActivo?.tipo === 'abierto' ? 'campo' : 'dungeon');
+    this.renderer.setAmbiente(ambiente);
 
     let persistence = this.config.TIEMPO_DESVANECIMIENTO_NIEBLA;
     if (this.protagonista.clase === 'explorador') {
         persistence *= 1.5;
     }
-    this.renderer.dibujarNiebla(this.mapaLaberinto, offset, this.config, persistence);
-    this.renderer.dibujarViñeta(this.protagonista.visualColumna, this.protagonista.visualFila, offset, this.config);
+    const mundoStreaming = this.nodosStreaming(offsetMundo);
+    this.streamingActual = mundoStreaming.seleccion;
+    this.renderer.aplicarNiveles(mundoStreaming.seleccion.niveles, mundoStreaming.candidatos);
+    this.renderer.dibujarMundo(
+      mundoStreaming.entradas,
+      offsetMundo,
+      this.config,
+      this.dropsSuelo,
+      this.gestorMundo.nodoActivoId || '__activo__',
+      persistence,
+    );
+    this.renderer.dibujarViñeta(worldVisual.columna, worldVisual.fila, offsetMundo, this.config);
 
     // Actualizar estados de animación antes de dibujar
     this.protagonista.actualizarEstado();
@@ -1731,10 +3190,12 @@ class Game implements IGame {
     this.listaDeEnemigos.forEach(e => { if (e.estaVivo) e.actualizarEstado(); });
 
     // Renderizado de Entidades
+    this.renderer.dibujarCuerpoFantasma(this.protagonista, offset, this.config, this.mapaLaberinto);
     this.renderer.dibujarEntidad(this.protagonista, offset, this.config, this.mapaLaberinto);
 
     this.remotosActivos.forEach(j => {
         if (j.entidad) {
+            this.renderer.dibujarCuerpoFantasma(j.entidad, offset, this.config, this.mapaLaberinto);
             this.renderer.dibujarEntidad(j.entidad, offset, this.config, this.mapaLaberinto);
         }
     });
@@ -1844,6 +3305,10 @@ class Game implements IGame {
       cancelAnimationFrame(this.gameLoopId);
       this.gameLoopId = null;
     }
+    if (this.diagMpTimer !== null) {
+      window.clearInterval(this.diagMpTimer);
+      this.diagMpTimer = null;
+    }
     this.motorIniciado = false;
   }
 
@@ -1875,6 +3340,19 @@ class Game implements IGame {
     if (this.esHost) {
       this.listaDeEnemigos.forEach(e => (e as any).actualizarIA(this));
       this.enviarSnapshot();
+      this.verificarFinPartida();
+    } else if (this.mpActivo) {
+      const ahora = Date.now();
+      if (ahora - this.ultimoProgreso >= 1000) {
+        this.ultimoProgreso = ahora;
+        this.enviarMultiplayer({
+          tipo: 'progreso',
+          id: this.idLocalActivo,
+          oro: this.protagonista.inventario.oro ?? 0,
+          xp: this.protagonista.puntosExperiencia,
+          bajas: this.protagonista.bajas,
+        });
+      }
     }
   }
 
@@ -1892,6 +3370,9 @@ class Game implements IGame {
         vm: this.protagonista.vidaMaxima,
         cam: this.protagonista.estaCaminando,
         viva: this.protagonista.estaVivo,
+        ev: this.protagonista.estadoVida,
+        cf: this.protagonista.cuerpoF,
+        cc: this.protagonista.cuerpoC,
         nick: this.protagonista.nombre,
         clase: this.protagonista.clase,
         est: this.protagonista.estadoActual,
@@ -1908,6 +3389,9 @@ class Game implements IGame {
                 vm: j.entidad.vidaMaxima,
                 cam: j.entidad.estaCaminando,
                 viva: j.entidad.estaVivo,
+                ev: j.entidad.estadoVida,
+                cf: j.entidad.cuerpoF,
+                cc: j.entidad.cuerpoC,
                 nick: j.entidad.nombre,
                 clase: j.entidad.clase,
                 est: j.entidad.estadoActual,
@@ -1928,6 +3412,9 @@ class Game implements IGame {
         fr: e.frameActual
     })));
 
+    if (diagMpActivo()) {
+        diagMpContar('bytesSnapshotEnv', JSON.stringify(snapshot).length);
+    }
     this.enviarMultiplayer(snapshot);
   }
 
@@ -1940,12 +3427,14 @@ class Game implements IGame {
     const agiStat = document.getElementById('agiStat');
     const intStat = document.getElementById('intStat');
     const xpStat = document.getElementById('xpStat');
+    const oroStat = document.getElementById('oroStat');
 
     if (hpStat) hpStat.textContent = `${Math.floor(this.protagonista.vidaActual)}/${this.protagonista.vidaMaxima}`;
     if (fueStat) fueStat.textContent = this.protagonista.fuerza.toString();
     if (agiStat) agiStat.textContent = this.protagonista.agilidad.toString();
     if (intStat) intStat.textContent = this.protagonista.inteligencia.toString();
     if (xpStat) xpStat.textContent = this.protagonista.puntosExperiencia.toString();
+    if (oroStat) oroStat.textContent = (this.protagonista.inventario.oro ?? 0).toString();
 
     const ahoraTick = Date.now();
         if (ahoraTick - this.ultimoTick >= this.config.tickRate) {
@@ -1978,9 +3467,21 @@ class Game implements IGame {
         if (slider) slider.value = this.config.targetZoom.toString();
     }
 
+    // F5: en MP la muerte no termina la partida; el jugador pasa a fantasma.
+    if (this.mpActivo) {
+        if (!this.protagonista.estaVivo && this.protagonista.estadoVida === 'vivo') {
+            this.convertirEnFantasma(this.protagonista);
+        }
+        this.remotosActivos.forEach((j: any) => {
+            if (j.entidad && !j.entidad.estaVivo && j.entidad.estadoVida === 'vivo') {
+                this.convertirEnFantasma(j.entidad);
+            }
+        });
+    }
+
     // Verificar UI de fin de juego
     const btnEmpezar = document.getElementById('btnEmpezar') as HTMLButtonElement;
-    if (!this.protagonista.estaVivo || this.juegoTerminado) {
+    if (this.juegoTerminado || (!this.mpActivo && !this.protagonista.estaVivo)) {
         if (document.getElementById('endGameUI')!.style.display !== 'flex') {
             const ui = document.getElementById('endGameUI')!;
             const title = document.getElementById('endGameTitle')!;
@@ -1992,10 +3493,6 @@ class Game implements IGame {
                 title.textContent = "HAS CAÍDO";
                 title.style.color = "#ff4444";
                 msg.textContent = "¿Quieres volver a intentarlo?";
-                if (this.esHost && this.mpActivo) {
-                    this.enviarMultiplayer({ tipo: 'host_migration_trigger', reason: 'death' });
-                    this.iniciarEleccionHost();
-                }
             } else {
                 title.textContent = "¡VICTORIA!";
                 title.style.color = "#28a745";
@@ -2010,31 +3507,57 @@ class Game implements IGame {
 
     if (this.juegoTerminado) return;
 
-    const ahora = Date.now();
-
     if (!this.mpActivo && !this.esHost) {
         this.listaDeEnemigos.forEach(e => (e as any).actualizarIA(this));
     }
 
-    let r = this.config.RADIO_VISION;
-    if (this.protagonista.clase === 'explorador') {
-        r *= 1.2;
-    }
+    const r = this.config.radioVis;
 
-    const dimsVista = this.dimsActivo();
-    for (let f = Math.max(0, this.protagonista.fila - Math.ceil(r)); f <= Math.min(dimsVista.filas - 1, this.protagonista.fila + Math.ceil(r)); f++) {
-        for (let c = Math.max(0, this.protagonista.columna - Math.ceil(r)); c <= Math.min(dimsVista.columnas - 1, this.protagonista.columna + Math.ceil(r)); c++) {
-            if (Math.sqrt(Math.pow(f - this.protagonista.fila, 2) + Math.pow(c - this.protagonista.columna, 2)) <= r) {
-                this.mapaLaberinto[f][c].ultimoAvistamiento = ahora;
-            }
+    this.marcarVisibilidadMundo(
+      this.worldDesdeCeldaActiva(this.protagonista.fila, this.protagonista.columna),
+      r,
+    );
+  }
+
+  /** Marca visibilidad de mundo en todos los nodos cargados (fallback local en invitado). */
+  private marcarVisibilidadMundo(world: { fila: number; columna: number }, radio: number): void {
+    const ahora = Date.now();
+    if (this.gestorMundo.mundo.size === 0 || !this.gestorMundo.nodoActivoId) {
+      const dims = this.dimsActivo();
+      for (let f = Math.max(0, this.protagonista.fila - Math.ceil(radio)); f <= Math.min(dims.filas - 1, this.protagonista.fila + Math.ceil(radio)); f++) {
+        for (let c = Math.max(0, this.protagonista.columna - Math.ceil(radio)); c <= Math.min(dims.columnas - 1, this.protagonista.columna + Math.ceil(radio)); c++) {
+          if (Math.hypot(f - this.protagonista.fila, c - this.protagonista.columna) <= radio) {
+            this.mapaLaberinto[f][c].ultimoAvistamiento = ahora;
+          }
         }
+      }
+      return;
     }
 
+    for (const nodo of this.gestorMundo.mundo.values()) {
+      const t = this.gestorMundo.transformAbsoluto(nodo.id);
+      const minF = Math.max(0, Math.floor(world.fila - radio - t.df));
+      const maxF = Math.min(nodo.filas - 1, Math.ceil(world.fila + radio - t.df));
+      const minC = Math.max(0, Math.floor(world.columna - radio - t.dc));
+      const maxC = Math.min(nodo.columnas - 1, Math.ceil(world.columna + radio - t.dc));
+      for (let f = minF; f <= maxF; f++) {
+        const fila = nodo.celdas[f];
+        if (!fila) continue;
+        for (let c = minC; c <= maxC; c++) {
+          const wf = t.df + f;
+          const wc = t.dc + c;
+          if (Math.hypot(wf - world.fila, wc - world.columna) <= radio) {
+            const celda = fila[c];
+            if (celda) celda.ultimoAvistamiento = ahora;
+          }
+        }
+      }
+    }
   }
 
   /** Reenvío del estado completo del nodo activo a TODOS los invitados conectados: mapa v2 (re-dimensiona la rejilla del invitado) + enemigos + objetos + spawn. El invitado debe conocer el nodo del host en cada cruce, no solo al join. */
   private reenviarEstadoAInvitados(): void {
-    if (!this.network?.activo) return;
+    if (!this.mpActivo) return;
     this.remotosActivos.forEach((_, guestId: string) => this.enviarMapaAlInvitado(guestId));
   }
 
@@ -2043,12 +3566,59 @@ class Game implements IGame {
     this.registrarEventoLog(`[net] enviarMapaAlInvitado a ${guestId}: ${jInfo ? ('dc=' + (jInfo.dc?.readyState ?? 'null')) : 'sin jInfo'} (remotos=${this.remotosActivos.size})`);
     if (!jInfo || !jInfo.dc || jInfo.dc.readyState !== "open") return;
 
-    const mapaCompacto = serializarMapa(this.mapaLaberinto, { v2: true });
     const enemigos = this.listaDeEnemigos.map(e => ({
         id: e.id, f: e.fila, c: e.columna, n: e.nombre, t: e.tipo, v: e.vidaActual, vm: e.vidaMaxima
     }));
 
-    jInfo.dc.send(JSON.stringify({ tipo: 'mapa', datos: mapaCompacto, dificultad: this.config.dificultad }));
+    // F4b.3: HTTP/manual sin persistencia → gen + deltas + costuras. Con
+    // Firebase (snapshot/history en Firestore) o payload excesivo → mapa completo F3.
+    let enviadoCompacto = false;
+    {
+        // Transmitir el mundo completo (todos los nodos) de forma compacta:
+        // el invitado regenera por gen + deltas + costuras.
+        const compacto = this.construirMundoCompacto();
+        if (compacto) {
+            const payload = JSON.stringify(compacto);
+            if (payload.length <= 64 * 1024) {
+                jInfo.dc.send(payload);
+                enviadoCompacto = true;
+            }
+        }
+    }
+    if (!enviadoCompacto) {
+        const mapaCompacto = serializarMapa(this.mapaLaberinto, { v2: true });
+        const ambiente = this.nodoActivo?.tipo === 'personal' ? 'casa' : this.nodoActivo?.tipo === 'abierto' ? 'campo' : 'dungeon';
+        const activo = this.nodoActivo;
+        const transformActivo = this.gestorMundo.nodoActivoId
+            ? this.gestorMundo.transformAbsoluto(this.gestorMundo.nodoActivoId)
+            : { df: 0, dc: 0 };
+        const vecinos = this.nodosVecinosParaInvitado().map((nodo) => ({
+            nodoId: nodo.id,
+            tipo: nodo.tipo,
+            transform: this.gestorMundo.transformAbsoluto(nodo.id),
+            datos: serializarMapa(nodo.celdas, { v2: true }),
+        }));
+        const mensajeMapa: any = {
+            tipo: 'mapa',
+            datos: mapaCompacto,
+            dificultad: this.config.dificultad,
+            ambiente,
+            nodoActivoId: this.gestorMundo.nodoActivoId,
+            transformActivo,
+            tipoActivo: activo?.tipo ?? 'mazmorra',
+            continuo: activo?.tipo !== 'personal' && vecinos.length > 0,
+            vecinos,
+        };
+        let payloadMapa = JSON.stringify(mensajeMapa);
+        if (payloadMapa.length > 64 * 1024) {
+            // Presupuesto F3: si los vecinos hinchan el mensaje, degradar a mapa
+            // único + fundido (el invitado conserva el comportamiento anterior).
+            delete mensajeMapa.vecinos;
+            mensajeMapa.continuo = false;
+            payloadMapa = JSON.stringify(mensajeMapa);
+        }
+        jInfo.dc.send(payloadMapa);
+    }
     jInfo.dc.send(JSON.stringify({ tipo: 'enemigos', lista: enemigos }));
 
     const objetos: any[] = [];
@@ -2091,12 +3661,237 @@ class Game implements IGame {
     }));
   }
 
-  comprobarVictoria() {
-    if (this.protagonista.fila === this.config.NUMERO_FILAS - 1 && this.protagonista.columna === this.config.NUMERO_COLUMNAS - 1) {
-        this.juegoTerminado = true;
-        this.registrarEventoLog("¡Has escapado!");
-        if (this.network.activo) this.enviarMultiplayer({ tipo: 'victoria', nick: this.protagonista.nombre });
+  /** Vecinos continuos que el invitado necesita para ver la costura (máx. 2). */
+  private nodosVecinosParaInvitado(): NodoMundo[] {
+    const activoId = this.gestorMundo.nodoActivoId;
+    const activo = this.gestorMundo.mundo.get(activoId);
+    if (!activo) return [];
+    const ids = new Set<string>();
+    const añadir = (id: string): void => {
+      if (id === activoId) return;
+      const nodo = this.gestorMundo.mundo.get(id);
+      if (!nodo || nodo.tipo === 'personal') return;
+      ids.add(id);
+    };
+    for (const conector of this.gestorMundo.conectores.values()) {
+      if (!conector.lado) continue;
+      if (conector.nodoOrigenId === activoId) añadir(conector.nodoDestinoId);
+      if (conector.nodoDestinoId === activoId) añadir(conector.nodoOrigenId);
     }
+    if (activo.padreId) añadir(activo.padreId);
+    for (const nodo of this.gestorMundo.mundo.values()) {
+      if (nodo.padreId === activoId) añadir(nodo.id);
+    }
+    return Array.from(ids)
+      .slice(0, 2)
+      .map((id) => this.gestorMundo.mundo.get(id))
+      .filter((nodo): nodo is NodoMundo => !!nodo);
+  }
+
+  /** Reconstruye el mundo renderizable del invitado desde el mensaje `mapa`. */
+  /** F4b.3: materializa mundo compacto (gen + deltas + costuras / datos personal). */
+  private aplicarMundoRemoto(msg: any): { filas: number; columnas: number } {
+    const nodos: NodoMundo[] = [];
+    for (const n of msg.nodos ?? []) {
+      let celdas: Celda[][] = [];
+      let filas = Number(n.filas) || 0;
+      let columnas = Number(n.columnas) || 0;
+      if (typeof n.datos === 'string') {
+        const dims = deserializarMapa(celdas, n.datos);
+        filas = dims.filas;
+        columnas = dims.columnas;
+      } else if (n.gen) {
+        celdas = generarNodo(n.gen, filas, columnas);
+        const deltas = Array.isArray(n.deltas) ? [...n.deltas].sort((a: DeltaMundo, b: DeltaMundo) => a.tick - b.tick) : [];
+        for (const delta of deltas) aplicarDelta(celdas, delta);
+        for (const costura of n.costuras ?? []) abrirCeldaCostura(celdas, costura);
+      } else {
+        console.warn('mundo: nodo sin gen ni datos; se ignora.', n.id);
+        continue;
+      }
+      nodos.push({
+        id: n.id,
+        padreId: null,
+        transform: n.transform ?? { df: 0, dc: 0 },
+        filas,
+        columnas,
+        tipo: (n.tipo as NodoMundo['tipo']) ?? 'mazmorra',
+        gen: n.gen ?? { nombre: 'remoto', version: 1, seed: 0, params: {} },
+        celdas,
+        ownerId: n.ownerId ?? null,
+      });
+    }
+    if (nodos.length === 0) {
+      console.warn('mundo: mensaje sin nodos; se conserva el mundo actual.');
+      return this.dimsActivo();
+    }
+    // Posición por jugador: cada cliente conserva su propio nodo activo; solo
+    // adopta el del host en el join (sin nodo propio) o si el suyo ya no existe.
+    const previoId = this.gestorMundo.nodoActivoId;
+    const conservar = !this.esHost && this.motorIniciado
+      && !!previoId && nodos.some((n) => n.id === previoId);
+    const activo = conservar
+      ? nodos.find((n) => n.id === previoId)!
+      : (nodos.find((n) => n.id === msg.nodoActivoId) ?? nodos[0]);
+    this.gestorMundo.mundo = new Map(nodos.map((n) => [n.id, n]));
+    this.gestorMundo.nodoActivoId = activo.id;
+    return { filas: activo.filas, columnas: activo.columnas };
+  }
+
+  private aplicarMapaRemoto(msg: any): { filas: number; columnas: number } {
+    const celdasActivas: Celda[][] = [];
+    const dims = deserializarMapa(celdasActivas, msg.datos);
+    const nodoActivo: NodoMundo = {
+      id: msg.nodoActivoId ?? 'remoto',
+      padreId: null,
+      transform: msg.transformActivo ?? { df: 0, dc: 0 },
+      filas: dims.filas,
+      columnas: dims.columnas,
+      tipo: (msg.tipoActivo as NodoMundo['tipo']) ?? (msg.ambiente === 'casa' ? 'personal' : 'mazmorra'),
+      gen: { nombre: 'remoto', version: 1, seed: 0, params: {} },
+      celdas: celdasActivas,
+      ownerId: null,
+    };
+
+    const mundo = new Map<string, NodoMundo>();
+    mundo.set(nodoActivo.id, nodoActivo);
+    for (const vecino of msg.vecinos ?? []) {
+      const celdas: Celda[][] = [];
+      const dimsVecino = deserializarMapa(celdas, vecino.datos);
+      mundo.set(vecino.nodoId, {
+        id: vecino.nodoId,
+        padreId: null,
+        transform: vecino.transform ?? { df: 0, dc: 0 },
+        filas: dimsVecino.filas,
+        columnas: dimsVecino.columnas,
+        tipo: (vecino.tipo as NodoMundo['tipo']) ?? 'mazmorra',
+        gen: { nombre: 'remoto', version: 1, seed: 0, params: {} },
+        celdas,
+        ownerId: null,
+      });
+    }
+
+    // Posición por jugador: si el invitado ya tiene nodo propio y sigue en el
+    // mundo, se fusionan los nodos recibidos sin cambiar su nodo activo.
+    const previoId = this.gestorMundo.nodoActivoId;
+    const conservar = !this.esHost && this.motorIniciado
+      && !!previoId && this.gestorMundo.mundo.has(previoId);
+    if (conservar) {
+      for (const [id, n] of mundo) this.gestorMundo.mundo.set(id, n);
+      const propio = this.gestorMundo.mundo.get(previoId)!;
+      return { filas: propio.filas, columnas: propio.columnas };
+    }
+    this.gestorMundo.mundo = mundo;
+    this.gestorMundo.nodoActivoId = nodoActivo.id;
+    return dims;
+  }
+
+  /** F4: fin en solitario o aviso de espera en MP al pisar la celda de salida. */
+  comprobarSalida(entidad: any = this.protagonista): void {
+    if (entidad !== this.protagonista) return;
+    const celda = this.mapaLaberinto[entidad.fila]?.[entidad.columna];
+    if (!celda?.esSalida) return;
+    if (!this.mpActivo) {
+        this.juegoTerminado = true;
+        this.resultados = [this.resultadoLocal()];
+        this.registrarEventoLog("¡Has escapado!");
+        return;
+    }
+    this.registrarEventoLog("Has llegado a la salida. Esperando al resto...");
+    this.enviarMultiplayer({
+        tipo: 'posicion',
+        f: entidad.fila, c: entidad.columna, cam: false,
+        id: this.idLocalActivo, nick: this.protagonista.nombre,
+        hp: this.protagonista.vidaActual, maxHp: this.protagonista.vidaMaxima,
+        oro: this.protagonista.inventario.oro ?? 0,
+        xp: this.protagonista.puntosExperiencia,
+        bajas: this.protagonista.bajas,
+    });
+  }
+
+  private resultadoDeEntidad(nombre: string, oro: number, xp: number, bajas: number): ResultadoPartida {
+    const segundos = Math.max(0, Math.floor((Date.now() - this.inicioPartida) / 1000));
+    const marcador = { oro, xp, bajas, segundos };
+    return { nombre, ...marcador, puntuacion: calcularPuntuacion(marcador) };
+  }
+
+  private resultadoLocal(): ResultadoPartida {
+    return this.resultadoDeEntidad(
+      this.protagonista.nombre,
+      this.protagonista.inventario.oro ?? 0,
+      this.protagonista.puntosExperiencia,
+      this.protagonista.bajas,
+    );
+  }
+
+  /**
+   * F5 (host): roster de todos los que pasaron. La partida solo termina cuando
+   * todos están `fuera`; fantasmas y ausentes no cierran (no hay TTL en v1).
+   */
+  private verificarFinPartida(): void {
+    if (!this.esHost || !this.mpActivo || this.juegoTerminado) return;
+    const ahora = Date.now();
+    if (ahora - this.ultimoChequeoFin < 1000) return;
+    this.ultimoChequeoFin = ahora;
+
+    if (!this.rosterJugadores) this.rosterJugadores = new Set();
+    let cambio = false;
+    const addPid = (pid: string | null | undefined): void => {
+      if (!pid) return;
+      if (!this.rosterJugadores!.has(pid)) {
+        this.rosterJugadores!.add(pid);
+        cambio = true;
+      }
+    };
+    addPid(this.idLocalActivo);
+    this.remotosActivos.forEach((_j, id) => addPid(id));
+
+    const estados = new Map<string, EstadoRoster>();
+    for (const pid of this.rosterJugadores) {
+      if (this.fueraDefinitivo.has(pid)) {
+        estados.set(pid, 'fuera');
+        continue;
+      }
+      const e = this.entidadDeJugador(pid);
+      if (!e) {
+        estados.set(pid, 'ausente');
+        continue;
+      }
+      if (e.estadoVida === 'fuera') {
+        this.fueraDefinitivo.add(pid);
+        estados.set(pid, 'fuera');
+        continue;
+      }
+      if (e.estadoVida === 'fantasma') {
+        estados.set(pid, 'fantasma');
+        continue;
+      }
+      if (this.mapaLaberinto[e.fila]?.[e.columna]?.esSalida) {
+        estados.set(pid, 'fuera');
+        continue;
+      }
+      estados.set(pid, 'vivo');
+    }
+    const esperando = [...estados.values()].filter((s) => s === 'vivo' || s === 'fantasma').length;
+    this.esperaInfo = { total: estados.size, esperando };
+    this.enviarMultiplayer({ tipo: 'espera', total: estados.size, esperando });
+    if (cambio) {
+      this.publicarMetadatosHost(true);
+      this.registrarEventoLog(`Roster: ${estados.size} jugador(es).`);
+    }
+    if (debeTerminarPartida(estados.values())) this.finPartida();
+  }
+
+  private finPartida(): void {
+    if (!this.rosterJugadores) return;
+    const ids = new Set<string>(this.rosterJugadores);
+    for (const p of Object.values(this.progresoSala)) ids.add(p.playerId);
+    const resultados = [...ids].map((id) => this.resultadoDeConexion(id));
+    this.resultados = resultados.sort((a, b) => b.puntuacion - a.puntuacion);
+    this.esperaInfo = null;
+    this.juegoTerminado = true;
+    this.enviarMultiplayer({ tipo: 'fin_partida', resultados });
+    this.registrarEventoLog('Partida terminada: todos fuera.');
   }
 
 
@@ -2126,8 +3921,7 @@ class Game implements IGame {
     }
   }
 
-  enBurbujaSim(fila: number, columna: number): boolean {
-    const radio = this.config.radioSim;
+  enBurbujaSim(fila: number, columna: number, radio: number = this.config.radioSim): boolean {
     if (dentroDeBurbuja(fila, columna, this.protagonista.fila, this.protagonista.columna, radio)) {
         return true;
     }
@@ -2235,6 +4029,62 @@ class Game implements IGame {
     return this.tickMundo;
   }
 
+  /** F4b.3: registra un delta aplicado en el host para enviarlo al invitado. */
+  private registrarDeltaMundo(delta: DeltaMundo): void {
+    const lista = this.deltasMundo.get(delta.nodoId);
+    if (lista) lista.push(delta);
+    else this.deltasMundo.set(delta.nodoId, [delta]);
+  }
+
+  /** F4b.3: nodo remoto a partir del estado del host (mundo o casa). */
+  private construirNodoRemoto(nodo: NodoMundo, activoId: string): NodoRemoto {
+    const transform = this.gestorMundo.transformAbsoluto(nodo.id);
+    const base: NodoRemoto = {
+      id: nodo.id,
+      gen: nodo.gen,
+      filas: nodo.filas,
+      columnas: nodo.columnas,
+      tipo: nodo.tipo,
+      ownerId: nodo.ownerId,
+      transform,
+    };
+    // El activo se envía completo: su estado puede incluir celdas no
+    // reconstruibles por gen+deltas (semilla, objetos, debug). Los vecinos,
+    // que son el coste real del protocolo, van gen+deltas.
+    if (nodo.tipo === 'personal' || nodo.id === activoId) {
+      base.datos = serializarMapa(nodo.celdas, { v2: true });
+      return base;
+    }
+    const deltas = consolidarDeltasNodo(this.deltasMundo.get(nodo.id) ?? []);
+    if (deltas.length > 0) base.deltas = deltas;
+    const costuras = costurasDeNodo(this.gestorMundo.conectores.values(), nodo.id);
+    if (costuras.length > 0) base.costuras = costuras;
+    return base;
+  }
+
+  /** Mundo compacto: TODOS los nodos (activo completo; resto gen+deltas+costuras). */
+  private construirMundoCompacto(): any {
+    const activo = this.nodoActivo;
+    if (!activo) return null;
+    const nodos = Array.from(this.gestorMundo.mundo.values());
+    const vistos = new Set<string>();
+    const remotos: NodoRemoto[] = [];
+    for (const nodo of nodos) {
+      if (vistos.has(nodo.id)) continue;
+      vistos.add(nodo.id);
+      remotos.push(this.construirNodoRemoto(nodo, activo.id));
+    }
+    return {
+      tipo: 'mundo',
+      version: 2,
+      nodoActivoId: activo.id,
+      ambiente: activo.tipo === 'personal' ? 'casa' : activo.tipo === 'abierto' ? 'campo' : 'dungeon',
+      dificultad: this.config.dificultad,
+      continuo: activo.tipo !== 'personal' && remotos.length > 1,
+      nodos: remotos,
+    };
+  }
+
   private construirDelta(fila: number, columna: number, cambio: DeltaMundo['cambio'], autoria: string, tickAutor: number | null = null): DeltaMundo {
     const base: Omit<DeltaMundo, 'tick'> = {
       fmt: FMT_DELTA,
@@ -2264,6 +4114,7 @@ class Game implements IGame {
     );
     if (aplicado) {
       this.arbitroDeltas.registrar(delta);
+      if (this.esHost) this.registrarDeltaMundo(delta);
       this.programarGuardadoCasa(delta);
     }
     return aplicado;
@@ -2363,7 +4214,8 @@ class Game implements IGame {
         console.warn(`resolverAccion: No se encontró entidad para ID ${id} · idLocalActivo=${this.idLocalActivo} · remotosActivos=[${[...this.remotosActivos.keys()].join(',')}]`);
         return;
     }
-    if (!entidad.estaVivo) {
+    const esFantasma = entidad.estadoVida === 'fantasma';
+    if (!entidad.estaVivo && !esFantasma) {
         console.warn(`resolverAccion: La entidad ${entidad.nombre} está muerta`);
         return;
     }
@@ -2371,64 +4223,58 @@ class Game implements IGame {
     // vez por acción y se aplica por rama: las ediciones que producen delta del
     // mundo (cavar, recoger, crear comida) pasan en cualquier celda del nodo;
     // el resto de la lógica de entidades (movimiento, combate, hechizos) sigue guardada.
-    const enBurbuja = this.enBurbujaSim(entidad.fila, entidad.columna);
+    const radioInteres = this.esLadoAutoritativo() && entidad !== this.protagonista
+        ? Math.max(this.config.radioSim, RADIO_SIM_AUTORIDAD)
+        : this.config.radioSim;
+    const enBurbuja = this.enBurbujaSim(entidad.fila, entidad.columna, radioInteres);
+
+    // F5: el fantasma solo camina, se teletransporta o se detiene. El resto de
+    // acciones (loot, cofres, portales, salida, combate, habilidades) no aplica.
+    if (esFantasma && accion.tipo !== 'mover' && accion.tipo !== 'fantasma_teleport' && accion.tipo !== 'stop_walking') return;
+
+    // F5: el fantasma atraviesa muros y no interactúa con nada (ni loot, ni
+    // cofres, ni portales, ni salida, ni combate). Solo respeta límites y costuras.
+    if (accion.tipo === 'mover' && esFantasma) {
+        const sigFila = entidad.fila + accion.df;
+        const sigColumna = entidad.columna + accion.dc;
+        if (this.esLadoAutoritativo() && entidad === this.protagonista && this.intentarCruzarCostura(entidad, accion.df, accion.dc)) {
+            return;
+        }
+        if (sigFila < 0 || sigFila >= this.mapaLaberinto.length || sigColumna < 0 || sigColumna >= (this.mapaLaberinto[sigFila]?.length ?? 0)) return;
+        if (enBurbuja) {
+            entidad.fila = sigFila;
+            entidad.columna = sigColumna;
+            entidad.estaCaminando = true;
+        }
+        return;
+    }
 
     if (accion.tipo === 'mover') {
         const { df, dc } = accion;
         const sigFila = entidad.fila + df;
         const sigColumna = entidad.columna + dc;
 
-        // 1-3: SIM bajo burbuja — colisiones con jugadores (combate/HP), con
+        // 1-3: SIM bajo burbuja — colisiones con jugadores (solo bloqueo), con
         // enemigos y rehuir. Fuera de burbuja estas ramas no se simulan.
         if (enBurbuja) {
             // 1. Verificar colisión con otros jugadores
-            let jugadorChocadoId: string | null = null;
             let jugadorChocado: any = null;
 
-            if (id !== this.idLocalActivo && this.protagonista.fila === sigFila && this.protagonista.columna === sigColumna) {
-                jugadorChocadoId = this.idLocalActivo;
+            const bloquea = (e: any) => !!e && e.estaVivo && e.estadoVida !== 'fantasma';
+            if (id !== this.idLocalActivo && bloquea(this.protagonista) && this.protagonista.fila === sigFila && this.protagonista.columna === sigColumna) {
                 jugadorChocado = this.protagonista;
             } else {
                 this.remotosActivos.forEach((v: any, k: string) => {
-                    if (k !== id && v.entidad && v.entidad.fila === sigFila && v.entidad.columna === sigColumna) {
-                        jugadorChocadoId = k;
+                    if (k !== id && bloquea(v.entidad) && v.entidad.fila === sigFila && v.entidad.columna === sigColumna) {
                         jugadorChocado = v.entidad;
                     }
                 });
             }
 
             if (jugadorChocado) {
-                const interactions = (entidad.consecutiveInteractions.get(jugadorChocadoId!) || 0) + 1;
-                if (interactions >= 2 && entidad.estaVivo && jugadorChocado.estaVivo) {
-                    entidad.consecutiveInteractions.set(jugadorChocadoId!, 0);
-                    if (entidad.vidaActual > 1) {
-                        entidad.vidaActual -= 1;
-                        jugadorChocado.vidaActual = Math.min(jugadorChocado.vidaMaxima, jugadorChocado.vidaActual + 1);
-                        this.registrarEventoLog(`${entidad.nombre} transfirió 1 HP a ${jugadorChocado.nombre}`);
-
-                        // Notificar a todos para efectos visuales (texto flotante)
-                        this.enviarMultiplayer({
-                            tipo: 'hp_transfer',
-                            fromId: id,
-                            toId: jugadorChocadoId,
-                            amount: 1
-                        });
-                        this.enviarMultiplayer({
-                            tipo: 'hp_loss',
-                            id: id,
-                            amount: 1
-                        });
-                    }
-                } else {
-                    entidad.consecutiveInteractions.set(jugadorChocadoId!, interactions);
-                    this.registrarEventoLog(`Interacción: ${entidad.nombre} -> ${jugadorChocado.nombre} (${interactions}/2)`);
-                }
+                // Los aliados bloquean el paso; nunca transfieren vida al chocar.
                 return;
             }
-
-            entidad.consecutiveInteractions.forEach((_v: number, k: string) => {
-                if (k !== jugadorChocadoId) entidad.consecutiveInteractions.set(k, 0);
-            });
 
             // 2. Verificar colisión con enemigos
             const enemigoEnCasilla = this.listaDeEnemigos.find(e => e.fila === sigFila && e.columna === sigColumna && e.estaVivo);
@@ -2448,8 +4294,18 @@ class Game implements IGame {
             }
         }
 
-        // 4. Límites del mapa
+        // 4. Costura continua: si el movimiento sale por un borde con costura,
+        // cambia de nodo sin teletransportar y conserva la posición de mundo.
+        if (this.esLadoAutoritativo() && entidad === this.protagonista && this.intentarCruzarCostura(entidad, df, dc)) {
+            return;
+        }
+
+        // 4b. Límites del mapa: si hay un nodo vecino en esa dirección, la celda
+        // existe en el mundo (contiguo); si no, es la "nada" y bloquea.
         if (sigFila < 0 || sigFila >= this.mapaLaberinto.length || sigColumna < 0 || sigColumna >= (this.mapaLaberinto[sigFila]?.length ?? 0)) {
+            if (this.esLadoAutoritativo() && this.intentarCruzarBordeANodo(entidad, df, dc, sigFila, sigColumna)) {
+                return;
+            }
             console.warn(`resolverAccion: Intento de movimiento fuera de límites por ${entidad.nombre}`);
             return;
         }
@@ -2465,6 +4321,11 @@ class Game implements IGame {
 
         if (!esMovimientoValido) {
             console.warn(`resolverAccion: Movimiento inválido para ${entidad.nombre} hacia (${sigFila}, ${sigColumna}) desde (${entidad.fila}, ${entidad.columna})`);
+            const celdaObjetivo = this.mapaLaberinto[sigFila][sigColumna];
+            if (celdaObjetivo?.cofre && entidad === this.protagonista) {
+                this.intentarAbrirCofre(sigFila, sigColumna, id);
+                return;
+            }
         }
 
         if (!esMovimientoValido && (typeof (entidad as any).puedeCavar === 'function' ? (entidad as any).puedeCavar() : (entidad as any).tienePico)) {
@@ -2498,7 +4359,6 @@ class Game implements IGame {
             if (enBurbuja) {
                 entidad.fila = sigFila;
                 entidad.columna = sigColumna;
-                console.log(`resolverAccion: ${entidad.nombre} movido a (${sigFila}, ${sigColumna})`);
                 entidad.estaCaminando = true;
                 (entidad as any).ultimaCasillaAtacada = null;
                 this.recogerDropsEn(sigFila, sigColumna, entidad);
@@ -2539,6 +4399,16 @@ class Game implements IGame {
                 this.enviarMultiplayer({ tipo: 'shield_collected', f: sigFila, c: sigColumna, tick: deltaEscudo.tick });
                 this.registrarEventoLog(`${entidad.nombre} recoge escudo: inmunidad 30 s.`);
             }
+            if (celdaNueva.llave && entidad === this.protagonista) {
+                const tipoLlave = celdaNueva.llave;
+                this.protagonista.recibirBotin([{ id: LLAVE_POR_COFRE[tipoLlave], cantidad: 1 }]);
+                const deltaLlave = this.construirDelta(sigFila, sigColumna, { tipo: 'objeto', campo: 'llave', valor: null }, id);
+                this.aplicarDeltaAutorizado(deltaLlave);
+                this.renderer.invalidarCacheLaberinto();
+                this.enviarMultiplayer({ tipo: 'llave_recogida', f: sigFila, c: sigColumna, tick: deltaLlave.tick });
+                this.guardarSesionActual();
+                this.registrarEventoLog(`Recogida: llave de ${tipoLlave}.`);
+            }
             if (enBurbuja) {
                 this.verificarPortal(entidad);
 
@@ -2549,27 +4419,72 @@ class Game implements IGame {
                     entidad.vidaActual = Math.min(entidad.vidaMaxima, entidad.vidaActual + 1);
                 }
             }
+            if (entidad === this.protagonista) this.comprobarSalida(entidad);
         }
     } else if (accion.tipo === 'fireball') {
-        if (enBurbuja) this.lanzarBolaDeFuego(entidad, false);
+        // El invitado ya validó su propia burbuja en local; el host no debe
+        // descartar sus habilidades por la posición del anfitrión.
+        if (entidad !== this.protagonista || enBurbuja) this.lanzarBolaDeFuego(entidad, false);
     } else if (accion.tipo === 'bow') {
-        if (enBurbuja) this.lanzarArco(entidad, false);
+        if (entidad !== this.protagonista || enBurbuja) this.lanzarArco(entidad, false, accion.targetId);
     } else if (accion.tipo === 'create_food') {
         // Edición interactiva (§3a): crea comida vía delta, pasa fuera de burbuja.
         this.crearComidaHabilidad(entidad, false);
     } else if (accion.tipo === 'radar') {
-        if (enBurbuja) this.lanzarRadar(entidad, false);
+        if (entidad !== this.protagonista || enBurbuja) this.lanzarRadar(entidad, false);
     } else if (accion.tipo === 'whirlwind') {
-        if (enBurbuja) this.lanzarWhirlwind(entidad, false);
+        if (entidad !== this.protagonista || enBurbuja) this.lanzarWhirlwind(entidad, false);
     } else if (accion.tipo === 'freeze') {
-        if (enBurbuja) this.lanzarCongelar(entidad, false);
+        if (entidad !== this.protagonista || enBurbuja) this.lanzarCongelar(entidad, false);
+    } else if (accion.tipo === 'fantasma_teleport') {
+        if (!this.esHost || !esFantasma) return;
+        const jugadores: any[] = [];
+        const ocupadas = new Set<string>();
+        const add = (e: any) => {
+            if (!e || e === entidad || e.estadoVida === 'fuera' || !e.estaVivo && e.estadoVida !== 'fantasma') return;
+            jugadores.push({ fila: e.fila, columna: e.columna });
+            if (e.estadoVida === 'vivo') ocupadas.add(`${e.fila},${e.columna}`);
+        };
+        add(this.protagonista);
+        this.remotosActivos.forEach((j: any) => add(j.entidad));
+        const dims = this.dimsActivo();
+        const destino = elegirDestinoTeletransporte({ jugadores, filas: dims.filas, columnas: dims.columnas, ocupadas });
+        if (!destino) {
+            this.registrarEventoLog('No hay ningún jugador cerca al que acudir.');
+            return;
+        }
+        entidad.fila = destino.fila;
+        entidad.columna = destino.columna;
+        entidad.visualFila = destino.fila;
+        entidad.visualColumna = destino.columna;
+        entidad.estaCaminando = false;
+        if (entidad === this.protagonista) {
+            this.enviarMultiplayer({ tipo: 'posicion', f: entidad.fila, c: entidad.columna, cam: false, id: this.idLocalActivo, nick: this.protagonista.nombre, hp: 0, maxHp: this.protagonista.vidaMaxima, ev: 'fantasma', cf: entidad.cuerpoF, cc: entidad.cuerpoC });
+            this.mostrarOverlayFantasma();
+        } else {
+            this.enviarMultiplayer({ tipo: 'force_teleport', id, f: entidad.fila, c: entidad.columna, nodo: this.gestorMundo.nodoActivoId, fantasma: true });
+        }
+        this.registrarEventoLog(`${entidad.nombre} se desvanece y reaparece junto a un jugador.`);
+    } else if (accion.tipo === 'resucitar') {
+        if (!this.esHost) return;
+        const objetivo = this.obtenerEntidadPorId(accion.objetivoId);
+        if (!objetivo || objetivo === entidad || objetivo.estadoVida !== 'fantasma') return;
+        if (entidad.estadoVida !== 'vivo' || !entidad.estaVivo) return;
+        const cf = objetivo.cuerpoF ?? objetivo.fila;
+        const cc = objetivo.cuerpoC ?? objetivo.columna;
+        if (!adyacenteAlCuerpo(entidad, { fila: cf, columna: cc })) return;
+        const hp = calcularVidaResurreccion(objetivo.vidaMaxima);
+        const por = this.playerIdDeConexion(id);
+        this.resucitarEntidad(objetivo, por, hp);
+        this.enviarMultiplayer({ tipo: 'resurreccion', id: accion.objetivoId, f: objetivo.fila, c: objetivo.columna, hp, por });
+        this.registrarEventoLog(`${entidad.nombre} resucita a ${objetivo.nombre}.`);
     } else if (accion.tipo === 'stop_walking') {
-        if (enBurbuja) entidad.estaCaminando = false;
+        if (entidad !== this.protagonista || enBurbuja) entidad.estaCaminando = false;
     }
   }
 
   asustarMonstruosCercanos(fila: number, columna: number) {
-    const r = this.config.RADIO_VISION;
+    const r = this.config.radioVis;
     this.listaDeEnemigos.forEach(e => {
         const dist = Math.sqrt(Math.pow(e.fila - fila, 2) + Math.pow(e.columna - columna, 2));
         if (dist <= r) {
@@ -2578,66 +4493,113 @@ class Game implements IGame {
     });
   }
 
+  /**
+   * LA GUARDIA: reúne a los aliados alrededor del líder. Solo el host resuelve
+   * el teleport en MP; el invitado únicamente lo solicita. Los destinos se
+   * buscan con BFS por huecos abiertos (sin atravesar muros) y sin ocupar
+   * celdas de otros jugadores, para no amontonar ni desincronizar.
+   */
   teletransportarAliados(lider: any, esLocal: boolean) {
-    if (!this.esHost && this.mpActivo && esLocal) {
-        this.enviarMultiplayer({ tipo: 'request_guard_teleport' });
-    }
-
-    if (!this.esHost && !esLocal) {
-        // Ignorar si no somos el host y es un mensaje remoto (el host mandará force_teleport)
+    if (this.mpActivo && !this.esHost) {
+        if (esLocal) this.enviarMultiplayer({ tipo: 'request_guard_teleport' });
         return;
     }
+    if (!this.mapaLaberinto.length) return;
 
-    const posicionesLibres: {f: number, c: number}[] = [];
-    for (let df = -1; df <= 1; df++) {
-        for (let dc = -1; dc <= 1; dc++) {
-            if (df === 0 && dc === 0) continue;
-            const nf = lider.fila + df;
-            const nc = lider.columna + dc;
-            if (nf >= 0 && nf < this.mapaLaberinto.length && nc >= 0 && nc < (this.mapaLaberinto[nf]?.length ?? 0)) {
-                if (this.mapaLaberinto[nf][nc].esTransitable) {
-                    posicionesLibres.push({ f: nf, c: nc });
-                }
-            }
-        }
+    const clave = (f: number, c: number) => `${f},${c}`;
+    const posiciones = this.celdasGuardia(lider, 3);
+    const ocupadas = new Set<string>();
+    ocupadas.add(clave(lider.fila, lider.columna));
+    if (this.protagonista !== lider) {
+        ocupadas.add(clave(this.protagonista.fila, this.protagonista.columna));
     }
-
-    // Si no hay suficientes adyacentes, buscar un poco más allá
-    if (posicionesLibres.length < this.remotosActivos.size + 1) {
-         for (let r = 2; r <= 3; r++) {
-            for (let df = -r; df <= r; df++) {
-                for (let dc = -r; dc <= r; dc++) {
-                    const nf = lider.fila + df;
-                    const nc = lider.columna + dc;
-                    if (nf >= 0 && nf < this.mapaLaberinto.length && nc >= 0 && nc < (this.mapaLaberinto[nf]?.length ?? 0)) {
-                        if (this.mapaLaberinto[nf][nc].esTransitable && !posicionesLibres.some(p => p.f === nf && p.c === nc)) {
-                            posicionesLibres.push({ f: nf, c: nc });
-                        }
-                    }
-                }
-            }
-         }
-    }
-
-    let idx = 0;
+    const remotos: { id: string; entidad: any }[] = [];
     this.remotosActivos.forEach((j, id) => {
-        // No teletransportar al líder si es uno de los jugadores remotos
-        if (j.entidad && j.entidad !== lider && idx < posicionesLibres.length) {
-            const pos = posicionesLibres[idx++];
-            j.entidad.fila = pos.f;
-            j.entidad.columna = pos.c;
-            if (this.esHost) {
-                this.enviarMultiplayer({ tipo: 'force_teleport', id: id, f: pos.f, c: pos.c });
-            }
+        if (j.entidad) {
+            remotos.push({ id, entidad: j.entidad });
+            if (j.entidad !== lider) ocupadas.add(clave(j.entidad.fila, j.entidad.columna));
         }
     });
 
-    if (this.protagonista !== lider && idx < posicionesLibres.length) {
-         const pos = posicionesLibres[idx++];
-         this.protagonista.fila = pos.f;
-         this.protagonista.columna = pos.c;
-         this.registrarEventoLog("¡Llamada a la guardia! Has sido teletransportado.");
+    const elegir = (entidad: any): { f: number; c: number } | null => {
+        const propia = entidad ? clave(entidad.fila, entidad.columna) : null;
+        const pos = posiciones.find((p) => !ocupadas.has(clave(p.f, p.c)) || clave(p.f, p.c) === propia);
+        if (!pos) return null;
+        if (propia) ocupadas.delete(propia);
+        ocupadas.add(clave(pos.f, pos.c));
+        return pos;
+    };
+
+    const mover = (entidad: any, pos: { f: number; c: number }): void => {
+        entidad.fila = pos.f;
+        entidad.columna = pos.c;
+        entidad.visualFila = pos.f;
+        entidad.visualColumna = pos.c;
+        entidad.estaCaminando = false;
+        entidad.estadoActual = 'idle';
+    };
+
+    remotos.forEach(({ id, entidad }) => {
+        if (entidad === lider) return;
+        const pos = elegir(entidad);
+        if (!pos) return;
+        mover(entidad, pos);
+        // Descarta movimientos pendientes del aliado: no deben deshacer el salto.
+        this.colaAcciones = this.colaAcciones.filter((a) => a.id !== id);
+        this.enviarMultiplayer({ tipo: 'force_teleport', id, f: pos.f, c: pos.c, nodo: this.gestorMundo.nodoActivoId });
+    });
+
+    if (this.protagonista !== lider) {
+        const pos = elegir(this.protagonista);
+        if (pos) {
+            mover(this.protagonista, pos);
+            this.colaAcciones = this.colaAcciones.filter((a) => a.id !== this.idLocalActivo);
+            this.registrarEventoLog("¡Llamada a la guardia! Has sido teletransportado.");
+            this.enviarMultiplayer({
+                tipo: 'posicion',
+                f: pos.f, c: pos.c, cam: false,
+                id: this.idLocalActivo, nick: this.protagonista.nombre,
+                hp: this.protagonista.vidaActual, maxHp: this.protagonista.vidaMaxima,
+                oro: this.protagonista.inventario.oro ?? 0,
+                xp: this.protagonista.puntosExperiencia,
+                bajas: this.protagonista.bajas,
+            });
+        }
     }
+  }
+
+  /** Celdas transitables alcanzables desde el líder sin cruzar muros (BFS). */
+  private celdasGuardia(lider: any, maxDist: number): { f: number; c: number }[] {
+    const filas = this.mapaLaberinto.length;
+    if (!this.mapaLaberinto[lider.fila]?.[lider.columna]) return [];
+    const salida: { f: number; c: number }[] = [];
+    const vistas = new Set<string>([`${lider.fila},${lider.columna}`]);
+    const cola: { f: number; c: number; d: number }[] = [{ f: lider.fila, c: lider.columna, d: 0 }];
+    while (cola.length > 0) {
+        const actual = cola.shift()!;
+        if (actual.d >= maxDist) continue;
+        const celda = this.mapaLaberinto[actual.f]?.[actual.c];
+        if (!celda) continue;
+        const vecinos = [
+            { df: -1, dc: 0, muro: celda.muros.superior },
+            { df: 1, dc: 0, muro: celda.muros.inferior },
+            { df: 0, dc: -1, muro: celda.muros.izquierdo },
+            { df: 0, dc: 1, muro: celda.muros.derecho },
+        ];
+        for (const v of vecinos) {
+            if (v.muro) continue;
+            const nf = actual.f + v.df;
+            const nc = actual.c + v.dc;
+            const k = `${nf},${nc}`;
+            if (vistas.has(k)) continue;
+            if (nf < 0 || nf >= filas || nc < 0 || nc >= (this.mapaLaberinto[nf]?.length ?? 0)) continue;
+            if (!this.mapaLaberinto[nf][nc].esTransitable) continue;
+            vistas.add(k);
+            salida.push({ f: nf, c: nc });
+            cola.push({ f: nf, c: nc, d: actual.d + 1 });
+        }
+    }
+    return salida;
   }
 
   lanzarCongelar(emisor: any, esLocal: boolean) {
@@ -2814,6 +4776,7 @@ class Game implements IGame {
 
   /** Envía a los peers por el transporte multijugador activo (Firebase o HTTP). */
   private enviarMultiplayer(msg: any, exceptId: string | null = null): void {
+    if (diagMpActivo()) diagMpContar(`env:${msg?.tipo ?? '?'}`, 1);
     if (this.mpActivo) this.network.enviarMensaje(msg, exceptId);
     if (this.networkHttp && this.networkHttp.multiplayerActivo) this.networkHttp.enviarMensaje(msg, exceptId);
   }
@@ -2840,8 +4803,9 @@ class Game implements IGame {
     this.enviarMultiplayer(msg);
   }
   /** Suelta botín en el suelo (al morir un mob): queda como drop que se recoge al pisar. */
-  soltarBotin(f: number, c: number, veces: number = 1 + Math.floor(Math.random() * 2)): void {
+  soltarBotin(f: number, c: number, veces: number = 1 + Math.floor(Math.random() * 2), oro: number = 0): void {
     const botin = elegirBotin(Math.random, veces);
+    if (oro > 0) botin.push({ id: 'oro', cantidad: oro });
     for (const b of botin) {
       this.dropsSuelo.push({ f, c, id: b.id, cantidad: b.cantidad });
       this.difundirLoot({ tipo: 'loot_spawn', f, c, id: b.id, cantidad: b.cantidad });
@@ -2850,9 +4814,66 @@ class Game implements IGame {
     this.registrarEventoLog(`¡Botín en el suelo (${f},${c}): ${botin.map((b) => ITEMS[b.id]?.nombre ?? b.id).join(', ')}!`);
   }
 
+  /** Apertura bump-to-open: solo el protagonista, llave reutilizable, oro directo. */
+  private intentarAbrirCofre(f: number, c: number, id: string): void {
+    const celda = this.mapaLaberinto[f]?.[c];
+    if (!celda?.cofre) return;
+    const tipo = celda.cofre;
+    if (celda.cofreAbierto) {
+      this.registrarEventoLog('El cofre ya está abierto.');
+      return;
+    }
+    if (!puedeAbrirCofre(tipo, this.protagonista.inventario)) {
+      this.registrarEventoLog(`Cofre de ${tipo} cerrado: necesitas la llave de ${tipo}.`);
+      return;
+    }
+    const delta = this.construirDelta(f, c, { tipo: 'cofre', abierto: true }, id);
+    if (!this.aplicarDeltaAutorizado(delta)) return;
+    const oro = oroDeCofre(tipo);
+    const conPocima = cofreSueltaPocimaResurreccion();
+    this.protagonista.recibirBotin([{ id: 'oro', cantidad: oro }]);
+    if (conPocima) {
+      this.protagonista.recibirBotin([{ id: 'pocima_resurreccion', cantidad: 1 }]);
+      this.registrarEventoLog('¡El cofre esconde una pócima de resurrección!');
+    }
+    this.renderer.invalidarCacheLaberinto();
+    this.ui.crearTextoFlotanteEnCelda(f, c, textoRecolectadoCofre(oro, conPocima), '#ffd700', this);
+    this.enviarMultiplayer({ tipo: 'cofre_abierto', f, c, tick: delta.tick });
+    this.guardarSesionActual();
+    this.registrarEventoLog(`¡Cofre de ${tipo} abierto! +${oro} monedas.`);
+    if (document.getElementById('equipoModal')?.style.display === 'flex') this.lobbyManager.renderEquipo();
+  }
+
+  /** F3: el Balrog suelta la llave de titanio como celda persistente (no drop volátil). */
+  private soltarLlaveTitanio(enemigo: EnemigoNPC): void {
+    if (enemigo.llaveSoltada) return;
+    enemigo.llaveSoltada = true;
+    const pos = elegirCeldaParaLlave(this.mapaLaberinto, enemigo.fila, enemigo.columna);
+    if (!pos) {
+      this.protagonista.recibirBotin([{ id: 'llave_titanio', cantidad: 1 }]);
+      this.registrarEventoLog('¡El Balrog suelta la llave de titanio! (directa al inventario)');
+      return;
+    }
+    const delta = this.construirDelta(pos.fila, pos.columna, { tipo: 'objeto', campo: 'llave', valor: 'titanio' }, this.idLocalActivo);
+    if (!this.aplicarDeltaAutorizado(delta)) {
+      this.protagonista.recibirBotin([{ id: 'llave_titanio', cantidad: 1 }]);
+      this.registrarEventoLog('¡El Balrog suelta la llave de titanio! (directa al inventario)');
+      return;
+    }
+    this.renderer.invalidarCacheLaberinto();
+    this.enviarMultiplayer({ tipo: 'llave_soltada', f: pos.fila, c: pos.columna, tick: delta.tick });
+    this.registrarEventoLog('¡El Balrog suelta la llave de titanio!');
+  }
+
+  /** F3: solo el lado autoritativo decide el drop del boss (host o solo). */
+  private alMorirEnemigo(enemigo: EnemigoNPC): void {
+    if (enemigo.tipo !== 'Balrog') return;
+    if (!this.esHost && this.mpActivo) return;
+    this.soltarLlaveTitanio(enemigo);
+  }
+
   /** Recoge los drops de una celda (solo el protagonista). */
-  recogerDropsEn(f: number, c: number, entidad: any): void {
-    if (entidad !== this.protagonista) return;
+  recogerDropsEn(f: number, c: number, entidad: any): void {    if (entidad !== this.protagonista) return;
     const aqui = this.dropsSuelo.filter((d) => d.f === f && d.c === c);
     if (aqui.length === 0) return;
     this.dropsSuelo = this.dropsSuelo.filter((d) => !(d.f === f && d.c === c));
@@ -2864,7 +4885,25 @@ class Game implements IGame {
     if (document.getElementById('equipoModal')?.style.display === 'flex') this.lobbyManager.renderEquipo();
   }
 
-  lanzarArco(emisor: any, esLocal: boolean) {
+  /** Objetivo visible más cercano para una flecha (fog del cliente que dispara). */
+  private elegirObjetivoFlecha(emisor: any, ahora: number): any | null {
+      let target: any = null;
+      let minDist = Infinity;
+      this.listaDeEnemigos.forEach(e => {
+          if (!e.estaVivo) return;
+          const celda = this.mapaLaberinto[e.fila]?.[e.columna];
+          const visible = !!celda && celda.ultimoAvistamiento > 0 && (ahora - celda.ultimoAvistamiento < this.config.TIEMPO_DESVANECIMIENTO_NIEBLA);
+          if (!visible) return;
+          const dist = Math.sqrt(Math.pow(e.fila - emisor.fila, 2) + Math.pow(e.columna - emisor.columna, 2));
+          if (dist < minDist) {
+              minDist = dist;
+              target = e;
+          }
+      });
+      return target;
+  }
+
+  lanzarArco(emisor: any, esLocal: boolean, objetivoId?: number) {
       const ahora = Date.now();
       const cooldown = (10 / emisor.agilidad) * 1000;
 
@@ -2878,10 +4917,18 @@ class Game implements IGame {
           emisor.ultimaVezHabilidad.bow = ahora;
 
           if (this.mpActivo) {
+              // El cliente que dispara elige el objetivo con SU niebla; el host
+              // recibe el id y aplica el daño sin depender de su propia visión.
+              const objetivo = this.elegirObjetivoFlecha(emisor, ahora);
+              if (!objetivo) {
+                  this.registrarEventoLog('Sin objetivo a la vista.');
+                  return;
+              }
+              const accion = { tipo: 'bow', targetId: objetivo.id };
               if (this.esHost) {
-                  this.colaAcciones.push({ id: this.idLocalActivo, accion: { tipo: 'bow' } });
+                  this.colaAcciones.push({ id: this.idLocalActivo, accion });
               } else {
-                  this.enviarMultiplayer({ tipo: 'action', accion: { tipo: 'bow' } });
+                  this.enviarMultiplayer({ tipo: 'action', accion });
               }
               return;
           }
@@ -2889,22 +4936,10 @@ class Game implements IGame {
 
       // Lógica de disparo
       let target: any = null;
-      let minDist = Infinity;
-
-      this.listaDeEnemigos.forEach(e => {
-          if (e.estaVivo) {
-              const celda = this.mapaLaberinto[e.fila][e.columna];
-              const visible = celda.ultimoAvistamiento > 0 && (ahora - celda.ultimoAvistamiento < this.config.TIEMPO_DESVANECIMIENTO_NIEBLA);
-
-              if (visible) {
-                  let dist = Math.sqrt(Math.pow(e.fila - emisor.fila, 2) + Math.pow(e.columna - emisor.columna, 2));
-                  if (dist < minDist) {
-                      minDist = dist;
-                      target = e;
-                  }
-              }
-          }
-      });
+      if (objetivoId !== undefined) {
+          target = this.listaDeEnemigos.find(e => e.id === objetivoId && e.estaVivo) ?? null;
+      }
+      if (!target) target = this.elegirObjetivoFlecha(emisor, ahora);
 
       if (target) {
           this.bolasDeFuego.push({
@@ -2924,6 +4959,7 @@ class Game implements IGame {
           if (this.esHost && this.mpActivo) {
               this.enviarMultiplayer({
                   tipo: 'arrow_spawn',
+                  id: emisor === this.protagonista ? this.idLocalActivo : (emisor as any).id ?? null,
                   ex: emisor.columna,
                   ey: emisor.fila,
                   tx: target.columna,
@@ -3088,17 +5124,168 @@ class Game implements IGame {
     // un paso remoto conmutaba el nodo activo global con el host quieto
     // (niebla negra, fundido y conmutaciones en ping-pong que crasheaban el loop).
     if (this.esLadoAutoritativo() && entidad !== this.protagonista) {
-        this.registrarEventoLog(`${entidad?.nombre ?? 'Entidad'} pisó el portal; el anfitrión debe cruzar primero.`);
         return;
     }
     const conector = this.gestorMundo.nodoActivoId
         ? this.gestorMundo.conectorEn(entidad.fila, entidad.columna)
         : null;
     if (conector) {
+        // Las costuras continuas no teletransportan: el cruce lo resuelve
+        // `intentarCruzarCostura` al moverse hacia fuera del borde.
+        if (conector.lado) return;
         this.atravesarConector(entidad, conector);
         return;
     }
     this.teleportarPortalClasico(entidad);
+  }
+
+  /**
+   * Cruce continuo: la entidad está en la celda de un conector con `lado` y se
+   * mueve hacia fuera. Devuelve true si el cruce se realizó.
+   */
+  /** Nodo cuya rejilla contiene el punto de mundo absoluto. */
+  private nodoEnPuntoMundo(worldF: number, worldC: number): { nodoId: string; fila: number; columna: number } | null {
+    for (const [id, nodo] of this.gestorMundo.mundo) {
+      const t = this.gestorMundo.transformAbsoluto(id);
+      const f = worldF - t.df;
+      const c = worldC - t.dc;
+      if (f >= 0 && f < nodo.filas && c >= 0 && c < nodo.columnas) {
+        return { nodoId: id, fila: f, columna: c };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Resuelve un movimiento que sale de la rejilla activa contra el nodo vecino.
+   * Devuelve true si lo gestionó (cruzar, picar o borde sólido de un nodo);
+   * false si no hay nodo al otro lado (la "nada" bloquea).
+   */
+  private intentarCruzarBordeANodo(entidad: IEntidadRPG, df: number, dc: number, sigFila: number, sigColumna: number): boolean {
+    const activoId = this.gestorMundo.nodoActivoId;
+    if (!activoId) return false;
+    const tAct = this.gestorMundo.transformAbsoluto(activoId);
+    const destino = this.nodoEnPuntoMundo(tAct.df + sigFila, tAct.dc + sigColumna);
+    if (!destino) return false;
+    const nodo = this.gestorMundo.mundo.get(destino.nodoId);
+    const celdaDestino = nodo?.celdas[destino.fila]?.[destino.columna];
+    if (!celdaDestino) return false;
+
+    const idConector = `costura-borde-${activoId}-${entidad.fila}-${entidad.columna}`;
+    const registrar = () => {
+      if (this.gestorMundo.conectores.has(idConector)) return;
+      const lado = df === 1 ? 'sur' : df === -1 ? 'norte' : dc === 1 ? 'este' : 'oeste';
+      this.gestorMundo.registrarConector({
+        id: idConector, tipo: 'salida', nodoOrigenId: activoId,
+        filaO: entidad.fila, columnaO: entidad.columna,
+        nodoDestinoId: destino.nodoId, filaD: destino.fila, columnaD: destino.columna,
+        housingOwnerId: null, lado,
+      } as any);
+      this.renderer.invalidarCacheLaberinto();
+    };
+
+    if (celdaDestino.esTransitable) {
+      registrar();
+      return this.intentarCruzarCostura(entidad, df, dc);
+    }
+
+    // Celda vecina sólida: picar si se puede.
+    const puedeCavar = typeof (entidad as any).puedeCavar === 'function' ? (entidad as any).puedeCavar() : (entidad as any).tienePico;
+    if (!puedeCavar) return true;
+    const clave = `${destino.nodoId}:${destino.fila}:${destino.columna}`;
+    const ultima = (entidad as any).ultimaCasillaAtacada;
+    if (ultima && ultima.bordeKey === clave) {
+      celdaDestino.golpesCavar++;
+    } else {
+      celdaDestino.golpesCavar = 1;
+      (entidad as any).ultimaCasillaAtacada = { bordeKey: clave };
+    }
+    if (celdaDestino.golpesCavar >= 5) {
+      celdaDestino.golpesCavar = 0;
+      celdaDestino.esTransitable = true;
+      registrar();
+      this.renderer.invalidarCacheLaberinto();
+    }
+    return true;
+  }
+
+  private intentarCruzarCostura(entidad: IEntidadRPG, df: number, dc: number): boolean {
+    const activoId = this.gestorMundo.nodoActivoId;
+    if (!activoId) return false;
+    let conector = this.gestorMundo.conectorEn(entidad.fila, entidad.columna);
+    let origenBusqueda = 'actual';
+    if (!conector) {
+      // El conector puede estar en la celda adyacente (borde/muro).
+      const sigFila = entidad.fila + df;
+      const sigColumna = entidad.columna + dc;
+      conector = this.gestorMundo.conectorEn(sigFila, sigColumna);
+      origenBusqueda = `adyacente(${sigFila},${sigColumna})`;
+    }
+    if (this.config.vistaDebugActivada) {
+      const listaConectores = Array.from(this.gestorMundo.conectores.values()).map((c: any) => `${c.id}|O=(${c.filaO},${c.columnaO})|D=(${c.filaD},${c.columnaD})|ori=${c.nodoOrigenId}|dst=${c.nodoDestinoId}|lado=${c.lado}`);
+      console.warn(`[cruzar] activo=${activoId} pos=(${entidad.fila},${entidad.columna}) dir=(${df},${dc}) busq=${origenBusqueda} conector=${conector ? conector.id : 'null'} | ${listaConectores.join(' ;; ')}`);
+    }
+    if (!conector || !conector.lado || conector.nodoOrigenId !== activoId) return false;
+
+    const tOrigen = this.gestorMundo.transformAbsoluto(activoId);
+    const destino = this.gestorMundo.asegurarNodoDestino(conector.id);
+    const tDestino = this.gestorMundo.transformAbsoluto(destino.id);
+    const target = celdaDestinoEnCostura(conector, tOrigen, tDestino, df, dc, {
+      filas: destino.filas,
+      columnas: destino.columnas,
+    });
+    if (!target) return false;
+    const celda = destino.celdas[target.fila]?.[target.columna];
+    if (!celda?.esTransitable) return false;
+
+    const nodoSalienteId = activoId;
+    const worldFila = tOrigen.df + entidad.visualFila;
+    const worldColumna = tOrigen.dc + entidad.visualColumna;
+    const fotoEnemigos = this.fotografiarEnemigos();
+
+    this.gestorMundo.activarNodo(destino.id);
+    this.marcarNodoDescubierto(destino.id);
+    entidad.fila = target.fila;
+    entidad.columna = target.columna;
+    // Posición visual de mundo continua: el render la dibuja con el transform
+    // del nuevo nodo, así que no hay salto de cámara.
+    entidad.visualFila = worldFila - tDestino.df;
+    entidad.visualColumna = worldColumna - tDestino.dc;
+    this.recogerDropsEn(target.fila, target.columna, entidad);
+    this.aplicarEfectosCruce(nodoSalienteId, fotoEnemigos, entidad);
+    this.registrarEventoLog(`${entidad.nombre} ha cruzado una costura.`);
+    return true;
+  }
+
+  /** Efectos compartidos por teletransporte y costura: enemigos, caché, red y UI. */
+  private aplicarEfectosCruce(
+    nodoSalienteId: string | null,
+    fotoEnemigos: EnemigoFoto[] | null,
+    entidad: any,
+  ): void {
+    this.invalidarPortalesHousing();
+    this.renderer.invalidarCacheLaberinto();
+    // Fase 2: los enemigos son por-nodo y persistentes. La foto se toma antes
+    // de cambiar de nodo (lista activa = nodo saliente).
+    if (this.listaDeEnemigos.length > 0) {
+        this.listaDeEnemigos = [];
+    }
+    if (nodoSalienteId) {
+        this.conmutarSnapshotEnemigos(nodoSalienteId, fotoEnemigos);
+        this.espejoEnemigosCasa(nodoSalienteId, fotoEnemigos);
+    }
+    if (entidad === this.protagonista) {
+        this.enviarMultiplayer({
+            tipo: 'posicion',
+            f: entidad.fila, c: entidad.columna, cam: false,
+            id: this.idLocalActivo, nick: this.protagonista.nombre,
+            hp: this.protagonista.vidaActual, maxHp: this.protagonista.vidaMaxima,
+            oro: this.protagonista.inventario.oro ?? 0,
+            xp: this.protagonista.puntosExperiencia,
+            bajas: this.protagonista.bajas,
+        });
+        this.actualizarPanelAcciones();
+    }
   }
 
   private atravesarConector(entidad: any, conector: ConectorMundo): void {
@@ -3111,39 +5298,22 @@ class Game implements IGame {
         this.teleportarPortalClasico(entidad);
         return;
     }
+    this.marcarNodoDescubierto(this.gestorMundo.nodoActivoId);
     this.iniciarFundido();
-    this.invalidarPortalesHousing();
-    this.renderer.invalidarCacheLaberinto();
-    // Fase 2: los enemigos son por-nodo y persistentes. Antes de descartar la
-    // lista activa se fotografía el nodo saliente (solo host/Firebase) y, tras
-    // conmutar, el destino se restaura desde su snapshot de enemigos; si no hay
-    // foto, la siembra por gen queda como está.
     const fotoEnemigos = this.fotografiarEnemigos();
-    if (this.listaDeEnemigos.length > 0) {
-        this.listaDeEnemigos = [];
-    }
-    if (nodoSalienteId) {
-        this.conmutarSnapshotEnemigos(nodoSalienteId, fotoEnemigos);
-        this.espejoEnemigosCasa(nodoSalienteId, fotoEnemigos);
-    }
     entidad.fila = aparicion.fila;
     entidad.columna = aparicion.columna;
     entidad.visualFila = aparicion.fila;
     entidad.visualColumna = aparicion.columna;
     this.registrarEventoLog(`${entidad.nombre} ha atravesado un portal.`);
+    this.aplicarEfectosCruce(nodoSalienteId, fotoEnemigos, entidad);
     if (entidad === this.protagonista) {
         this.ui.crearTextoFlotanteEnCelda(aparicion.fila, aparicion.columna, "¡PORTAL!", "#0000ff", this);
-        if (this.network && this.network.activo) {
-            this.enviarMultiplayer({
-                tipo: 'posicion',
-                f: aparicion.fila, c: aparicion.columna, cam: false,
-                id: this.idLocalActivo, nick: this.protagonista.nombre,
-                hp: this.protagonista.vidaActual, maxHp: this.protagonista.vidaMaxima
-            });
-        }
-        this.actualizarPanelAcciones();
     }
   }
+
+  /** Nodos cuyo set de enemigos ya se sembró (evita regenerar al volver). */
+  private nodosEnemigosSembrados: Set<string> = new Set();
 
   /** Foto fiel de la lista activa (id/fila/columna/nombre/tipo/vidas); null salvo lado autoritativo con lista no vacía. */
   private fotografiarEnemigos(): EnemigoFoto[] | null {
@@ -3165,13 +5335,23 @@ class Game implements IGame {
 
   /** Persiste la foto del nodo saliente y restaura la lista del destino desde su snapshot (async, patrón handler 'enemigos'). */
   private conmutarSnapshotEnemigos(nodoSalienteId: string, fotoEnemigos: EnemigoFoto[] | null): void {
-    const persistencia = this.persistenciaMundo;
-    if (!this.esHost || !persistencia) {
-        return;
-    }
+    if (!this.esHost) return;
     // El destino se captura de forma síncrona: no depende de ningún await.
     const destinoId = this.gestorMundo.nodoActivoId;
     if (!destinoId) return;
+    const persistencia = this.persistenciaMundo;
+    if (!persistencia) {
+        // HTTP/manual: no hay historia persistida que rehidratar. El nodo destino
+        // ya está materializado; si es su primera visita, se siembran enemigos.
+        if (this.gestorMundo.nodoActivoId === destinoId
+            && !this.nodosEnemigosSembrados.has(destinoId)
+            && this.nodoActivo?.tipo !== 'personal') {
+            this.generarEnemigos();
+            this.nodosEnemigosSembrados.add(destinoId);
+        }
+        queueMicrotask(() => this.reenviarEstadoAInvitados());
+        return;
+    }
     void (async () => {
         try {
             // La foto escribe en el nodo saliente fijo (datos capturados de forma síncrona): sin carrera.
@@ -3198,6 +5378,14 @@ class Game implements IGame {
                     (d) => this.reconstruirEnemigo(d),
                     this.dimsActivo(),
                 );
+            }
+            // Primera visita (sin snapshot de enemigos): sembrar el nodo destino.
+            if (this.gestorMundo.nodoActivoId === destinoId
+                && !this.nodosEnemigosSembrados.has(destinoId)
+                && !fotoDestino.enemigos
+                && this.nodoActivo?.tipo !== 'personal') {
+                this.generarEnemigos();
+                this.nodosEnemigosSembrados.add(destinoId);
             }
             // Post-aceptación: el invitado recibe 'mapa' SOLO al join. Si el host
             // atraviesa a otro nodo, su rejilla quedaría vieja (p. ej. casa 9×16)
@@ -3250,14 +5438,15 @@ class Game implements IGame {
             this.registrarEventoLog(`${entidad.nombre} ha atravesado un portal.`);
             if (entidad === this.protagonista) {
                 this.ui.crearTextoFlotanteEnCelda(dest.f, dest.c, "¡PORTAL!", "#0000ff", this);
-                if (this.network && this.network.activo) {
-                    this.enviarMultiplayer({
-                        tipo: 'posicion',
-                        f: dest.f, c: dest.c, cam: false,
-                        id: this.idLocalActivo, nick: this.protagonista.nombre,
-                        hp: this.protagonista.vidaActual, maxHp: this.protagonista.vidaMaxima
-                    });
-                }
+                this.enviarMultiplayer({
+                    tipo: 'posicion',
+                    f: dest.f, c: dest.c, cam: false,
+                    id: this.idLocalActivo, nick: this.protagonista.nombre,
+                    hp: this.protagonista.vidaActual, maxHp: this.protagonista.vidaMaxima,
+                    oro: this.protagonista.inventario.oro ?? 0,
+                    xp: this.protagonista.puntosExperiencia,
+                    bajas: this.protagonista.bajas,
+                });
             }
         }
     }
@@ -3335,6 +5524,11 @@ class Game implements IGame {
             d = 0;
         }
 
+        // F4: quien está en la celda de salida es inmune.
+        if (this.mapaLaberinto[o.fila]?.[o.columna]?.esSalida) {
+            d = 0;
+        }
+
         o.recibirDano(d);
         this.registroAgente.registrar('combate', {
             atacante: String(l.nombre ?? ''),
@@ -3348,14 +5542,17 @@ class Game implements IGame {
             this.registrarEventoLog(`${o.nombre} derrotado.`);
             l.enCombateCon = null;
             if (o === this.protagonista) {
-                this.juegoTerminado = true;
+                if (!this.mpActivo) this.juegoTerminado = true;
+                else this.convertirEnFantasma(o);
             } else if (l === this.protagonista) {
                 this.protagonista.puntosExperiencia += o.puntosExperiencia;
+                this.protagonista.bajas += 1;
                 this.registrarEventoLog(`¡Has ganado ${o.puntosExperiencia} XP!`);
                 const xpVal = document.getElementById('xpVal');
                 if (xpVal) xpVal.textContent = this.protagonista.puntosExperiencia.toString();
-                this.soltarBotin(o.fila, o.columna);
+                this.soltarBotin(o.fila, o.columna, undefined, sortearOro(o.tipo));
             }
+            if (o.tipo === 'Balrog') this.alMorirEnemigo(o as EnemigoNPC);
         }
     });
   }
@@ -3395,9 +5592,10 @@ class Game implements IGame {
                 const emisorA = this.obtenerEntidadPorId(idSujeto);
                 if (emisorA) emisorA.setEstado('attacking', 800);
                 if (this.bolasDeFuego.length < 50) {
+                    const esPropio = msg.id === this.idLocalActivo;
                     this.bolasDeFuego.push({
-                        x: msg.ex,
-                        y: msg.ey,
+                        x: esPropio ? this.protagonista.columna : msg.ex,
+                        y: esPropio ? this.protagonista.fila : msg.ey,
                         targetX: msg.tx,
                         targetY: msg.ty,
                         pct: 0,
@@ -3448,6 +5646,7 @@ class Game implements IGame {
             break;
         case 'snapshot':
             if (!this.esHost) {
+                (this as any)._ultimoSnapshotMs = Date.now();
                 msg.entities.forEach((entData: any) => {
                     if (entData.isNpc) {
                         const npc = this.listaDeEnemigos.find(e => (e as any).id === entData.id);
@@ -3467,6 +5666,14 @@ class Game implements IGame {
                             // Por ahora usamos un umbral de 1.1 tiles para permitir predicción local.
                             const dist = Math.sqrt(Math.pow(this.protagonista.fila - entData.f, 2) + Math.pow(this.protagonista.columna - entData.c, 2));
                             if (dist > 1.1) {
+                                diagMp('snap-back', {
+                                    dist,
+                                    localF: this.protagonista.fila,
+                                    localC: this.protagonista.columna,
+                                    hostF: entData.f,
+                                    hostC: entData.c,
+                                });
+                                diagMpContar('snapBacks', 1);
                                 this.protagonista.fila = entData.f;
                                 this.protagonista.columna = entData.c;
                             }
@@ -3475,6 +5682,10 @@ class Game implements IGame {
                             this.protagonista.vidaMaxima = entData.vm;
                             this.protagonista.estaVivo = entData.viva;
                             this.protagonista.estaCaminando = entData.cam;
+                            if (entData.ev !== undefined) this.protagonista.estadoVida = entData.ev;
+                            else if (entData.viva === false && this.mpActivo) this.protagonista.estadoVida = 'fantasma';
+                            this.protagonista.cuerpoF = entData.cf ?? null;
+                            this.protagonista.cuerpoC = entData.cc ?? null;
                         } else {
                             let rem = this.remotosActivos.get(entData.id);
                             if (!rem) {
@@ -3490,6 +5701,10 @@ class Game implements IGame {
                                 rem.entidad.vidaMaxima = entData.vm;
                                 rem.entidad.estaVivo = entData.viva;
                                 rem.entidad.estaCaminando = entData.cam;
+                                if (entData.ev !== undefined) rem.entidad.estadoVida = entData.ev;
+                                else if (entData.viva === false && this.mpActivo) rem.entidad.estadoVida = 'fantasma';
+                                rem.entidad.cuerpoF = entData.cf ?? null;
+                                rem.entidad.cuerpoC = entData.cc ?? null;
                                 rem.entidad.nombre = entData.nick;
                                 if (entData.clase) rem.entidad.clase = entData.clase;
                                 if (entData.est) rem.entidad.estadoActual = entData.est;
@@ -3521,13 +5736,42 @@ class Game implements IGame {
         case 'handshake':
             this.registrarEventoLog(`[net] handshake de ${idEmisor} (esHost=${this.esHost})`);
             let realId = idSujeto;
-            if (idEmisor === 'host' && !this.esHost) {
+
+            // Coop manual: la conexión nació bajo `GUEST_*`; al llegar el
+            // handshake migramos la entrada al id real y enrutamos el alias
+            // para que los mensajes del DataChannel sigan encontrándola.
+            if (this.esHost && this.modoMultijugador === 'manual' && this.network && idEmisor !== realId) {
+                const provisional = this.network.jugadoresRemotos.get(idEmisor);
+                if (provisional) {
+                    this.network.jugadoresRemotos.delete(idEmisor);
+                    const existente = this.network.jugadoresRemotos.get(realId);
+                    if (existente?.entidad) provisional.entidad = existente.entidad;
+                    this.network.jugadoresRemotos.set(realId, provisional);
+                    this.network.aliasRemoto.set(idEmisor, realId);
+                }
+            }
+
+            const esHandshakeDelHost = !this.esHost && (
+                (this.hostConocidoId !== null && realId === this.hostConocidoId) ||
+                (this.hostConocidoId === null && idEmisor === 'host' && !this.remotosActivos.has(realId))
+            );
+
+            if (esHandshakeDelHost) {
                 const hostInfo = this.remotosActivos.get('host');
                 if (hostInfo) {
                     this.remotosActivos.delete('host');
                     this.remotosActivos.set(realId, hostInfo);
                     this.network.idRealDelHost = realId;
+                    this.network.aliasRemoto.set('host', realId);
                 }
+                this.hostConocidoId = realId;
+                this.hostNick = msg.nick || this.hostNick;
+                if (typeof msg.hostEpoch === 'number') {
+                    this.hostEpoch = msg.hostEpoch;
+                    this.network.hostEpoch = msg.hostEpoch;
+                    if (this.networkHttp) this.networkHttp.hostEpoch = msg.hostEpoch;
+                }
+                this.actualizarIndicadorHost();
             }
 
             if (!this.remotosActivos.has(realId)) {
@@ -3549,19 +5793,24 @@ class Game implements IGame {
                 }
                 this.setupEntity(jInfo.entidad);
             }
+            (jInfo.entidad as any).playerId = msg.playerId || (jInfo.entidad as any).playerId || realId;
+            (jInfo.entidad as any).esHost = esHandshakeDelHost || (jInfo.entidad as any).esHost === true;
 
             if (this.esHost) {
                 // Notificar a otros y responder al nuevo con nuestro handshake
-                this.enviarMultiplayer({ ...msg, id: idSujeto }, idEmisor);
+                this.enviarMultiplayer({ ...msg, id: idSujeto }, realId);
 
                 // Forzar envío de nuestro handshake al que acaba de llegar (por si su canal abrió después que el nuestro)
                 const hostStats = { fue: this.protagonista.fuerza, agi: this.protagonista.agilidad, int: this.protagonista.inteligencia };
-                const target = this.remotosActivos.get(idEmisor);
+                const target = this.remotosActivos.get(realId);
                 if (target && target.dc && target.dc.readyState === "open") {
                     target.dc.send(JSON.stringify({
                         tipo: 'handshake',
                         nick: this.protagonista.nombre,
                         id: this.idLocalActivo,
+                        playerId: this.playerId,
+                        hostEpoch: this.hostEpoch,
+                        esHost: true,
                         clase: this.protagonista.clase,
                         stats: hostStats,
                         apariencia: aparienciaEfectiva(this.protagonista.clase, this.protagonista.apariencia)
@@ -3569,7 +5818,10 @@ class Game implements IGame {
                 }
             } else {
                 const stats = { fue: this.protagonista.fuerza, agi: this.protagonista.agilidad, int: this.protagonista.inteligencia };
-                this.enviarMultiplayer({ tipo: 'handshake_ack', nick: this.protagonista.nombre, id: this.idLocalActivo, stats });
+                this.enviarMultiplayer({
+                    tipo: 'handshake_ack', nick: this.protagonista.nombre,
+                    id: this.idLocalActivo, playerId: this.playerId, hostEpoch: this.hostEpoch, stats,
+                });
                 this.registrarEventoLog('[net] respondido handshake_ack');
             }
             break;
@@ -3606,6 +5858,7 @@ class Game implements IGame {
                 const jInfoAck = this.remotosActivos.get(idSujeto);
                 if (jInfoAck && jInfoAck.entidad) {
                     jInfoAck.entidad.nombre = msg.nick;
+                    (jInfoAck.entidad as any).playerId = msg.playerId || (jInfoAck.entidad as any).playerId || idSujeto;
                     if (msg.stats) {
                         jInfoAck.entidad.fuerza = msg.stats.fue;
                         jInfoAck.entidad.agilidad = msg.stats.agi;
@@ -3617,15 +5870,68 @@ class Game implements IGame {
                 this.enviarMapaAlInvitado(idSujeto);
                 this.registrarEventoLog('Invitado listo; enviando mundo.');
             }
+            this.actualizarIndicadorHost();
             break;
-        case 'mapa':
-            const dims = deserializarMapa(this.mapaLaberinto, msg.datos);
+        case 'mundo': {
+            this.mundoRemotoCompacto = true;
+            this.ambienteRemoto = msg.ambiente === 'casa' ? 'casa' : msg.ambiente === 'campo' ? 'campo' : 'dungeon';
+            const offsetPrevio = this.renderer.obtenerOffsetCamaraMundo(
+                this.worldDesdeCeldaActiva(this.protagonista.visualFila, this.protagonista.visualColumna),
+                this.config,
+            );
+            const nodoAnterior = this.gestorMundo.mundo.get(this.gestorMundo.nodoActivoId) ?? null;
+            const dims = this.aplicarMundoRemoto(msg);
+            this.marcarNodoDescubierto(this.gestorMundo.nodoActivoId);
             this.config.NUMERO_FILAS = dims.filas;
             this.config.NUMERO_COLUMNAS = dims.columnas;
             if (msg.dificultad) this.config.dificultad = msg.dificultad;
             this.ajustarDimensiones();
-            this.registrarEventoLog('Mapa del host recibido.');
+            this.renderer?.invalidarCacheLaberinto();
+            this.mundoDelHostRecibido = true;
+            if (!this.motorIniciado) {
+                this.mundoSincronizado = true;
+                this.ui.ocultarLobby();
+            }
+            if (msg.continuo && nodoAnterior && !this.gestorMundo.mundo.has(nodoAnterior.id)) {
+                this.gestorMundo.mundo.set(nodoAnterior.id, nodoAnterior);
+            }
+            if (msg.continuo) {
+                this.transicionCamara = { desde: offsetPrevio, inicio: performance.now(), duracion: 400 };
+            } else {
+                this.transicionCamara = null;
+            }
+            this.registrarEventoLog('Mundo compacto del host recibido.');
             break;
+        }
+        case 'mapa': {
+            this.mundoRemotoCompacto = false;
+            this.ambienteRemoto = msg.ambiente === 'casa' ? 'casa' : msg.ambiente === 'campo' ? 'campo' : 'dungeon';
+            const offsetPrevio = this.renderer.obtenerOffsetCamaraMundo(
+                this.worldDesdeCeldaActiva(this.protagonista.visualFila, this.protagonista.visualColumna),
+                this.config,
+            );
+            const nodoAnterior = this.gestorMundo.mundo.get(this.gestorMundo.nodoActivoId) ?? null;
+            const dims = this.aplicarMapaRemoto(msg);
+            this.marcarNodoDescubierto(this.gestorMundo.nodoActivoId);
+            this.config.NUMERO_FILAS = dims.filas;
+            this.config.NUMERO_COLUMNAS = dims.columnas;
+            if (msg.dificultad) this.config.dificultad = msg.dificultad;
+            this.ajustarDimensiones();
+            this.renderer?.invalidarCacheLaberinto();
+            this.mundoDelHostRecibido = true;
+            if (msg.continuo && nodoAnterior && !this.gestorMundo.mundo.has(nodoAnterior.id)) {
+                // Conservar el nodo anterior mientras corte el viewport para que
+                // la cámara interpolada muestre la costura.
+                this.gestorMundo.mundo.set(nodoAnterior.id, nodoAnterior);
+            }
+            if (msg.continuo) {
+                this.transicionCamara = { desde: offsetPrevio, inicio: performance.now(), duracion: 400 };
+            } else {
+                this.transicionCamara = null;
+            }
+            this.registrarEventoLog(msg.continuo ? 'Mapa continuo del host recibido.' : 'Mapa del host recibido.');
+            break;
+        }
         case 'enemigos':
             // Defensa (post-aceptación): coordenadas de otro nodo (join o re-sync
             // en vuelo con la rejilla aún sin redimensionar) no se construyen; el
@@ -3689,6 +5995,21 @@ class Game implements IGame {
             this.aplicarDeltaAutorizado(this.construirDelta(msg.f, msg.c, { tipo: 'objeto', campo: 'burbuja', valor: null }, idEmisor, typeof msg.tick === 'number' ? msg.tick : null));
             this.renderer?.invalidarCacheLaberinto();
             break;
+        case 'cofre_abierto':
+            if (this.esHost) this.enviarMultiplayer(msg, idEmisor);
+            this.aplicarDeltaAutorizado(this.construirDelta(msg.f, msg.c, { tipo: 'cofre', abierto: true }, idEmisor, typeof msg.tick === 'number' ? msg.tick : null));
+            this.renderer?.invalidarCacheLaberinto();
+            break;
+        case 'llave_recogida':
+            if (this.esHost) this.enviarMultiplayer(msg, idEmisor);
+            this.aplicarDeltaAutorizado(this.construirDelta(msg.f, msg.c, { tipo: 'objeto', campo: 'llave', valor: null }, idEmisor, typeof msg.tick === 'number' ? msg.tick : null));
+            this.renderer?.invalidarCacheLaberinto();
+            break;
+        case 'llave_soltada':
+            if (this.esHost) this.enviarMultiplayer(msg, idEmisor);
+            this.aplicarDeltaAutorizado(this.construirDelta(msg.f, msg.c, { tipo: 'objeto', campo: 'llave', valor: 'titanio' }, idEmisor, typeof msg.tick === 'number' ? msg.tick : null));
+            this.renderer?.invalidarCacheLaberinto();
+            break;
         case 'dig_completed':
             if (this.esHost) this.enviarMultiplayer(msg, idEmisor);
             // Delta del mundo (§3a): sin gate de burbuja; mandan árbitro y dueño.
@@ -3700,11 +6021,18 @@ class Game implements IGame {
             break;
         case 'force_teleport':
             if (msg.id === this.idLocalActivo) {
+                if (msg.nodo && msg.nodo !== this.gestorMundo.nodoActivoId) {
+                    this.registrarEventoLog("La guardia te llamó desde otro nodo; no se aplicó el salto.");
+                    break;
+                }
                 this.protagonista.fila = msg.f;
                 this.protagonista.columna = msg.c;
                 this.protagonista.visualFila = msg.f;
                 this.protagonista.visualColumna = msg.c;
-                this.registrarEventoLog("¡Has sido llamado a la guardia!");
+                this.protagonista.estaCaminando = false;
+                this.protagonista.estadoActual = 'idle';
+                this.colaAcciones = this.colaAcciones.filter((a) => a.id !== this.idLocalActivo);
+                this.registrarEventoLog(msg.fantasma ? 'El fantasma se desvanece y reaparece junto a un jugador.' : "¡Has sido llamado a la guardia!");
             }
             break;
         case 'request_guard_teleport':
@@ -3713,7 +6041,27 @@ class Game implements IGame {
                 if (emisorEntidad) this.teletransportarAliados(emisorEntidad, false);
             }
             break;
+        case 'fantasma_abandono': {
+            this.fueraDefinitivo.add(idSujeto);
+            const e = this.entidadDeJugador(idSujeto);
+            if (e) { e.estadoVida = 'fuera'; e.estaVivo = false; }
+            if (this.esHost) this.enviarMultiplayer(msg, idEmisor);
+            break;
+        }
+        case 'resurreccion': {
+            const target = msg.id === this.idLocalActivo ? this.protagonista : this.remotosActivos.get(msg.id)?.entidad;
+            if (target && target.estadoVida === 'fantasma') {
+                this.resucitarEntidad(target, msg.por ?? 'otro jugador', msg.hp);
+            }
+            if (msg.por === this.playerId && msg.id !== this.idLocalActivo) {
+                this.protagonista.consumirItem('pocima_resurreccion', 1);
+                this.lobbyManager.renderEquipo();
+                this.guardarSesionActual();
+            }
+            break;
+        }
         case 'posicion':
+            if (this.esHost) (this as any)._ultimoPingGuest = (this as any)._ultimoPingGuest || {}; (this as any)._ultimoPingGuest[idSujeto] = Date.now();
             const jPos = this.remotosActivos.get(idSujeto);
             if (jPos && jPos.entidad) {
                 jPos.entidad.fila = msg.f;
@@ -3724,32 +6072,25 @@ class Game implements IGame {
                     jPos.entidad.vidaMaxima = msg.maxHp;
                     jPos.entidad.estaVivo = msg.hp > 0;
                 }
+                if (msg.ev !== undefined) jPos.entidad.estadoVida = msg.ev;
+                else if (msg.hp === 0) jPos.entidad.estadoVida = 'fantasma';
+                jPos.entidad.cuerpoF = msg.cf ?? jPos.entidad.cuerpoF ?? null;
+                jPos.entidad.cuerpoC = msg.cc ?? jPos.entidad.cuerpoC ?? null;
                 if (msg.est !== undefined) {
                     jPos.entidad.estadoActual = msg.est;
                 }
                 if (msg.fr !== undefined) {
                     jPos.entidad.frameActual = msg.fr;
                 }
+                if (msg.oro !== undefined) (jPos.entidad as any).oro = msg.oro;
+                if (msg.xp !== undefined) jPos.entidad.puntosExperiencia = msg.xp;
+                if (msg.bajas !== undefined) jPos.entidad.bajas = msg.bajas;
             }
             if (this.esHost) this.enviarMultiplayer({ ...msg, id: idSujeto }, idEmisor);
             break;
         case 'chat':
             this.ui.manejarMensajeChat(msg.nick || "Desconocido", msg.texto, false, this, idSujeto);
             if (this.esHost) this.enviarMultiplayer({ ...msg, id: idSujeto }, idEmisor);
-            break;
-        case 'hp_transfer':
-            if (msg.toId === this.idLocalActivo) {
-                this.protagonista.vidaActual = Math.min(this.protagonista.vidaMaxima, this.protagonista.vidaActual + msg.amount);
-                this.ui.crearTextoFlotanteEnCelda(this.protagonista.fila, this.protagonista.columna, `+${msg.amount} HP`, "#00ff00", this);
-                this.registrarEventoLog(`Has recibido vida de un compañero.`);
-            } else {
-                const target = this.remotosActivos.get(msg.toId);
-                if (target && target.entidad) {
-                    target.entidad.vidaActual = Math.min(target.entidad.vidaMaxima, target.entidad.vidaActual + msg.amount);
-                    this.ui.crearTextoFlotanteEnCelda(target.entidad.fila, target.entidad.columna, `+${msg.amount} HP`, "#00ff00", this);
-                }
-            }
-            if (this.esHost) this.enviarMultiplayer({ ...msg }, idEmisor);
             break;
         case 'hp_loss':
             if (msg.id === this.idLocalActivo) {
@@ -3775,18 +6116,49 @@ class Game implements IGame {
         case 'npc_damaged_by_guest':
             if (this.esHost) {
                 const targetNpc = this.listaDeEnemigos.find(e => e.id === msg.id);
-                if (targetNpc) targetNpc.recibirDano(msg.dano);
+                if (targetNpc) {
+                    targetNpc.recibirDano(msg.dano);
+                    if (!targetNpc.estaVivo) this.alMorirEnemigo(targetNpc);
+                }
             }
             break;
+        case 'progreso': {
+            const jProg = this.remotosActivos.get(idSujeto);
+            if (jProg?.entidad) {
+                (jProg.entidad as any).oro = msg.oro;
+                jProg.entidad.puntosExperiencia = msg.xp;
+                jProg.entidad.bajas = msg.bajas;
+                this.progresoSala[idSujeto] = {
+                    playerId: idSujeto,
+                    nick: jProg.entidad.nombre,
+                    oro: msg.oro ?? 0,
+                    xp: msg.xp ?? 0,
+                    bajas: msg.bajas ?? 0,
+                };
+            }
+            break;
+        }
+        case 'espera':
+            this.esperaInfo = { total: msg.total, esperando: msg.esperando };
+            break;
         case 'victoria':
+            this.registrarEventoLog(`${msg.nick} ha llegado a la salida.`);
+            break;
+        case 'fin_partida':
+            this.resultados = msg.resultados ?? [];
+            this.esperaInfo = null;
             this.juegoTerminado = true;
-            this.registrarEventoLog(`${msg.nick} ha ganado!`);
+            this.ocultarOverlayFantasma();
             break;
         case 'host_migration_trigger':
             this.registrarEventoLog(`Iniciando migración de Host (Razón: ${msg.reason})`);
             this.iniciarEleccionHost();
             break;
         case 'spawn':
+            if (!this.esHost && this.ambienteRemoto === 'casa') {
+                this.registrarEventoLog?.('Spawn en casa del host bloqueado (anti-drag).');
+                break;
+            }
             this.protagonista.fila = msg.f;
             this.protagonista.columna = msg.c;
             this.protagonista.visualFila = msg.f;

@@ -14,6 +14,9 @@ Píldoras dedicadas a la arquitectura de red P2P, señalización y sincronizaci�
 | 02 | [Signaling híbrido](webrtc/02-signaling-hibrido.md) | ✅ | Cómo usar Firebase y HTTP como transportes de signaling sobre la misma base P2P |
 | 03 | [Buffering de candidatos ICE](webrtc/03-buffering-candidatos-ice.md) | ✅ | Patrón para manejar la condición de carrera entre ICE candidates y `setRemoteDescription` |
 | 04 | [Host-Authority con Snapshots](webrtc/04-host-authority-snapshots.md) | ✅ | Arquitectura host-autoritativa: snapshots periódicos, predicción local y snap-back con umbral |
+| 05 | [Migración de host en topología estrella](~/Aureus/DEVCONTEXT/00_Learn/juegos/75-migracion-host-topologia-estrella.md) | ✅ *(en el vault global)* | Por qué elegir un nuevo host con la vista local de cada invitado provoca *split-brain*, y la coordinación (lease + epoch + CAS en la sala) para reasignar autoridad, reconectar a los supervivientes y reincorporar al ex-host como invitado — píldora extrapolable, canónica en `00_Learn` |
+| 06 | [La vista también es estado de red](~/Aureus/DEVCONTEXT/00_Learn/juegos/79-vista-tambien-es-estado-de-red.md) | ✅ *(en el vault global)* | El invitado no tiene árbol de mundo: si el tema de render (`casa`/`dungeon`) se deduce de `nodoActivo`, pinta los datos correctos con la paleta equivocada. La vista viaja en el protocolo (`ambiente` en `mapa`); además, las guardas de reenvío miran el transporte MP activo (`mpActivo`), no Firebase ni `persistenciaMundo` — píldora extrapolable, canónica en `00_Learn` |
+| 07 | [Espera identidad, no contadores — el orden de eventos no es el que escribes](~/Aureus/DEVCONTEXT/00_Learn/juegos/81-espera-identidad-no-contadores.md) | ✅ *(en el vault global)* | La contrapartida de debug de la píldora 05: 5 carreras de la migración de host (smoke flaky 1/3) — esperar `hostEpoch > esperado` es imposible si el ganador reclamó antes de tu primera lectura (la condición debe ser «hostId vivo ≠ el que vi morir»), listener registrado antes de enviar sobre buzón destructivo, el `close` de un canal viejo no debe clobber la entrada nueva, el guard de duplicados dentro de quien distingue estados y banderas con dueño único; los 41 specs no cazaron ninguna: solo smoke multi-cliente con dump de estado interno, 5 corridas por fix — píldora extrapolable, canónica en `00_Learn` |
 
 ---
 
@@ -54,6 +57,7 @@ Procedural generation, serialización compacta y post-procesamiento de mapas.
 | 30 | [Generación Procedural con BSP](world/30-generacion-procedural-bsp.md) | ✅ | Binary Space Partitioning: dividir recursivamente, crear salas en hojas y conectar con pasillos |
 | 31 | [Serialización Compacta con Bitmasking + Base36](world/31-serializacion-compacta-bitmasking.md) | ✅ | Comprimir cada celda a un dígito base36 usando bits para muros y transitabilidad |
 | 32 | [Garantía de Conectividad vía Post-procesamiento](world/32-garantia-conectividad-postprocesamiento.md) | ✅ | Forzar rutas manuales tras la generación para asegurar que inicio y fin sean alcanzables |
+| 33 | [Transitable no es alcanzable](~/Aureus/DEVCONTEXT/00_Learn/juegos/80-transitable-no-es-alcanzable.md) | ✅ *(en el vault global)* | «Transitable» es de la celda, «alcanzable» del grafo: el test de flood fill (`alcanzables === transitables`) destapó bolsas huérfanas en `generarAbierto` al ampliar 60×60 → 80×80; sellar vs carvar, y el contrato extendido a `natural` — píldora extrapolable, canónica en `00_Learn` |
 
 ---
 
@@ -82,4 +86,24 @@ Configuración de build, convenciones de calidad y gestión de entornos.
 
 ---
 
-> **Convención de numeración**: cada área temática tiene un rango reservado (`00-09` WebRTC, `10-19` Arquitectura, `20-29` Renderizado, etc.). Los huecos dentro de un rango permiten insertar píldoras nuevas sin renumerar todo.
+## UI y Navegador
+
+Layout, viewport y ciclo de vida de la UI en el navegador (con foco en móvil).
+
+| # | Título | Estado | Descripción |
+|---|--------|--------|-------------|
+| 70 | [Medir no es actuar — el `resize` que enciende la UI de partida y el `100vh` que mide la pantalla equivocada](~/Aureus/DEVCONTEXT/00_Learn/web/76-medir-no-es-actuar-resize-dvh-movil.md) | ✅ *(en el vault global)* | En móvil `resize` no es «giraste la pantalla» sino «cambió el alto visible» (barra de direcciones en cada scroll, teclado, zoom, la propia carga) y dispara **incluido al arrancar la app**: un handler que redimensiona *y* muta estado enciende la UI de partida en el lobby y tapa los botones de inicio. Antídotos: **medir ≠ actuar**, **apagar en el camino de vuelta** (simetría mostrar/ocultar) y **`100dvh` con fallback a `100vh`** + `env(safe-area-inset-bottom)` — píldora extrapolable, canónica en `00_Learn` |
+
+---
+
+## Agentes
+
+Control del cliente real por un agente externo: MCP, CDP y comportamiento autónomo.
+
+| # | Título | Estado | Descripción |
+|---|--------|--------|-------------|
+| 60 | [Pilotar el juego desde fuera: hospedar, localizar y seguir por CDP](agents/60-procedimiento-agentico-host-cdp.md) | ✅ | Hospedar Firebase con el driver, leer `remotosActivos` por CDP, BFS sobre el mapa en bitmask y seguidor que combate sin robar el objetivo del humano |
+
+---
+
+> **Convención de numeración**: cada área temática tiene un rango reservado (`00-09` WebRTC, `10-19` Arquitectura, `20-29` Renderizado, `30-39` Mundo, `40-49` Entidades, `50-59` Tooling, `60-69` Agentes, `70-79` UI y Navegador). Los huecos dentro de un rango permiten insertar píldoras nuevas sin renumerar todo.

@@ -12,6 +12,7 @@ export interface GameConfig {
     ALTO_UI_BOTTOM: number;
     RADIO_VISION: number;
     radioSim: number;
+    radioVis: number;
     TIEMPO_DESVANECIMIENTO_NIEBLA: number;
     CELDAS_VISIBLES_X: number;
     CELDAS_VISIBLES_Y: number;
@@ -40,6 +41,9 @@ export interface IEntidadRPG {
     vidaActual: number;
     vidaMaxima: number;
     estaVivo: boolean;
+    estadoVida?: 'vivo' | 'fantasma' | 'fuera';
+    cuerpoF?: number | null;
+    cuerpoC?: number | null;
     estaCaminando: boolean;
     enCombateCon: IEntidadRPG | null;
     puntosExperiencia: number;
@@ -49,6 +53,8 @@ export interface IEntidadRPG {
     // Propiedades para renderizado
     estadoActual: 'idle' | 'walking' | 'attacking' | 'defending' | 'fallen';
     frameActual: number;
+    /** Multiplicador visual (p. ej. Balrog 1,5). No cambia la colisión. */
+    escalaVisual?: number;
     clase?: string;
     tipo?: string;
     color?: string;
@@ -84,4 +90,6 @@ export interface IGame {
     obtenerEntidadPorNombre(nombre: string): IEntidadRPG | null;
     iniciarMotorJuego(): void;
     nodoActivo: NodoMundo | null;
+    /** Convierte una celda local del nodo activo a coordenadas de mundo. */
+    worldDesdeCeldaActiva(fila: number, columna: number): { fila: number; columna: number };
 }

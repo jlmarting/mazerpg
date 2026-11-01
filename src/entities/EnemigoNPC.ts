@@ -9,13 +9,27 @@ export class EnemigoNPC extends EntidadRPG {
   radioDeVisionIA: number = 5;
   huyendoHasta: number = 0;
   inmovilizadoHasta: number = 0;
+  /** F3: evita duplicar la llave de titanio si llegan varios impactos tras la muerte. */
+  llaveSoltada: boolean = false;
 
   constructor(fila: number, columna: number, nombre: string, tipo: string, id: number, dificultad: string = 'dificil') {
     super(fila, columna, nombre);
     this.id = id;
     this.tipo = tipo;
+    if (tipo === 'Balrog') this.configurarBalrog();
     this.aplicarPenalizadores(dificultad);
     this.asignarExperiencia();
+  }
+
+  /** Boss de F3: stats fijas antes de la dificultad y presencia visual grande. */
+  configurarBalrog() {
+    this.fuerza = 18;
+    this.agilidad = 6;
+    this.inteligencia = 10;
+    this.vidaMaxima = 200;
+    this.vidaActual = 200;
+    this.radioDeVisionIA = 10;
+    this.escalaVisual = 1.5;
   }
 
   aplicarPenalizadores(dificultad: string) {
@@ -54,6 +68,7 @@ export class EnemigoNPC extends EntidadRPG {
         case "Esqueleto": this.puntosExperiencia = 15; break;
         case "Orco": this.puntosExperiencia = 20; break;
         case "Minotauro": this.puntosExperiencia = 50; break;
+        case "Balrog": this.puntosExperiencia = 500; break;
         default: this.puntosExperiencia = 10;
     }
   }
@@ -63,31 +78,42 @@ export class EnemigoNPC extends EntidadRPG {
 
     if (Date.now() < this.inmovilizadoHasta) return;
 
+    const enSalida = (ent: any): boolean =>
+      !!game.mapaLaberinto[ent?.fila]?.[ent?.columna]?.esSalida;
+
     // Si ya estamos en combate, resolvemos ronda si el objetivo sigue cerca
     if (this.enCombateCon) {
-        const dF = Math.abs(this.fila - this.enCombateCon.fila);
-        const dC = Math.abs(this.columna - this.enCombateCon.columna);
-        if (dF + dC <= 1) {
-            const ahora = Date.now();
-            if (ahora - this.ultimaVezActuadoIA >= 1000) {
-                game.resolverRondaDeCombate(this, this.enCombateCon);
-                this.ultimaVezActuadoIA = ahora;
-            }
-            return;
-        } else {
-            // Se alejó, rompemos el combate
+        if (enSalida(this.enCombateCon)) {
             this.enCombateCon = null;
+        } else {
+            const dF = Math.abs(this.fila - this.enCombateCon.fila);
+            const dC = Math.abs(this.columna - this.enCombateCon.columna);
+            if (dF + dC <= 1) {
+                const ahora = Date.now();
+                if (ahora - this.ultimaVezActuadoIA >= 1000) {
+                    game.resolverRondaDeCombate(this, this.enCombateCon);
+                    this.ultimaVezActuadoIA = ahora;
+                }
+                return;
+            } else {
+                // Se alejó, rompemos el combate
+                this.enCombateCon = null;
+            }
         }
     }
 
     const ahora = Date.now();
     if (ahora - this.ultimaVezActuadoIA < 800) return;
 
-    let objetivoInteres = game.protagonista;
-    let minD = Math.sqrt(Math.pow(this.fila - game.protagonista.fila, 2) + Math.pow(this.columna - game.protagonista.columna, 2));
+    const objetivoValido = (ent: any): boolean =>
+      !!ent && ent.estaVivo && ent.estadoVida !== 'fantasma' && !enSalida(ent);
+    let objetivoInteres: any = objetivoValido(game.protagonista) ? game.protagonista : null;
+    let minD = objetivoInteres
+      ? Math.sqrt(Math.pow(this.fila - game.protagonista.fila, 2) + Math.pow(this.columna - game.protagonista.columna, 2))
+      : Infinity;
 
     game.network.jugadoresRemotos.forEach((j: any) => {
-      if (j.entidad && j.entidad.estaVivo) {
+      if (objetivoValido(j.entidad)) {
         const distRemoto = Math.sqrt(Math.pow(this.fila - j.entidad.fila, 2) + Math.pow(this.columna - j.entidad.columna, 2));
         if (distRemoto < minD) {
           minD = distRemoto;
@@ -95,6 +121,12 @@ export class EnemigoNPC extends EntidadRPG {
         }
       }
     });
+
+    if (!objetivoInteres) {
+      this.vagarAleatoriamente(game);
+      this.ultimaVezActuadoIA = ahora;
+      return;
+    }
 
     if (minD <= this.radioDeVisionIA) {
       if (Date.now() < this.huyendoHasta) {
@@ -183,11 +215,12 @@ export class EnemigoNPC extends EntidadRPG {
     const sigColumna = this.columna + deltaColumna;
 
     let jugadorChocado = null;
-    if (sigFila === game.protagonista.fila && sigColumna === game.protagonista.columna) {
+    const bloquea = (e: any) => !!e && e.estaVivo && e.estadoVida !== 'fantasma';
+    if (bloquea(game.protagonista) && sigFila === game.protagonista.fila && sigColumna === game.protagonista.columna) {
       jugadorChocado = game.protagonista;
     } else {
       game.network.jugadoresRemotos.forEach((j: any) => {
-        if (j.entidad && j.entidad.estaVivo && j.entidad.fila === sigFila && j.entidad.columna === sigColumna) {
+        if (bloquea(j.entidad) && j.entidad.fila === sigFila && j.entidad.columna === sigColumna) {
           jugadorChocado = j.entidad;
         }
       });

@@ -1,6 +1,7 @@
 import { Celda } from './Celda';
 import { GestorMundo, tipoDesdeNombre } from './GestorMundo';
 import { dimensionesPlanta, generarNodo } from './generadores';
+import { eliminarMurosEntre } from './generation';
 import { HousingLocal } from './housing';
 import {
   aplicarDelta,
@@ -131,6 +132,7 @@ function materializarNodo(
   };
   gestor.mundo.set(nodo.id, nodo);
   gestor.nodoActivoId = nodo.id;
+  gestor.reconstruirConectoresDesdeDeltas(nodo.id, persistido.deltas);
   return nodo;
 }
 
@@ -154,6 +156,7 @@ export function rehidratarNodoTrasCruce(
   const plegadas = leerSnapshotNodo(persistido.snapshot).celdas ?? [];
   if (plegadas.length === 0 && (persistido.deltas ?? []).length === 0) return false;
   rehidratarHistoria(nodo.celdas, persistido);
+  gestor.reconstruirConectoresDesdeDeltas(destinoId, persistido.deltas ?? []);
   return true;
 }
 
@@ -221,6 +224,150 @@ function celdaCentral(
   return mejor;
 }
 
+/** Celda transitable más cercana (Manhattan) a un objetivo, o null si no hay. */
+function celdaMasCercana(
+  puntos: Array<{ fila: number; columna: number }>,
+  fila: number,
+  columna: number,
+): { fila: number; columna: number } | null {
+  let mejor: { fila: number; columna: number } | null = null;
+  let mejorDist = Infinity;
+  for (const p of puntos) {
+    const d = Math.abs(p.fila - fila) + Math.abs(p.columna - columna);
+    if (d < mejorDist) {
+      mejorDist = d;
+      mejor = p;
+    }
+  }
+  return mejor;
+}
+
+/** Abre un camino en L (vertical y luego horizontal) entre dos celdas. */
+function abrirCamino(
+  celdas: Celda[][],
+  desde: { fila: number; columna: number },
+  hasta: { fila: number; columna: number },
+): void {
+  let f = desde.fila;
+  let c = desde.columna;
+  const marcar = (fila: number, columna: number): void => {
+    const celda = celdas[fila]?.[columna];
+    if (celda) celda.esTransitable = true;
+  };
+  marcar(f, c);
+  while (f !== hasta.fila) {
+    const nf = f + Math.sign(hasta.fila - f);
+    const a = celdas[f]?.[c];
+    const b = celdas[nf]?.[c];
+    if (!a || !b) break;
+    b.esTransitable = true;
+    eliminarMurosEntre(a, b);
+    f = nf;
+  }
+  while (c !== hasta.columna) {
+    const nc = c + Math.sign(hasta.columna - c);
+    const a = celdas[f]?.[c];
+    const b = celdas[f]?.[nc];
+    if (!a || !b) break;
+    b.esTransitable = true;
+    eliminarMurosEntre(a, b);
+    c = nc;
+  }
+  marcar(hasta.fila, hasta.columna);
+}
+
+/**
+ * Prepara una celda de borde para una costura y garantiza que sea alcanzable
+ * desde el interior: elige la celda transitable más cercana y abre un camino.
+ * `indiceObjetivo` es la fila (este/oeste) o columna (norte/sur) preferida.
+ */
+function prepararCeldaCostura(
+  celdas: Celda[][],
+  lado: 'norte' | 'sur' | 'este' | 'oeste',
+  indiceObjetivo: number,
+): { fila: number; columna: number } {
+  const filas = celdas.length;
+  const columnas = filas > 0 ? celdas[0].length : 0;
+  let objetivo: { fila: number; columna: number };
+  switch (lado) {
+    case 'este':
+      objetivo = { fila: Math.max(0, Math.min(filas - 1, indiceObjetivo)), columna: columnas - 1 };
+      break;
+    case 'oeste':
+      objetivo = { fila: Math.max(0, Math.min(filas - 1, indiceObjetivo)), columna: 0 };
+      break;
+    case 'sur':
+      objetivo = { fila: filas - 1, columna: Math.max(0, Math.min(columnas - 1, indiceObjetivo)) };
+      break;
+    case 'norte':
+      objetivo = { fila: 0, columna: Math.max(0, Math.min(columnas - 1, indiceObjetivo)) };
+      break;
+  }
+
+  const puntos = celdasTransitables(celdas);
+  if (puntos.length === 0) {
+    const celda = celdas[objetivo.fila]?.[objetivo.columna];
+    if (celda) celda.esTransitable = true;
+    return objetivo;
+  }
+  const desde = celdaMasCercana(puntos, objetivo.fila, objetivo.columna) ?? puntos[0];
+  abrirCamino(celdas, desde, objetivo);
+  return objetivo;
+}
+
+/**
+ * Costura continua (B): además del conector canónico, registra un conector por
+ * cada fila del borde este/oeste donde AMBOS lados son transitables. Así se
+ * puede franquear en toda la franja de contacto con suelo en ambos nodos.
+ */
+function sembrarCosturaContinuaEste(
+  gestor: GestorMundo,
+  anterior: NodoMundo,
+  nodo: NodoMundo,
+  idBase: string,
+  filaCanonica: number,
+): void {
+  const filas = Math.min(anterior.filas, nodo.filas);
+  const colO = anterior.columnas - 1;
+  // El transform relativo del destino fija el desfase de filas entre rejillas;
+  // ignorarlo producía conectores con objetivo inválido (cruce roto).
+  const dfRel = nodo.transform.df;
+  for (let r = 0; r < filas; r++) {
+    if (r === filaCanonica) continue;
+    const filaD = r - dfRel;
+    if (filaD < 0 || filaD >= nodo.filas) continue;
+    const cO = anterior.celdas[r]?.[colO];
+    const cD = nodo.celdas[filaD]?.[0];
+    if (!cO || !cD || !cO.esTransitable || !cD.esTransitable) continue;
+    const idIda = `${idBase}-c${r}`;
+    if (gestor.conectores.has(idIda)) continue;
+    gestor.registrarConector({
+      id: idIda,
+      tipo: 'salida',
+      nodoOrigenId: anterior.id,
+      filaO: r,
+      columnaO: colO,
+      nodoDestinoId: nodo.id,
+      filaD,
+      columnaD: 0,
+      housingOwnerId: null,
+      lado: 'este',
+    });
+    gestor.registrarConector({
+      id: `${idIda}-vuelta`,
+      tipo: 'entrada',
+      nodoOrigenId: nodo.id,
+      filaO: filaD,
+      columnaO: 0,
+      nodoDestinoId: anterior.id,
+      filaD: r,
+      columnaD: colO,
+      housingOwnerId: null,
+      lado: 'oeste',
+    });
+  }
+}
+
 function hashCadena(texto: string): number {
   let hash = 2166136261;
   for (let i = 0; i < texto.length; i++) {
@@ -260,7 +407,16 @@ export function sembrarMundoBase(params: {
   if (origenTransitables.length === 0) return null;
   if (filas <= 0 || columnas <= 0) return null;
 
-  const celdaOrigen = origenTransitables[0];
+  // Costura al este: se elige la celda transitable más cercana al borde derecho,
+  // se talla un camino hasta el borde (para que sea alcanzable jugando) y se
+  // prepara la llegada en el borde izquierdo del hijo a la misma fila.
+  const cercanoEste = celdaMasCercana(
+    origenTransitables,
+    Math.floor(filas / 2),
+    columnas - 1,
+  ) ?? origenTransitables[0];
+  const celdaOrigen = prepararCeldaCostura(raiz.celdas, 'este', cercanoEste.fila);
+  const filaOrigen = celdaOrigen.fila;
 
   // El portal de casa no debe caer en la salida del mapa (esquinas / marcador META):
   // se elige la celda transitable más céntrica, distinta del origen del conector de zona.
@@ -289,8 +445,8 @@ export function sembrarMundoBase(params: {
     gestor.mundo.set(hijo.id, hijo);
   }
 
-  const destinoTransitables = celdasTransitables(hijo.celdas);
-  const celdaDestinoInter = destinoTransitables[0] ?? { fila: 0, columna: 0 };
+  const filaDestino = Math.max(0, Math.min(hijo.filas - 1, filaOrigen));
+  const celdaDestinoInter = prepararCeldaCostura(hijo.celdas, 'oeste', filaDestino);
 
   const conectorInter: ConectorMundo = {
     id: 'conector-zona-abierto-1',
@@ -302,9 +458,9 @@ export function sembrarMundoBase(params: {
     filaD: celdaDestinoInter.fila,
     columnaD: celdaDestinoInter.columna,
     housingOwnerId: null,
+    lado: 'este',
   };
   gestor.registrarConector(conectorInter);
-  raiz.celdas[celdaOrigen.fila][celdaOrigen.columna].esPortal = true;
 
   // Espejo de vuelta: desde la celda de llegada del hijo se regresa a la raíz.
   const conectorInterVuelta: ConectorMundo = {
@@ -317,8 +473,10 @@ export function sembrarMundoBase(params: {
     filaD: celdaOrigen.fila,
     columnaD: celdaOrigen.columna,
     housingOwnerId: null,
+    lado: 'oeste',
   };
-  gestor.registrarPortalPersonal(conectorInterVuelta);
+  gestor.registrarConector(conectorInterVuelta);
+  sembrarCosturaContinuaEste(gestor, raiz, hijo, conectorInter.id, celdaOrigen.fila);
 
   const idCasa = `casa-${idLocal}`;
   let casa = gestor.mundo.get(idCasa) ?? null;
@@ -360,6 +518,7 @@ export function sembrarMundoBase(params: {
     raiz.id,
     celdaOrigenCasa,
   );
+  portalHousing.lado = null;
   gestor.registrarPortalPersonal(portalHousing);
 
   // Espejo de vuelta de la casa: pisando la celda de llegada se vuelve al mapa.
@@ -373,6 +532,7 @@ export function sembrarMundoBase(params: {
     filaD: celdaOrigenCasa.fila,
     columnaD: celdaOrigenCasa.columna,
     housingOwnerId: idLocal,
+    lado: null,
   };
   gestor.registrarPortalPersonal(portalHousingVuelta);
 
@@ -387,4 +547,97 @@ export function sembrarMundoBase(params: {
     portalHousing,
     portalHousingVuelta,
   };
+}
+
+/**
+ * F4b: cadena determinista de zonas al este de `origenZona1`. Crea
+ * `zona-abierto-2..N` con costuras este/oeste y transforms derivados; es
+ * idempotente (no duplica nodos ni conectores).
+ */
+export function sembrarCadenaZonas(
+  gestor: GestorMundo,
+  origenZona1: NodoMundo,
+  cantidad: number = 3,
+  dimsZona: { filas: number; columnas: number } = { filas: 40, columnas: 40 },
+): NodoMundo[] {
+  const creadas: NodoMundo[] = [];
+  let anterior = origenZona1;
+  let filaEntrada = filaDeEntrada(gestor, origenZona1);
+
+  for (let n = 2; n <= 1 + cantidad; n++) {
+    const id = `zona-abierto-${n}`;
+    let nodo = gestor.mundo.get(id) ?? null;
+    if (!nodo) {
+      const gen: GenSpec = {
+        nombre: 'abierto',
+        version: 1,
+        seed: semillaDerivada(anterior.gen.seed, id),
+        params: {},
+      };
+      nodo = {
+        id,
+        padreId: anterior.id,
+        transform: { df: 0, dc: 0 },
+        filas: dimsZona.filas,
+        columnas: dimsZona.columnas,
+        tipo: 'abierto',
+        gen,
+        celdas: generarNodo(gen, dimsZona.filas, dimsZona.columnas),
+        ownerId: null,
+      };
+      gestor.mundo.set(nodo.id, nodo);
+    }
+
+    const idIda = `conector-zona-abierto-${n}`;
+    if (!gestor.conectores.has(idIda)) {
+      const filaO = Math.max(0, Math.min(anterior.filas - 1, filaEntrada));
+      const filaD = Math.max(0, Math.min(nodo.filas - 1, filaEntrada));
+      const origen = prepararCeldaCostura(anterior.celdas, 'este', filaO);
+      const destino = prepararCeldaCostura(nodo.celdas, 'oeste', filaD);
+      const ida: ConectorMundo = {
+        id: idIda,
+        tipo: 'salida',
+        nodoOrigenId: anterior.id,
+        filaO: origen.fila,
+        columnaO: origen.columna,
+        nodoDestinoId: nodo.id,
+        filaD: destino.fila,
+        columnaD: destino.columna,
+        housingOwnerId: null,
+        lado: 'este',
+      };
+      gestor.registrarConector(ida);
+      const vuelta: ConectorMundo = {
+        id: `${idIda}-vuelta`,
+        tipo: 'entrada',
+        nodoOrigenId: nodo.id,
+        filaO: destino.fila,
+        columnaO: destino.columna,
+        nodoDestinoId: anterior.id,
+        filaD: origen.fila,
+        columnaD: origen.columna,
+        housingOwnerId: null,
+        lado: 'oeste',
+      };
+      gestor.registrarConector(vuelta);
+      sembrarCosturaContinuaEste(gestor, anterior, nodo, idIda, origen.fila);
+      filaEntrada = destino.fila;
+    } else {
+      const ida = gestor.conectores.get(idIda)!;
+      filaEntrada = ida.filaD;
+    }
+
+    creadas.push(nodo);
+    anterior = nodo;
+  }
+  return creadas;
+}
+
+/** Fila por la que se entra a una zona (su costura oeste); fallback al centro. */
+function filaDeEntrada(gestor: GestorMundo, nodo: NodoMundo): number {
+  for (const conector of gestor.conectores.values()) {
+    if (conector.nodoDestinoId === nodo.id && conector.lado === 'este') return conector.filaD;
+    if (conector.nodoOrigenId === nodo.id && conector.lado === 'oeste') return conector.filaO;
+  }
+  return Math.floor(nodo.filas / 2);
 }

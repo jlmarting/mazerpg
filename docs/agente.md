@@ -46,7 +46,7 @@ Configuración en OpenCode (ejemplo):
 | Herramienta | Qué hace |
 |---|---|
 | `sesion_lanzar` | Lanza el cliente real en solo (dificultad y carácter configurables). |
-| `sesion_unirse` | Se une a una partida por id (Firebase). Experimental: requiere host vivo. |
+| `sesion_unirse` | Se une a una partida por id (Firebase). Requiere host vivo; verificado en `scripts/smoke_agente_mp.mjs`. |
 | `mover` | Movimiento por teclado (`arriba/abajo/izquierda/derecha`, wasd, flechas). |
 | `pulsar` | Tecla cruda (habilidades `1-6`, `e` equipo…). |
 | `estado` | Snapshot completo o sección (`sesion`, `personaje`, `entorno`, `inventario`, `habilidades`, `eventos`, `mapa`). |
@@ -73,11 +73,12 @@ Configuración en OpenCode (ejemplo):
 pnpm test                        # specs de src/agent/* (rojo→verde)
 node scripts/smoke_agente.mjs    # mover, combate real, botín, casa, persistencia
 node scripts/smoke_mcp_agente.mjs# protocolo MCP E2E (9 herramientas)
+node scripts/smoke_agente_mp.mjs # host Firebase real + sesion_unirse (movimiento sincronizado)
 ```
 
 ## Límites conocidos
 
-- **Housing del invitado** ([[20261010b-human-housing-por-jugador]]) no implementado: el agente habita como host/solo.
-- **Reconexión robusta** ([[20261010g-human-reconexion-robusta-networkmanager]]) no implementada: el agente reconecta como cualquier humano.
+- **Housing del invitado**: el invitado ya no es arrastrado a la casa del host (A1, `f24c177`); los espacios propios, permisos de visita y asíncrono N siguen pendientes ([[20261028b-housing-por-jugador]]).
+- **Reconexión robusta**: implementada en `f24c177` ([[20261028a-reconexion-robusta]]); el agente la hereda como cualquier humano.
 - **LLM fuera del bucle**: el MCP da las capacidades; el razonamiento lo pone el agente que lo consuma.
 - **Autorización**: por ahora es la del lobby (el host invita/admite como a cualquier jugador); no hay TTL ni cuota específica de agentes.

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-11-15
+
 ### Added
 - **Housing por jugador (A2-A4)**: el host siembra una casa por jugador al admitirlo (`casa-{idLocal}`, `ownerId` propio, portal en una celda libre de la raíz), con `casasEspejo` multi-casa y `HousingLocal.crearPortalPara(ownerId)`; visitar una casa ajena es solo lectura (`puedeEditarNodo`) con aviso «solo visita»; las casas se persisten en `partidas/{pid}/mundos` y se restauran al arrancar el host; `smoke_housing_mp` cubre casa propia, visita ajena y vuelta al mundo. v1: el invitado arranca en el mundo del host (su casa se visita por el portal) hasta que los mensajes MP lleven `nodoId`.
 - **MCP `salir_casa`**: el agente sale de su casa por el portal de vuelta (10 herramientas).
@@ -19,12 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Reconexión robusta (propuesta g)**: detección de canal zombi (`oniceconnectionstatechange` + watcher de silencio ≥8s en guest/host), botón `REANUDAR CANAL` que intenta `restartIce()` (3 intentos) y cae a re-negociación vía Firestore, y gracia de 1.5s antes de elegir nuevo host para evitar carreras
 - **Mundo completo al invitado**: el host transmite todos los nodos en formato compacto (gen + deltas + costuras), no solo el activo y 2 vecinos
 - **Inmunidad de depuración `?inmune=1`**: el protagonista no recibe daño (solo pruebas)
-- **F5 v1 — muerte, fantasma y resurrección**: al morir el jugador pasa a fantasma (atraviesa muros, sin atacar ni recoger loot), con cuerpo anclado, teletransporte al cuerpo y abandono; resurrección al 50 % con **pócima de resurrección** usada por un jugador adyacente; roster de todos los que pasaron y fin cuando todos están `fuera`; render y overlay de fantasma; specs `fantasma` y smoke `smoke_fantasma.mjs` (host muerto sigue siendo host, sin migración, resurrección y abandono con migración)
 - **Apertura de cofres**: texto flotante ascendente sobre el cofre con lo recogido (`+10 oro`, `+30 oro · +1 pócima`), además del log existente
 - **Mapa en la mochila**: objeto permanente (`herramienta`, 0 kg, no consumible y no comerciable) con **VER MAPA**, que cierra la mochila y abre el mapamundi; se inyecta al reanudar sesiones antiguas; mochila en rejilla con scroll, tarjetas de objeto, modal más ancho y una columna en móvil; el mapa queda excluido del trueque; specs y smoke `smoke_mochila_mapa.mjs` (19 PASS)
-- **Diagnóstico MP `?diagmp=1`**: trazas `[DIAG-MP]` con resumen por segundo, lease, elección/migración y snap-back; sin el flag no imprime ni acumula. Documentado en `README.md`
-- **Migración de host en multijugador** (propuesta `20261023a`, H1–H5): al caer el host (cierre de pestaña, abandono o pérdida de red) la partida elige **un único nuevo host** y los supervivientes siguen jugando con visión compartida — identidades estables (`playerId` persistente + `connId` por pestaña), presencia y lease en la sala (`hostEpoch` + `lastSeen`), **CAS de host** (transacción Firestore / endpoint `POST /partidas/:id/host` del signaling) con fencing por epoch, reconexión de los supervivientes al ganador con reenvío completo del mundo, metadatos de partida (inicio, dificultad, roster y progreso por jugador) que el nuevo host adopta para cerrar una tabla justa con los desconectados, y **ex-host que vuelve como invitado** (solo reclama host si no hay host vivo y gana el CAS); **corona de host** visible: badge en la barra superior, línea `HOST:` en el HUD, etiqueta `[HOST]` sobre el jugador y en la tabla final y en el lobby; fallback de cierre limpio con resultados parciales si no hay quórum; specs nuevas (`identidad`, `migracionHost`, `coordinadorSala` con fake Firestore, +11 del servidor) y smoke `smoke_migracion_host.mjs` (3 clientes: host + 2 invitados, cierre del host, un solo ganador, reconexión, NPCs, corona y ex-host invitado)
-- **`window.SIGNALING_SERVER_URL`**: `getSignalingUrl()` respeta la URL fijada por la página (antes ignorada, siempre `:8080`) — útil para smokes y despliegues con signaling en otro puerto
+
+### Changed
+- **Bump `1.5.0 → 1.6.0`** (menor): casa por jugador A2–A4, mundo contiguo (costura continua, pico en el borde, tema `campo`), población determinista por nodo, identidad por pestaña, reconexión robusta y jugador agéntico v1 por MCP.
 
 ### Fixed
 - **`posicion` en invitados**: el handler escribía `_ultimoPingGuest` también en el invitado (undefined) y abortaba la actualización de la posición remota; ahora el bloque `if (esHost)` engloba ambas líneas.
@@ -33,6 +34,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Entradas fantasma del host**: el cierre de un DataChannel viejo (reemplazado por un reintento de conexión) ya no borra la entrada nueva del mapa de remotos ni dispara elecciones fantasma
 - **Conexiones atascadas**: `admitirCandidatos` ya no salta invitados con peer creado (re-oferta tras 8 s si el canal no abre) y el listener de answer/ICE del host HTTP se registra **antes** de enviar la oferta (antes podía perderse la respuesta si llegaba en el siguiente poll)
 - **Reanudación del ex-host**: la sesión guarda `modo` (firebase/http); al reanudar se comprueba la sala en vez de autoproclamarse host con un id nuevo (split-brain de la 13 causas raíz)
+- **CI de despliegue en rojo por un symlink local**: el repo trackeaba un `node_modules` que apuntaba a una ruta absoluta del equipo de desarrollo; en los runners `pnpm install` abortaba con `ENOTDIR` y los dos despliegues fallaban. Se elimina el enlace trackeado y `.gitignore` pasa a ignorar `node_modules` sin barra final (la barra solo ignora directorios) (`650f1fa`).
+
+## Histórico (anteriores a 1.6.0, sin desglose por versión)
+
+> Hasta la 1.6.0 el fichero acumulaba todas las entradas bajo `Unreleased` y sin cabeceras por versión. Este bloque conserva ese contenido íntegro (aprox. `v1.0.0`–`v1.5.0`) sin inventar un reparto que no consta en el historial.
+
+### Added
+- **F5 v1 — muerte, fantasma y resurrección**: al morir el jugador pasa a fantasma (atraviesa muros, sin atacar ni recoger loot), con cuerpo anclado, teletransporte al cuerpo y abandono; resurrección al 50 % con **pócima de resurrección** usada por un jugador adyacente; roster de todos los que pasaron y fin cuando todos están `fuera`; render y overlay de fantasma; specs `fantasma` y smoke `smoke_fantasma.mjs` (host muerto sigue siendo host, sin migración, resurrección y abandono con migración)
+- **Diagnóstico MP `?diagmp=1`**: trazas `[DIAG-MP]` con resumen por segundo, lease, elección/migración y snap-back; sin el flag no imprime ni acumula. Documentado en `README.md`
+- **Migración de host en multijugador** (propuesta `20261023a`, H1–H5): al caer el host (cierre de pestaña, abandono o pérdida de red) la partida elige **un único nuevo host** y los supervivientes siguen jugando con visión compartida — identidades estables (`playerId` persistente + `connId` por pestaña), presencia y lease en la sala (`hostEpoch` + `lastSeen`), **CAS de host** (transacción Firestore / endpoint `POST /partidas/:id/host` del signaling) con fencing por epoch, reconexión de los supervivientes al ganador con reenvío completo del mundo, metadatos de partida (inicio, dificultad, roster y progreso por jugador) que el nuevo host adopta para cerrar una tabla justa con los desconectados, y **ex-host que vuelve como invitado** (solo reclama host si no hay host vivo y gana el CAS); **corona de host** visible: badge en la barra superior, línea `HOST:` en el HUD, etiqueta `[HOST]` sobre el jugador y en la tabla final y en el lobby; fallback de cierre limpio con resultados parciales si no hay quórum; specs nuevas (`identidad`, `migracionHost`, `coordinadorSala` con fake Firestore, +11 del servidor) y smoke `smoke_migracion_host.mjs` (3 clientes: host + 2 invitados, cierre del host, un solo ganador, reconexión, NPCs, corona y ex-host invitado)
+- **`window.SIGNALING_SERVER_URL`**: `getSignalingUrl()` respeta la URL fijada por la página (antes ignorada, siempre `:8080`) — útil para smokes y despliegues con signaling en otro puerto
+
+### Changed
+- **Bump `1.4.0 → 1.5.0`** (menor): migración de host en multijugador — elección única con CAS/epoch, reconexión de supervivientes, ex-host como invitado y corona `[HOST]`
+- **Bump `1.3.0 → 1.4.0`** (menor): F4 completa — interés adaptativo, streaming de nodos hot/cold+LOD y MP compacto
+- **F4a — interés adaptativo**: `radioSim`/`radioVis` dinámicos por dispositivo, clase, FPS y jugadores con histéresis (móvil 3/1, tablet 4/2, PC 5/3; explorador +1); el host mantiene autoridad 3 para acciones de remotos; los monstruos usan `radioVis`; helper puro `interes` con specs y smokes solo/MP
+- **Mundo continuo F3 + coop WebRTC multi-invitado**: costuras/render multi-nodo y cruce caminando, invitado MP continuo, coop manual multi-invitado con QR en 3 partes y UI por rol; bump `1.2.0 → 1.3.0`
+- **Escenario ampliado 60×60 → 80×80**: +78 % de superficie (3.600 → 6.400 celdas) y densidad de enemigos reescalada (40 → 70 base) para que la exploración pese; sin cambios de persistencia ni red (ronda 20261025a)
+- **Bump `1.1.2 → 1.2.0`** (menor): escenario ampliado 80×80 desplegado
+- **Controles uniformes**: se elimina el acordeón inferior y el selector AUTO/TÁCTIL/ACORDEÓN; el dock de acciones se usa en todos los dispositivos (móvil, tablet y PC), visible también en PC, en modo icono (sin texto) y con la misma disposición (`6423eea`, `9a19db1`)
+- **Zoom por defecto 1 → 2** (celda 64px, mitad del slider) y toggle de debug de la tecla `D` a **`F9`** (`939aea2`, `821012a`)
+- Housing: persistencia bajo clave fija `mazerpg.casa.local` (una sola casa por dispositivo) y limpieza de casas legacy por `idLocal`
+- Renderer: dibuja por las dimensiones reales del nodo activo (soporta nodos menores que el mundo, p.ej. la casa contenida)
+- Estandarización de configuración de sprites a formato basado en puntos (`e0c31e7`)
+- Consolidación de configuración de sprites en un único JSON centralizado (`eaf31f4`)
+- Externalización de configuración de sprites y mejora de manejo de errores (`8202c84`)
+- Migración del motor del juego a sistema de sprites basado en metadatos con STRUCTOR (`81773c3`)
+- Documentación del sistema de sprites con instrucciones de despliegue (`a411b4d`)
+- Asignación de sprites a jugadores (`90dcd59`, `38480ef`, `96b3eec`)
+- Ajustes varios de configuración de sprites (`03cadbb`, `d867863`, `b4e8044`)
+- Migración de npm a pnpm y actualización de AGENTS.md (`6be78ee`)
+- Arte del laberinto: autotile, muros con cuerpo y viñeta; sprites de 41 a 0 errores (`54e43e0`)
+- Firebase unificado al proyecto `mazerpg-b2aa4` (`.firebaserc`, `projectId` y service account) (`0a354b4`)
+
+### Fixed
 - **Mapamundi del mundo persistente** (`M` / OPCIONES → MAPA): overlay con layout puro de la cadena (`src/world/mapamundi.ts` + specs), terreno downsampled LOD solo de nodos descubiertos, costuras, casa como icono y jugador; descubrimiento por jugador (host/solo cadena visitada; invitado solo activo+vecinos de F4b.3); bloquea el input sin pausar la simulación; `M` reservada en keybinds; smoke `smoke_mapamundi` y verificación MP en `smoke_costura_mp`
 - **F4b.3 — MP compacto**: HTTP/manual recibe el nodo activo completo y los vecinos como `gen + deltas + costuras` (log de deltas del host con LWW); la casa personal va como `datos`; fallback al mapa completo F3 con Firebase o payload >64 KiB; specs `mundoRemoto` y smokes de coop/housing/cofres/balrog/salida/trueque
 - **F4b.1 — streaming de nodos**: cadena de 5 zonas (`raiz` + `zona-abierto-1` 80×80 + `zona-abierto-2..4` 40×40), clasificación `activo/hot/lod/cold` por viewport (hot +8, cap 3; lod +40), LOD de miniatura 1/4 atenuada y evicción de caches de cold; specs `streaming.helpers` y smoke de cadena; host/solo (MP con metadatos/deltas en F4b.3)
@@ -104,29 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Runner de tests `pnpm test` para los specs de mundo, generadores y persistencia (`e784b67`)
 - Demo desplegada en GitHub Pages (base relativa + workflow) (`2fb27b4`, `2eca656`)
 
-### Changed
-- **Bump `1.4.0 → 1.5.0`** (menor): migración de host en multijugador — elección única con CAS/epoch, reconexión de supervivientes, ex-host como invitado y corona `[HOST]`
-- **Bump `1.3.0 → 1.4.0`** (menor): F4 completa — interés adaptativo, streaming de nodos hot/cold+LOD y MP compacto
-- **F4a — interés adaptativo**: `radioSim`/`radioVis` dinámicos por dispositivo, clase, FPS y jugadores con histéresis (móvil 3/1, tablet 4/2, PC 5/3; explorador +1); el host mantiene autoridad 3 para acciones de remotos; los monstruos usan `radioVis`; helper puro `interes` con specs y smokes solo/MP
-- **Mundo continuo F3 + coop WebRTC multi-invitado**: costuras/render multi-nodo y cruce caminando, invitado MP continuo, coop manual multi-invitado con QR en 3 partes y UI por rol; bump `1.2.0 → 1.3.0`
-- **Escenario ampliado 60×60 → 80×80**: +78 % de superficie (3.600 → 6.400 celdas) y densidad de enemigos reescalada (40 → 70 base) para que la exploración pese; sin cambios de persistencia ni red (ronda 20261025a)
-- **Bump `1.1.2 → 1.2.0`** (menor): escenario ampliado 80×80 desplegado
-- **Controles uniformes**: se elimina el acordeón inferior y el selector AUTO/TÁCTIL/ACORDEÓN; el dock de acciones se usa en todos los dispositivos (móvil, tablet y PC), visible también en PC, en modo icono (sin texto) y con la misma disposición (`6423eea`, `9a19db1`)
-- **Zoom por defecto 1 → 2** (celda 64px, mitad del slider) y toggle de debug de la tecla `D` a **`F9`** (`939aea2`, `821012a`)
-- Housing: persistencia bajo clave fija `mazerpg.casa.local` (una sola casa por dispositivo) y limpieza de casas legacy por `idLocal`
-- Renderer: dibuja por las dimensiones reales del nodo activo (soporta nodos menores que el mundo, p.ej. la casa contenida)
-- Estandarización de configuración de sprites a formato basado en puntos (`e0c31e7`)
-- Consolidación de configuración de sprites en un único JSON centralizado (`eaf31f4`)
-- Externalización de configuración de sprites y mejora de manejo de errores (`8202c84`)
-- Migración del motor del juego a sistema de sprites basado en metadatos con STRUCTOR (`81773c3`)
-- Documentación del sistema de sprites con instrucciones de despliegue (`a411b4d`)
-- Asignación de sprites a jugadores (`90dcd59`, `38480ef`, `96b3eec`)
-- Ajustes varios de configuración de sprites (`03cadbb`, `d867863`, `b4e8044`)
-- Migración de npm a pnpm y actualización de AGENTS.md (`6be78ee`)
-- Arte del laberinto: autotile, muros con cuerpo y viñeta; sprites de 41 a 0 errores (`54e43e0`)
-- Firebase unificado al proyecto `mazerpg-b2aa4` (`.firebaserc`, `projectId` y service account) (`0a354b4`)
-
-### Fixed
+### Fixed (anteriores)
 - **LA GUARDIA y colisión entre aliados**: el invitado invocado perdía vida al empujar al host (la colisión transfería 1 HP) y podía quedar tras un muro o desincronizado porque el invitado no-host también ejecutaba el teleport en local. Ahora la colisión solo bloquea, la guardia la resuelve únicamente el host (el invitado solo la solicita), los destinos se eligen por BFS sin atravesar muros ni ocupar celdas, se descartan movimientos pendientes y el host sincroniza su posición; regresión en `smoke_costura_mp` (sin daño al empujar, celda transitable, host/guest sincronizados).
 - **Coop WebRTC manual: el invitado no entraba en la partida**: el host mantenía al invitado bajo la clave provisional `GUEST_*` y creaba una segunda entrada con el id real y `dc:null`; `handshake_ack` llamaba a `enviarMapaAlInvitado` sobre esa entrada y no enviaba mapa/objetos. Ahora el handshake migra `GUEST_*` al id real, un alias provisional→real enruta los mensajes del DataChannel, oferta/respuesta llevan token visible (multi-invitado), se puede copiar con un botón y **OPCIONES → INVITAR (WebRTC)** reabre el panel en plena partida; smoke `scripts/smoke_coop_webrtc.mjs` (2 invitados, host con 2 remotos reales y ambos dentro). TURN/reconexión queda en `20261010g`.
 - **El invitado no veía el tiling de la casa en multijugador**: al cruzar el host a su vivienda, el invitado recibía el arte de la casa pero seguía renderizando suelo/muros de mazmorra, y en HTTP ni siquiera recibía el mapa nuevo. Causa doble: (1) el invitado no tiene nodo propio en su `GestorMundo`, así que `Renderer.setAmbiente()` se quedaba en `dungeon`; ahora el host envía `ambiente` en el mensaje `mapa` y el invitado lo aplica; (2) `reenviarEstadoAInvitados()` comprobaba el transporte Firebase y `conmutarSnapshotEnemigos()` exigía `persistenciaMundo`, de modo que en HTTP el cruce de nodo no reenviaba nada; ahora ambos usan el transporte MP activo y el reenvío sin persistencia va tras el cruce. Regresión cubierta en `scripts/smoke_housing_mp.mjs` (host entra/sale de casa → invitado 9×16 con `casa_suelo_*`, vuelta a 60×60 `dungeon`) (`f6b5dd3`)

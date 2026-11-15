@@ -501,6 +501,7 @@ class Artista {
     $('btnFramesLibres').classList.toggle('activo', m === 'libre');
     if (m === 'libre') this.elegirFrame(this.corriente);
     else this.refrescar();
+    this.marcarPaso(m === 'pieza' ? 'gPieza' : 'gHoja');
   }
 
   private async abrirHoja(): Promise<void> {
@@ -893,6 +894,8 @@ class Artista {
     $<HTMLSelectElement>('selGenero').value = this.genero;
     const donde = this.modo === 'hoja' ? 'editando hoja del juego' : this.modo === 'pieza' ? 'modo pieza (fantasma de base, no se exporta)' : 'frames libres';
     $<HTMLDivElement>('status').textContent = `${this.contextoActual()} — ${donde}`;
+    const vacia = document.getElementById('hojaVacia');
+    if (vacia) vacia.style.display = this.hojaCanvas ? 'none' : 'block';
     this.refrescarDibujo();
     this.refrescarListaFrames();
     this.refrescarPanelCapas();
@@ -900,6 +903,13 @@ class Artista {
     if (this.hojaCanvas) this.dibujarVistaHoja();
     if (this.hojaCanvas) this.listarFramesHoja();
     this.guardarDiferido();
+  }
+
+  /** Resalta el grupo del flujo activo en la barra lateral (guía visual del paso). */
+  private marcarPaso(id: string): void {
+    for (const g of document.querySelectorAll<HTMLElement>('#sidebar .grupo')) g.classList.remove('grupoActivo');
+    const objetivo = document.getElementById(id);
+    if (objetivo) objetivo.classList.add('grupoActivo');
   }
 
   private guardarDiferido(): void {
@@ -1001,6 +1011,7 @@ class Artista {
     this.piezas[this.piezaClave] = pieza;
     this.modo = 'pieza';
     this.seleccion = null;
+    this.marcarPaso('gPieza');
     this.refrescar();
     status.textContent = `pieza «${this.piezaClave}» · ${this.piezaFrameKey} — pintando sobre el fantasma`;
   }

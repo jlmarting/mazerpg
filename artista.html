@@ -37,61 +37,24 @@
         #hojaView { image-rendering: pixelated; cursor: move; }
         #ajusteOut { font-size: 11px; color: #0f0; font-family: monospace; margin-top: 6px; min-height: 14px; }
         #mapeoOut { width: 100%; height: 110px; background: #000; color: #0f0; font-family: monospace; font-size: 10px; white-space: pre; overflow: auto; box-sizing: border-box; }
+        #guiaRapida { font-size: 11.5px; color: #9fb3c8; line-height: 1.55; background: #182028; border: 1px solid #24303c; border-radius: 6px; padding: 8px 10px; margin: 0 0 12px; }
+        #guiaRapida b { color: #cfe3ff; }
+        .grupo h2 .num { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: #007bff; color: #fff; font-size: 10px; font-weight: 700; margin-right: 6px; vertical-align: -3px; }
+        .grupo.grupoActivo { outline: 1px solid #007bff; border-radius: 6px; }
+        .grupo.grupoActivo h2 { color: #007bff; }
+        #hojaVacia { text-align: center; color: #5b6673; font-size: 13px; padding: 120px 16px; }
     </style>
 </head>
 <body>
     <div id="sidebar">
         <h1>Artista v0</h1>
-        <div class="grupo">
-            <h2>Herramienta</h2>
-            <div class="fila">
-                <button id="btnLapiz" class="activo">Lápiz</button>
-                <button id="btnBorrador">Borrador</button>
-                <button id="btnCuentagotas">Cuentagotas</button>
-                <button id="btnSeleccion">Selección</button>
-            </div>
-            <div class="fila" style="margin-top:8px">
-                <label class="check"><input type="checkbox" id="chkSimetria"> Simetría</label>
-                <label class="check"><input type="checkbox" id="chkOnion"> Onion skin</label>
-            </div>
-            <div class="fila" style="margin-top:8px">
-                <button id="btnDeshacer">↶ Deshacer</button>
-                <button id="btnRehacer">↷ Rehacer</button>
-                <button id="btnLimpiar" class="danger">Limpiar frame</button>
-            </div>
-        </div>
-        <div class="grupo">
-            <h2>Paleta del proyecto</h2>
-            <div id="paleta"></div>
-            <div class="fila" style="margin-top:8px" id="filaClases"></div>
-        </div>
-        <div class="grupo">
-            <h2>Frames</h2>
-            <div class="fila">
-                <select id="selEstado"></select>
-                <button id="btnAddFrame">+ Añadir</button>
-            </div>
-            <div class="fila" style="margin-top:8px">
-                <button id="btnDuplicar">Duplicar</button>
-                <button id="btnEliminar" class="danger">Eliminar</button>
-            </div>
-            <div id="listaFrames" class="fila" style="margin-top:10px"></div>
-        </div>
-        <div class="grupo">
-            <h2>Capas del frame</h2>
-            <div id="listaCapas"></div>
-            <div class="fila" style="margin-top:6px">
-                <button id="btnCapaNueva">+ Capa</button>
-                <button id="btnSubirCapa">↑</button>
-                <button id="btnBajarCapa">↓</button>
-                <button id="btnAplanar">Aplanar</button>
-            </div>
-            <div class="fila" style="margin-top:6px">
-                <button id="btnSeleccionACapa">Selección → capa nueva</button>
-            </div>
-        </div>
-        <div class="grupo">
-            <h2>Hoja del juego (sprites.json)</h2>
+        <p id="guiaRapida">
+            <b>Pieza en 3 pasos:</b> ① abre una hoja y elige un frame (fantasma) ·
+            ② «Pintar sobre el frame abierto» y dibuja encima ·
+            ③ «Exportar piezas v2». Lo pintado se guarda solo.
+        </p>
+        <div class="grupo" id="gHoja">
+            <h2><span class="num">1</span> Hoja del juego (elige la base)</h2>
             <div class="fila">
                 <select id="selHoja"><option value="players">players.png (m)</option><option value="players_f">players_f.png (f)</option></select>
                 <button id="btnAbrirHoja">Abrir</button>
@@ -106,8 +69,8 @@
                 <button id="btnExportarHojaEditada">Exportar hoja editada</button>
             </div>
         </div>
-        <div class="grupo">
-            <h2>Modo pieza (pieces_v2 · T3)</h2>
+        <div class="grupo" id="gPieza">
+            <h2><span class="num">2</span> Pieza (pieces_v2)</h2>
             <div class="fila">
                 <input type="text" id="inpPiezaClave" value="pieza-nueva" maxlength="40" title="clave de la variante">
                 <select id="selPiezaRanura">
@@ -128,8 +91,53 @@
             </div>
             <div id="piezaOut" style="font-size:11px;color:#0f0;font-family:monospace;min-height:14px;margin-top:4px"></div>
         </div>
-        <div class="grupo">
-            <h2>Import / export</h2>
+        <div class="grupo" id="gDibujo">
+            <h2><span class="num">3</span> Pintar (herramienta y paleta)</h2>
+            <div class="fila">
+                <button id="btnLapiz" class="activo">Lápiz</button>
+                <button id="btnBorrador">Borrador</button>
+                <button id="btnCuentagotas">Cuentagotas</button>
+                <button id="btnSeleccion">Selección</button>
+            </div>
+            <div class="fila" style="margin-top:8px">
+                <label class="check"><input type="checkbox" id="chkSimetria"> Simetría</label>
+                <label class="check"><input type="checkbox" id="chkOnion"> Onion skin</label>
+            </div>
+            <div id="paleta" style="margin-top:10px"></div>
+            <div class="fila" style="margin-top:10px" id="filaClases"></div>
+            <div class="fila" style="margin-top:8px">
+                <button id="btnDeshacer">↶ Deshacer</button>
+                <button id="btnRehacer">↷ Rehacer</button>
+                <button id="btnLimpiar" class="danger">Limpiar frame</button>
+            </div>
+        </div>
+        <div class="grupo" id="gLibres">
+            <h2>Frames libres (borradores)</h2>
+            <div class="fila">
+                <select id="selEstado"></select>
+                <button id="btnAddFrame">+ Añadir</button>
+            </div>
+            <div class="fila" style="margin-top:8px">
+                <button id="btnDuplicar">Duplicar</button>
+                <button id="btnEliminar" class="danger">Eliminar</button>
+            </div>
+            <div id="listaFrames" class="fila" style="margin-top:10px"></div>
+        </div>
+        <div class="grupo" id="gCapas">
+            <h2>Capas del frame</h2>
+            <div id="listaCapas"></div>
+            <div class="fila" style="margin-top:6px">
+                <button id="btnCapaNueva">+ Capa</button>
+                <button id="btnSubirCapa">↑</button>
+                <button id="btnBajarCapa">↓</button>
+                <button id="btnAplanar">Aplanar</button>
+            </div>
+            <div class="fila" style="margin-top:6px">
+                <button id="btnSeleccionACapa">Selección → capa nueva</button>
+            </div>
+        </div>
+        <div class="grupo" id="gExport">
+            <h2>Import / export (avanzado)</h2>
             <div class="fila">
                 <input type="file" id="fileImport" accept="image/png">
             </div>
@@ -156,6 +164,7 @@
         </div>
         <div id="splitMain" class="split"></div>
         <div id="hojaZone">
+            <div id="hojaVacia">Abre una hoja del juego en el paso 1 (izquierda) para verla aquí y ajustar los rects.</div>
             <div class="grupo">
                 <h2>Ajuste de rects (afecta al config)</h2>
                 <div class="fila">

@@ -484,3 +484,201 @@ export function bboxDeHoja(mapeo: unknown, categoria: string): { ancho: number; 
   }
   return { ancho, alto };
 }
+
+/* ============================================================
+ * T3 — piezas v2 (plan-02): atlas `pieces_v2` con anclas
+ * implícitas (0,0,32,32) y contrato `piezas_v2.json` version 2.
+ * ============================================================ */
+
+/** Ranuras válidas de pieza (contrato con `avatarTintes.RanuraPieza`). */
+export const RANURAS_PIEZA: readonly string[] = ['pelo', 'torso', 'piernas', 'casco'];
+
+/** Un frame pintado de una pieza: frameKey (`clase_genero_estado_idx`) + píxeles 32×32 RGBA. */
+export interface FramePiezaEntrada {
+  frameKey: string;
+  datos: Uint8ClampedArray | number[];
+}
+
+/** Entrada del planificador: clave de variante → definición. */
+export interface VariantePiezaEntrada {
+  ranura: string;
+  generos: string[];
+  frames: FramePiezaEntrada[];
+}
+
+export type PiezasEntrada = Record<string, VariantePiezaEntrada>;
+
+export interface RectPieza {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Variante v2: sin anclas por frame — el ancla es implícita (0,0,32,32) por frameKey. */
+export interface VariantePiezaV2 {
+  ranura: string;
+  generos: string[];
+  tipo: 'overlay';
+  frames: string[];
+}
+
+/** Documento `piezas_v2.json`: versión 2, variantes y rects derivados del atlas. */
+export interface PiezasV2Doc {
+  version: 2;
+  atlas: string;
+  variantes: Record<string, VariantePiezaV2>;
+  rects: Record<string, RectPieza>;
+}
+
+/** Fila del atlas: una celda 32×32 con su variante, frameKey y píxeles. */
+export interface FilaAtlasPiezas {
+  clave: string;
+  frameKey: string;
+  rect: RectPieza;
+  datos: Uint8ClampedArray | number[];
+}
+
+function frameTieneArte(datos: Uint8ClampedArray | number[]): boolean {
+  for (let i = 3; i < datos.length; i += 4) {
+    if (datos[i] !== 0) return true;
+  }
+  return false;
+}
+
+/**
+ * Planifica el atlas de piezas v2: una celda 32×32 por (variante × frameKey con
+ * arte). Dedupe de pares repetidos, omisión de frames vacíos y rects derivados
+ * de la posición (anclas implícitas: el ancla SIEMPRE es (0,0,32,32)).
+ * Una variante que se queda sin frames con arte lanza: no se exporta humo.
+ */
+export function planificarAtlasPiezas(
+  entrada: PiezasEntrada,
+  columnas = 16,
+  atlas = 'pieces_v2',
+): { filas: FilaAtlasPiezas[]; doc: PiezasV2Doc; dimensiones: { w: number; h: number } } {
+  const filas: FilaAtlasPiezas[] = [];
+  const variantes: Record<string, VariantePiezaV2> = {};
+  const rects: Record<string, RectPieza> = {};
+  const vistos = new Set<string>();
+
+  for (const [clave, variante] of Object.entries(entrada)) {
+    const frames: string[] = [];
+    for (const frame of variante.frames) {
+      if (!frame.frameKey) continue;
+      const id = `${clave}|${frame.frameKey}`;
+      if (vistos.has(id)) continue;
+      if (!frameTieneArte(frame.datos)) continue;
+      vistos.add(id);
+      const i = filas.length;
+      const rect: RectPieza = {
+        x: (i % columnas) * ANCHO_FRAME,
+        y: Math.floor(i / columnas) * ALTO_FRAME,
+        w: ANCHO_FRAME,
+        h: ALTO_FRAME,
+      };
+      filas.push({ clave, frameKey: frame.frameKey, rect, datos: frame.datos });
+      frames.push(frame.frameKey);
+      rects[id] = rect;
+    }
+    if (frames.length === 0) {
+      throw new Error(`planificarAtlasPiezas: la variante «${clave}» no tiene frames con arte`);
+    }
+    variantes[clave] = { ranura: variante.ranura, generos: variante.generos, tipo: 'overlay', frames };
+  }
+
+  const filasAtlas = Math.max(1, Math.ceil(Math.max(filas.length, 1) / columnas));
+  return {
+    filas,
+    doc: { version: 2, atlas, variantes, rects },
+    dimensiones: { w: columnas * ANCHO_FRAME, h: filasAtlas * ALTO_FRAME },
+  };
+}
+
+/** Contexto de validación: frameKeys existentes en `sprites.json` y tonos muestreados. */
+export interface ContextoContratoPiezas {
+  frameKeys?: Iterable<string>;
+  /** Tonos usados por frame (`clave|frameKey` o frameKey) → debe pertenecer a la paleta de proyecto. */
+  tonos?: Record<string, string[]>;
+}
+
+/**
+ * Valida el contrato de `piezas_v2.json` contra el atlas y el mapeo del juego.
+ * Devuelve la lista de errores (vacía = válido). Nada de excepciones: quien
+ * llama decide si un error bloquea el export o solo avisa.
+ */
+export function validarContratoPiezas(
+  doc: PiezasV2Doc,
+  dimensiones: { w: number; h: number },
+  contexto: ContextoContratoPiezas = {},
+): string[] {
+  const errores: string[] = [];
+  if (!doc || (doc as { version?: number }).version !== 2) {
+    errores.push('el documento no es piezas v2 (version ≠ 2)');
+    return errores;
+  }
+  if (!doc.atlas) errores.push('falta el nombre del atlas');
+
+  const conocidos = contexto.frameKeys ? new Set(contexto.frameKeys) : null;
+  const rectIds = new Set<string>();
+
+  for (const [id, rect] of Object.entries(doc.rects ?? {})) {
+    rectIds.add(id);
+    const sep = id.indexOf('|');
+    const clave = sep >= 0 ? id.slice(0, sep) : '';
+    const frameKey = sep >= 0 ? id.slice(sep + 1) : '';
+    const variante = doc.variantes?.[clave];
+    if (!variante) {
+      errores.push(`rect «${id}» sin variante`);
+      continue;
+    }
+    if (!variante.frames?.includes(frameKey)) errores.push(`rect «${id}» con frameKey que la variante no lista`);
+    if (conocidos && !conocidos.has(frameKey)) errores.push(`frameKey desconocido en sprites.json: «${frameKey}»`);
+    if (rect.w !== ANCHO_FRAME || rect.h !== ALTO_FRAME) errores.push(`rect «${id}» no es ${ANCHO_FRAME}×${ALTO_FRAME} (anclas implícitas)`);
+    if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > dimensiones.w || rect.y + rect.h > dimensiones.h) {
+      errores.push(`rect «${id}» fuera del atlas`);
+    }
+    const tonos = contexto.tonos?.[id] ?? contexto.tonos?.[frameKey];
+    if (tonos) {
+      for (const hex of tonos) {
+        if (!perteneceAPaleta(hex)) errores.push(`tono fuera de paleta en «${id}»: ${hex}`);
+      }
+    }
+  }
+
+  for (const [clave, variante] of Object.entries(doc.variantes ?? {})) {
+    if (!RANURAS_PIEZA.includes(variante.ranura)) errores.push(`variante «${clave}» con ranura inválida: ${variante.ranura}`);
+    if (variante.tipo !== 'overlay') errores.push(`variante «${clave}» no es overlay`);
+    if (!Array.isArray(variante.generos) || variante.generos.length === 0) errores.push(`variante «${clave}» sin géneros`);
+    if (!Array.isArray(variante.frames) || variante.frames.length === 0) errores.push(`variante «${clave}» sin frames`);
+    for (const frameKey of variante.frames ?? []) {
+      if (!rectIds.has(`${clave}|${frameKey}`)) errores.push(`frame «${clave}|${frameKey}» sin rect en el atlas`);
+    }
+  }
+
+  return errores;
+}
+
+/**
+ * FrameKeys que el juego conoce (`clase_genero_estado_idx`), de las categorías
+ * `jugadores` (m) y `jugadoras` (f) del mapeo. Es el universo válido para las
+ * piezas: una pieza solo puede aportar arte para frames que existen.
+ */
+export function frameKeysConocidos(mapeo: unknown): string[] {
+  const claves = new Set<string>();
+  const pares: Array<['jugadores' | 'jugadoras', 'm' | 'f']> = [
+    ['jugadores', 'm'],
+    ['jugadoras', 'f'],
+  ];
+  for (const [categoria, genero] of pares) {
+    const porCategoria = mapeo as Record<string, Record<string, unknown>>;
+    const clases = porCategoria?.[categoria];
+    if (typeof clases !== 'object' || clases === null) continue;
+    for (const clase of Object.keys(clases)) {
+      for (const frame of framesDeClase(mapeo, categoria, clase)) {
+        claves.add(`${clase}_${genero}_${frame.estado}_${frame.indice}`);
+      }
+    }
+  }
+  return [...claves].sort();
+}

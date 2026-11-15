@@ -23,7 +23,7 @@
         button:hover { background: #555; }
         button.activo { background: #007bff; }
         button.danger { background: #7a1f1f; }
-        select, input[type="file"] { max-width: 220px; padding: 6px; background: #2d2d2d; border: 1px solid #444; color: #fff; box-sizing: border-box; border-radius: 4px; font-size: 12px; }
+        select, input[type="file"], input[type="text"] { max-width: 220px; padding: 6px; background: #2d2d2d; border: 1px solid #444; color: #fff; box-sizing: border-box; border-radius: 4px; font-size: 12px; }
         label.check { display: flex; gap: 6px; align-items: center; font-size: 13px; cursor: pointer; }
         #paleta { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; max-width: 280px; }
         .swatch { width: 30px; height: 30px; border-radius: 4px; border: 2px solid #333; cursor: pointer; }
@@ -105,6 +105,28 @@
                 <button id="btnCargarEnLibres">Copiar frame a libres</button>
                 <button id="btnExportarHojaEditada">Exportar hoja editada</button>
             </div>
+        </div>
+        <div class="grupo">
+            <h2>Modo pieza (pieces_v2 · T3)</h2>
+            <div class="fila">
+                <input type="text" id="inpPiezaClave" value="pieza-nueva" maxlength="40" title="clave de la variante">
+                <select id="selPiezaRanura">
+                    <option value="pelo">pelo</option>
+                    <option value="torso">torso</option>
+                    <option value="piernas">piernas</option>
+                    <option value="casco">casco</option>
+                </select>
+                <select id="selPiezaGenero"><option value="m">m</option><option value="f">f</option></select>
+            </div>
+            <div class="fila" style="margin-top:8px">
+                <button id="btnModoPieza">Pintar sobre el frame abierto</button>
+                <button id="btnPiezaQuitar" class="danger">Quitar frame</button>
+            </div>
+            <div id="listaPiezasFrames" class="fila" style="margin-top:8px"></div>
+            <div class="fila" style="margin-top:8px">
+                <button id="btnExportarPiezas">⬇ Exportar piezas v2</button>
+            </div>
+            <div id="piezaOut" style="font-size:11px;color:#0f0;font-family:monospace;min-height:14px;margin-top:4px"></div>
         </div>
         <div class="grupo">
             <h2>Import / export</h2>

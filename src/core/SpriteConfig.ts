@@ -6,6 +6,7 @@
 
 import SpriteConfigJSON from '../config/sprites.json';
 import PiezasJSON from '../config/piezas.json';
+import PiezasV2JSON from '../config/piezas_v2.json';
 
 export interface ISpriteSheetConfig {
     recursos: { [key: string]: string };
@@ -97,6 +98,7 @@ export function inicializarSpritesheets(sm: any) {
     procesarMapping(c.mapeo.jugadores, 'player');
     procesarMapping((c.mapeo as any).jugadoras, 'player_f');
     registrarPiezas(sm);
+    registrarPiezasV2(sm, c.recursos);
     procesarMapping(c.mapeo.npcs, 'npc');
     procesarMapping(c.mapeo.escenario_estatico, 'static');
     procesarMapping(c.mapeo.escenario_dinamico, 'dynamic');
@@ -117,5 +119,21 @@ export function registrarPiezas(sm: any) {
     for (const [clave, r] of Object.entries(rects) as any) {
         const [variante, frameKey] = (clave as string).split('|');
         sm.definirSprite(`pieza_${variante}_${frameKey}`, 'pieces', r.x, r.y, r.w, r.h);
+    }
+}
+
+/**
+ * T3 — registra las piezas v2 (`piezas_v2.json`, atlas `pieces_v2`) SOLO si el
+ * atlas está integrado en `recursos` de sprites.json. Si no lo está, no
+ * registra nada y el juego sigue con el atlas v1 (fallback sin tocar).
+ */
+export function registrarPiezasV2(sm: any, recursos: Record<string, string> | undefined) {
+    const doc = PiezasV2JSON as any;
+    const atlas = doc?.atlas ?? 'pieces_v2';
+    if (!recursos || !recursos[atlas]) return;
+    const rects = doc?.rects ?? {};
+    for (const [clave, r] of Object.entries(rects) as any) {
+        const [variante, frameKey] = (clave as string).split('|');
+        sm.definirSprite(`pieza_${variante}_${frameKey}`, atlas, r.x, r.y, r.w, r.h);
     }
 }

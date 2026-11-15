@@ -1,16 +1,17 @@
-import { Lienzo, paletaProyecto, planificarHoja, fragmentoMapeo, framesDeClase, ajustarPunto, bboxDeHoja, ESTADOS_CANONICOS, type IdFrame, type FrameHoja } from './artistaNucleo';
+import { Lienzo, paletaProyecto, planificarHoja, fragmentoMapeo, framesDeClase, ajustarPunto, bboxDeHoja, ESTADOS_CANONICOS, planificarAtlasPiezas, validarContratoPiezas, frameKeysConocidos, type IdFrame, type FrameHoja, type PiezasEntrada } from './artistaNucleo';
 import { SpriteConfig } from '../core/SpriteConfig';
 
 /**
  * Artista — editor pixelart (ronda 20261016a): pintar frames 32×32 con capas
  * (selección → capa nueva / traslado arrastrando, composición por orden), abrir
  * hojas del juego con su mapeo (`players.png` + sprites.json), ajustar rects
- * (sangrado) y exportar PNG + fragmentos de config. Shell DOM fino sobre el
- * núcleo puro `artistaNucleo` (patrón Structor).
+ * (sangrado) y exportar PNG + fragmentos de config. T3: modo pieza sobre el
+ * fantasma del frame base, con atlas `pieces_v2` + contrato `piezas_v2.json`.
+ * Shell DOM fino sobre el núcleo puro `artistaNucleo` (patrón Structor).
  */
 
 type Herramienta = 'lapiz' | 'borrador' | 'cuentagotas' | 'seleccion';
-type Modo = 'libre' | 'hoja';
+type Modo = 'libre' | 'hoja' | 'pieza';
 type MapeoSprite = typeof SpriteConfig.mapeo;
 
 interface CapaGuardada {
@@ -31,12 +32,25 @@ interface EdicionHoja {
   datos: number[];
 }
 
+/** Un frame capturado de una pieza (T3): frameKey `clase_genero_estado_idx` + píxeles. */
+interface FramePiezaGuardado {
+  frameKey: string;
+  datos: number[];
+}
+
+interface PiezaGuardada {
+  ranura: string;
+  generos: string[];
+  frames: FramePiezaGuardado[];
+}
+
 interface Sesion {
   frames: FrameGuardado[];
   corriente: number;
   clase: string;
   genero: string;
   hojaEdiciones: EdicionHoja[];
+  piezas?: Record<string, PiezaGuardada>;
 }
 
 const CLAVE_ALMACEN = 'mazerpg.artista.v0';
@@ -62,6 +76,16 @@ function canvasDeDatos(datos: Uint8ClampedArray, ancho = 32, alto = 32): HTMLCan
   return c;
 }
 
+/** Tonos únicos usados por un frame (hex `#rrggbb`, ignora transparentes). */
+function tonosDeDatos(datos: Uint8ClampedArray | number[]): string[] {
+  const vistos = new Set<string>();
+  for (let i = 0; i < datos.length; i += 4) {
+    if (datos[i + 3] === 0) continue;
+    vistos.add('#' + [datos[i], datos[i + 1], datos[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join(''));
+  }
+  return [...vistos];
+}
+
 class Artista {
   private readonly lienzo = new Lienzo();
   private frames: (IdFrame & { activa: number; capas: CapaGuardada[] })[] = [];
@@ -85,6 +109,12 @@ class Artista {
   private seleccion: { x: number; y: number; w: number; h: number } | null = null;
   private marqueo: { x0: number; y0: number; x1: number; y1: number } | null = null;
   private agarrado: { x0: number; y0: number } | null = null;
+
+  /** T3 — modo pieza: piezas capturadas, clave en edición y fantasma del frame base. */
+  private piezas: Record<string, PiezaGuardada> = {};
+  private piezaClave = 'pieza-nueva';
+  private piezaFrameKey = '';
+  private fantasmaPieza: Uint8ClampedArray | null = null;
 
   /** Copia editable del mapeo real: los ajustes de rects se escriben aquí y se descargan. */
   private mapeoAjustado: MapeoSprite = structuredClone(SpriteConfig.mapeo);
@@ -125,6 +155,7 @@ class Artista {
         this.clase = s.clase ?? this.clase;
         this.genero = s.genero ?? this.genero;
         for (const ed of s.hojaEdiciones ?? []) this.modificados.set(ed.clave, new Uint8ClampedArray(ed.datos));
+        this.piezas = s.piezas ?? {};
       }
     } catch (e) {
       console.warn('Artista: sesión guardada ilegible, arranco vacío', e);
@@ -220,6 +251,15 @@ class Artista {
     $('btnFramesLibres').addEventListener('click', () => this.setModo('libre'));
     $('btnExportarHojaEditada').addEventListener('click', () => this.exportarHojaEditada());
     $('btnCargarEnLibres').addEventListener('click', () => this.copiarAFrameLibre());
+
+    // T3 — modo pieza
+    $('btnModoPieza').addEventListener('click', () => this.entrarModoPieza());
+    $('btnPiezaQuitar').addEventListener('click', () => this.quitarFramePieza());
+    $('btnExportarPiezas').addEventListener('click', () => this.exportarPiezas());
+    $<HTMLInputElement>('inpPiezaClave').addEventListener('change', (e) => {
+      this.piezaClave = (e.target as HTMLInputElement).value.trim() || 'pieza-nueva';
+      this.refrescarListaPiezas();
+    });
     $<HTMLSelectElement>('selZoomHoja').addEventListener('change', (e) => { this.zoomHoja = Number((e.target as HTMLSelectElement).value); this.dibujarVistaHoja(); });
     $('btnDescargarConfig').addEventListener('click', () => this.descargarConfig());
     this.hojaView.addEventListener('pointerdown', (e) => this.hojaPointer(e, 'down'));
@@ -425,6 +465,7 @@ class Artista {
   }
 
   private contextoActual(): string {
+    if (this.modo === 'pieza') return `pieza «${this.piezaClave}» · ${this.piezaFrameKey}`;
     if (this.modo === 'hoja' && this.hojaFrameActual >= 0) {
       const f = this.hojaFrames[this.hojaFrameActual];
       if (f) return `${this.hojaClase}:${f.estado}_${f.indice}`;
@@ -433,8 +474,17 @@ class Artista {
     return f ? `${this.clase}:${f.estado}_${f.indice} (libre)` : 'libre';
   }
 
-  /** Persiste el lienzo en el destino del modo actual (frame libre o edición de hoja). */
+  /** Persiste el lienzo en el destino del modo actual (frame libre, edición de hoja o pieza). */
   private volcar(): void {
+    if (this.modo === 'pieza' && this.piezaClave && this.piezaFrameKey) {
+      const pieza = this.piezas[this.piezaClave] ?? { ranura: 'pelo', generos: ['m'], frames: [] };
+      const existente = pieza.frames.find((f) => f.frameKey === this.piezaFrameKey);
+      const datos = Array.from(this.lienzo.clonar());
+      if (existente) existente.datos = datos;
+      else pieza.frames.push({ frameKey: this.piezaFrameKey, datos });
+      this.piezas[this.piezaClave] = pieza;
+      return;
+    }
     if (this.modo === 'hoja' && this.hojaFrameActual >= 0) {
       const f = this.hojaFrames[this.hojaFrameActual];
       this.modificados.set(`${this.hojaClase}@${f.estado}_${f.indice}`, this.lienzo.clonar());
@@ -597,6 +647,16 @@ class Artista {
         ctx.globalAlpha = 1;
       }
     }
+
+    // T3 — fantasma del frame base bajo la pieza (referencia de alineación, no se exporta)
+    if (this.modo === 'pieza' && this.fantasmaPieza) {
+      octx.putImageData(new ImageData(new Uint8ClampedArray(this.fantasmaPieza), 32, 32), 0, 0);
+      ctx.globalAlpha = 0.35;
+      ctx.drawImage(off, 0, 0, this.canvas.width, this.canvas.height);
+      ctx.globalAlpha = 1;
+      octx.clearRect(0, 0, 32, 32);
+    }
+
     octx.clearRect(0, 0, 32, 32);
     octx.putImageData(new ImageData(new Uint8ClampedArray(this.lienzo.clonar()), 32, 32), 0, 0);
     ctx.imageSmoothingEnabled = false;
@@ -831,10 +891,12 @@ class Artista {
 
   private refrescar(): void {
     $<HTMLSelectElement>('selGenero').value = this.genero;
-    $<HTMLDivElement>('status').textContent = `${this.contextoActual()} — ${this.modo === 'hoja' ? 'editando hoja del juego' : 'frames libres'}`;
+    const donde = this.modo === 'hoja' ? 'editando hoja del juego' : this.modo === 'pieza' ? 'modo pieza (fantasma de base, no se exporta)' : 'frames libres';
+    $<HTMLDivElement>('status').textContent = `${this.contextoActual()} — ${donde}`;
     this.refrescarDibujo();
     this.refrescarListaFrames();
     this.refrescarPanelCapas();
+    this.refrescarListaPiezas();
     if (this.hojaCanvas) this.dibujarVistaHoja();
     if (this.hojaCanvas) this.listarFramesHoja();
     this.guardarDiferido();
@@ -850,6 +912,7 @@ class Artista {
           clase: this.clase,
           genero: this.genero,
           hojaEdiciones: [...this.modificados.entries()].map(([clave, datos]) => ({ clave, datos: Array.from(datos) })),
+          piezas: this.piezas,
         };
         localStorage.setItem(CLAVE_ALMACEN, JSON.stringify(s));
       } catch (e) {
@@ -904,6 +967,159 @@ class Artista {
       octx.drawImage(canvasDeDatos(editado, f.rect.w, f.rect.h), f.rect.x, f.rect.y);
     }
     off.toBlob((b) => { if (b) descargar(b, `${this.hojaNombre}_editada.png`); });
+  }
+
+  /* ================= T3 — modo pieza ================= */
+
+  /** Entra en modo pieza sobre el frame de hoja abierto: fantasma = píxeles del frame base. */
+  private entrarModoPieza(): void {
+    const status = $<HTMLDivElement>('status');
+    if (this.hojaFrameActual < 0 || !this.hojaCanvas) {
+      status.textContent = 'abre una hoja del juego y elige un frame como base de la pieza';
+      return;
+    }
+    const f = this.hojaFrames[this.hojaFrameActual];
+    if (!f) return;
+    const genero = this.hojaCategoria === 'jugadoras' ? 'f' : 'm';
+    this.piezaClave = $<HTMLInputElement>('inpPiezaClave').value.trim() || 'pieza-nueva';
+    this.piezaFrameKey = `${this.hojaClase}_${genero}_${f.estado}_${f.indice}`;
+
+    const pieza: PiezaGuardada = this.piezas[this.piezaClave] ?? { ranura: 'pelo', generos: ['m'], frames: [] };
+    pieza.ranura = $<HTMLSelectElement>('selPiezaRanura').value;
+    const generoPieza = $<HTMLSelectElement>('selPiezaGenero').value;
+    pieza.generos = generoPieza === 'ambos' ? ['m', 'f'] : [generoPieza];
+
+    const clave = `${this.hojaClase}@${f.estado}_${f.indice}`;
+    const editado = this.modificados.get(clave);
+    const hoctx = this.hojaCanvas.getContext('2d');
+    this.fantasmaPieza = editado
+      ? new Uint8ClampedArray(editado)
+      : (hoctx ? new Uint8ClampedArray(hoctx.getImageData(f.rect.x, f.rect.y, f.rect.w, f.rect.h).data) : null);
+
+    const existente = pieza.frames.find((x) => x.frameKey === this.piezaFrameKey);
+    this.lienzo.cargar(existente ? new Uint8ClampedArray(existente.datos) : new Uint8ClampedArray(32 * 32 * 4));
+    this.piezas[this.piezaClave] = pieza;
+    this.modo = 'pieza';
+    this.seleccion = null;
+    this.refrescar();
+    status.textContent = `pieza «${this.piezaClave}» · ${this.piezaFrameKey} — pintando sobre el fantasma`;
+  }
+
+  /** Quita el frame en edición de la pieza actual (el fantasma se conserva como referencia). */
+  private quitarFramePieza(): void {
+    const status = $<HTMLDivElement>('status');
+    const pieza = this.piezas[this.piezaClave];
+    if (this.modo !== 'pieza' || !pieza) {
+      status.textContent = 'no hay pieza en edición: «Pintar sobre el frame abierto» primero';
+      return;
+    }
+    pieza.frames = pieza.frames.filter((f) => f.frameKey !== this.piezaFrameKey);
+    this.lienzo.cargar(new Uint8ClampedArray(32 * 32 * 4));
+    this.refrescar();
+    status.textContent = `frame ${this.piezaFrameKey} quitado de «${this.piezaClave}»`;
+  }
+
+  /** Miniaturas de los frames capturados de la pieza en edición. */
+  private refrescarListaPiezas(): void {
+    const cont = $<HTMLDivElement>('listaPiezasFrames');
+    if (!cont) return;
+    cont.innerHTML = '';
+    const pieza = this.piezas[this.piezaClave];
+    if (!pieza) return;
+    for (const f of pieza.frames) {
+      const mini = document.createElement('canvas');
+      mini.className = 'mini';
+      mini.width = 32;
+      mini.height = 32;
+      mini.title = f.frameKey;
+      if (this.modo === 'pieza' && f.frameKey === this.piezaFrameKey) mini.classList.add('activo');
+      const ctx = mini.getContext('2d');
+      if (ctx) ctx.drawImage(canvasDeDatos(new Uint8ClampedArray(f.datos), 32, 32), 0, 0);
+      mini.addEventListener('click', () => this.saltarAFramePieza(f.frameKey));
+      cont.appendChild(mini);
+    }
+  }
+
+  /** Salta a editar un frame capturado (misma hoja y clase; si no, avisa). */
+  private saltarAFramePieza(frameKey: string): void {
+    const partes = frameKey.split('_');
+    if (partes.length < 4) return;
+    const clase = partes[0];
+    const estado = partes[2];
+    const indice = Number(partes[3]);
+    if (clase !== this.hojaClase) {
+      $<HTMLDivElement>('status').textContent = `abre la clase ${clase} en la hoja para editar ${frameKey}`;
+      return;
+    }
+    const idx = this.hojaFrames.findIndex((f) => f.estado === estado && f.indice === indice);
+    if (idx < 0) {
+      $<HTMLDivElement>('status').textContent = `frame ${frameKey} no está en la hoja abierta`;
+      return;
+    }
+    this.elegirFrameHoja(idx);
+    this.entrarModoPieza();
+  }
+
+  /** Exporta atlas `pieces_v2.png` + `piezas_v2.json` (contrato validado antes de descargar). */
+  private exportarPiezas(): void {
+    const out = $<HTMLDivElement>('piezaOut');
+    const conFrames = Object.entries(this.piezas).filter(([, p]) => p.frames.length > 0);
+    if (conFrames.length === 0) {
+      out.style.color = '#ff6b6b';
+      out.textContent = 'nada que exportar: captura frames en modo pieza primero';
+      return;
+    }
+    const entrada: PiezasEntrada = {};
+    for (const [clave, pieza] of conFrames) {
+      entrada[clave] = {
+        ranura: pieza.ranura,
+        generos: pieza.generos,
+        frames: pieza.frames.map((f) => ({ frameKey: f.frameKey, datos: f.datos })),
+      };
+    }
+
+    let plan: ReturnType<typeof planificarAtlasPiezas>;
+    try {
+      plan = planificarAtlasPiezas(entrada);
+    } catch (e) {
+      out.style.color = '#ff6b6b';
+      out.textContent = `✘ ${(e as Error).message}`;
+      return;
+    }
+
+    const off = document.createElement('canvas');
+    off.width = plan.dimensiones.w;
+    off.height = plan.dimensiones.h;
+    const octx = off.getContext('2d');
+    if (!octx) return;
+    const tonos: Record<string, string[]> = {};
+    for (const fila of plan.filas) {
+      octx.drawImage(canvasDeDatos(new Uint8ClampedArray(fila.datos), 32, 32), fila.rect.x, fila.rect.y);
+      tonos[`${fila.clave}|${fila.frameKey}`] = tonosDeDatos(fila.datos);
+    }
+
+    const errores = validarContratoPiezas(plan.doc, plan.dimensiones, {
+      frameKeys: frameKeysConocidos(this.mapeoAjustado),
+      tonos,
+    });
+    // Gancho de inspección (smoke y depuración): lo último que intentó exportar el editor.
+    (window as unknown as { __piezasV2Ultimo?: unknown }).__piezasV2Ultimo = {
+      doc: plan.doc,
+      errores,
+      filas: plan.filas.length,
+      dimensiones: plan.dimensiones,
+    };
+
+    if (errores.length > 0) {
+      out.style.color = '#ff6b6b';
+      out.textContent = `✘ contrato inválido (${errores.length}): ${errores[0]}`;
+      return;
+    }
+
+    off.toBlob((b) => { if (b) descargar(b, 'pieces_v2.png'); });
+    descargar(new Blob([JSON.stringify(plan.doc, null, 1)], { type: 'application/json' }), 'piezas_v2.json');
+    out.style.color = '#0f0';
+    out.textContent = `✓ ${plan.filas.length} frames · ${Object.keys(plan.doc.variantes).length} variantes · atlas ${plan.dimensiones.w}×${plan.dimensiones.h} — piezas_v2.png + piezas_v2.json`;
   }
 
   private importar(file: File | null): void {

@@ -1,5 +1,6 @@
 import { PALETAS, APARIENCIA_DEFECTO } from '../config/apariencia';
 import PiezasJSON from '../config/piezas.json';
+import PiezasV2JSON from '../config/piezas_v2.json';
 
 export type ZonaAvatar = 'piel' | 'pelo' | 'torso' | 'piernas';
 export type RanuraPieza = 'pelo' | 'torso' | 'piernas' | 'casco';
@@ -23,7 +24,35 @@ export interface TablaPiezas {
   variantes: Record<string, VariantePieza>;
 }
 
-const TABLA_PIEZAS = PiezasJSON as unknown as TablaPiezas;
+/** Documento v2 generado por el editor (T3): anclas implícitas por frameKey listado. */
+export interface PiezasV2 {
+  version?: number;
+  atlas?: string;
+  variantes?: Record<string, { ranura: string; generos: string[]; tipo: string; frames?: string[] }>;
+  rects?: Record<string, { x: number; y: number; w: number; h: number }>;
+}
+
+/**
+ * Combina la tabla v1 (`piezas.json`) con la v2 (`piezas_v2.json`): las
+ * variantes v2 ganan por clave y sus anclas son implícitas (0,0,32,32) por
+ * cada frameKey listado. Con un v2 vacío la tabla queda intacta (fallback).
+ */
+export function combinarTablas(v1: TablaPiezas, v2: PiezasV2): TablaPiezas {
+  const variantes: Record<string, VariantePieza> = { ...v1.variantes };
+  for (const [clave, meta] of Object.entries(v2.variantes ?? {})) {
+    const anclas: Record<string, { dx: number; dy: number; w: number; h: number }> = {};
+    for (const frameKey of meta.frames ?? []) {
+      anclas[frameKey] = { dx: 0, dy: 0, w: 32, h: 32 };
+    }
+    variantes[clave] = { ranura: meta.ranura, generos: meta.generos, tipo: meta.tipo, anclas };
+  }
+  return { variantes };
+}
+
+const TABLA_PIEZAS = combinarTablas(
+  PiezasJSON as unknown as TablaPiezas,
+  PiezasV2JSON as unknown as PiezasV2,
+);
 
 /** Tabla real de piezas (para el compositor y la UI; los tests inyectan la suya). */
 export { TABLA_PIEZAS };

@@ -10,6 +10,7 @@
  *   - pintado de cero (pointerdown sobre el lienzo deja pixel no transparente)
  *   - abrir hoja del juego (players.png + sprites.json) y editar un frame real
  *   - export hoja editada disponible (botón presente) y status con contexto
+ *   - T3: modo pieza (fantasma del frame base, captura de frame, export v2 con contrato)
  *
  * Uso: node scripts/smoke_artista.mjs [--keep]
  */
@@ -250,6 +251,56 @@ async function main() {
     await evaluar(cdp, sessionId, `document.getElementById('btnAplanar').click()`);
     const capas1 = await evaluar(cdp, sessionId, `document.querySelectorAll('#listaCapas > div').length`);
     ok1(capas1 === 1, `aplanar compone las capas en el orden actual (capas: ${capas1})`);
+
+    // --- T3: modo pieza (fantasma + captura + export con contrato) ---
+    const entraPieza = await evaluar(cdp, sessionId, `(async () => {
+      document.getElementById('btnLapiz').click();
+      document.querySelectorAll('#listaFramesHoja .mini')[1].click();
+      document.getElementById('inpPiezaClave').value = 'peinado-test';
+      document.getElementById('btnModoPieza').click();
+      return document.getElementById('status').textContent;
+    })()`);
+    /pieza «peinado-test»/.test(entraPieza) && /pintando sobre el fantasma/.test(entraPieza)
+      ? pase(`modo pieza sobre frame de hoja (${entraPieza.trim().slice(0, 60)}…)`)
+      : pana('modo pieza sobre frame de hoja', entraPieza);
+    const fantasma = await evaluar(cdp, sessionId, `(async () => {
+      const c = document.getElementById('editorCanvas');
+      const ctx = c.getContext('2d');
+      let total = 0;
+      for (let x = 0; x < 32; x++) for (let y = 0; y < 32; y++) {
+        const px = ctx.getImageData(Math.floor((x + 0.5) * c.width / 32), Math.floor((y + 0.5) * c.height / 32), 1, 1).data;
+        if (px[3] > 0) total++;
+      }
+      return total;
+    })()`);
+    ok1(fantasma > 50, `fantasma del frame base visible bajo la pieza (${fantasma} px con alpha)`);
+    const captura = await evaluar(cdp, sessionId, `(async () => {
+      const c = document.getElementById('editorCanvas');
+      const r = c.getBoundingClientRect();
+      const cx = r.left + 6.5 / 32 * r.width;
+      const cy = r.top + 6.5 / 32 * r.height;
+      c.dispatchEvent(new PointerEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+      document.getElementById('btnModoPieza').click();
+      return document.querySelectorAll('#listaPiezasFrames .mini').length;
+    })()`);
+    ok1(captura === 1, `pintar en modo pieza captura el frame (minis: ${captura})`);
+    const exportPiezas = await evaluar(cdp, sessionId, `(async () => {
+      document.getElementById('btnExportarPiezas').click();
+      const u = window.__piezasV2Ultimo;
+      return JSON.stringify({
+        out: document.getElementById('piezaOut').textContent,
+        errores: u ? u.errores.length : -1,
+        filas: u ? u.filas : 0,
+        version: u ? u.doc.version : 0,
+        variantes: u ? Object.keys(u.doc.variantes) : [],
+      });
+    })()`);
+    const piezaRes = JSON.parse(exportPiezas);
+    ok1(piezaRes.errores === 0 && piezaRes.filas >= 1 && piezaRes.version === 2,
+      `export de piezas v2 pasa el contrato (${piezaRes.filas} filas, ${piezaRes.errores} errores)`);
+    ok1(piezaRes.variantes.includes('peinado-test'), `la variante exportada es la editada (${piezaRes.variantes.join(', ')})`);
+    ok1(piezaRes.out.startsWith('✓'), `piezaOut confirma la descarga (${piezaRes.out.slice(0, 60)}…)`);
 
     console.log(fallos === 0 ? `[smoke_artista] ${pases}/${pases} en verde` : `[smoke_artista] ${fallos} fallos`);
   } finally {

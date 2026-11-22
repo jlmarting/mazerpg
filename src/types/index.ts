@@ -85,7 +85,7 @@ export interface IGame {
     intentarRehuirCombate(l: IEntidadRPG): boolean;
     procesarMensajeMultiplayer(msg: any, idEmisor: string): void;
     cancelarTruequesDe(id: string): void;
-    iniciarEleccionHost(): void;
+    iniciarEleccionHost(hostCaidoPorCierre?: boolean): void;
     unirseAPartidaFirestore(id: string): Promise<void>;
     obtenerEntidadPorNombre(nombre: string): IEntidadRPG | null;
     iniciarMotorJuego(): void;

@@ -9,6 +9,8 @@ export interface RemotePlayer {
     entidad: any;
     /** Marca de creación para distinguir conexiones en curso de las atascadas. */
     creadoEn?: number;
+    /** ¿Queda ruta de señalización para renegociar (SDP/ICE)? Se apaga al abrir el canal. */
+    senalActiva?: boolean;
 }
 
 export class NetworkManagerHttp {
@@ -93,6 +95,11 @@ export class NetworkManagerHttp {
         };
 
         canal.addEventListener('close', () => {
+            // Cierre deliberado (reconexión/reemplazo): el canal viejo no debe
+            // limpiar el listener del canal nuevo ni disparar una elección.
+            if ((canal as any).__cierrePropio) return;
+            // Canal que muere recién abierto = reemplazo del host, no su muerte.
+            const abiertoMs = (canal as any).__abiertoEn ? Date.now() - (canal as any).__abiertoEn : 0;
             const actual = this.jugadoresRemotos.get(idEmisor);
             // Cierre de un canal viejo reemplazado por un reintento: no borrar
             // la entrada nueva ni disparar una elección de host.
@@ -109,7 +116,7 @@ export class NetworkManagerHttp {
 
             if (idEmisor === 'host' && !this.esHost) {
                 game.registrarEventoLog("El Host se ha desconectado. Iniciando elección de nuevo Host...");
-                game.iniciarEleccionHost();
+                game.iniciarEleccionHost(abiertoMs > 5000);
             }
 
             if (this.jugadoresRemotos.size === 0 && !this.esHost && !this.reconectando) {
@@ -125,6 +132,7 @@ export class NetworkManagerHttp {
         this.unsubscribes.forEach((unsub) => { try { unsub(); } catch { /* noop */ } });
         this.unsubscribes.clear();
         this.jugadoresRemotos.forEach((j) => {
+            if (j.dc) (j.dc as any).__cierrePropio = true;
             try { j.dc?.close(); } catch { /* noop */ }
             try { j.pc?.close(); } catch { /* noop */ }
         });
@@ -150,6 +158,7 @@ export class NetworkManagerHttp {
             // Conexión atascada: desmontar y reintentar con una oferta nueva.
             const unsubViejo = this.unsubscribes.get(guestId);
             if (unsubViejo) { unsubViejo(); this.unsubscribes.delete(guestId); }
+            if (existing.dc) (existing.dc as any).__cierrePropio = true;
             try { existing.dc?.close(); } catch { /* noop */ }
             try { existing.pc?.close(); } catch { /* noop */ }
             this.jugadoresRemotos.delete(guestId);
@@ -161,16 +170,18 @@ export class NetworkManagerHttp {
         const dc = pc.createDataChannel("mazeRPG");
         const iceBuffer: any[] = [];
         this.iceBuffers.set(guestId, iceBuffer);
-        const info: RemotePlayer = { pc, dc, entidad: null, creadoEn: Date.now() };
+        const info: RemotePlayer = { pc, dc, entidad: null, creadoEn: Date.now(), senalActiva: true };
         this.jugadoresRemotos.set(guestId, info);
         this.setupDataChannelHandlers(dc, guestId, game);
 
         dc.addEventListener('open', () => {
+            (dc as any).__abiertoEn = Date.now();
             game.ui.registrarLogConexion(`✅ CANAL P2P ABIERTO con ${guestId}.`);
             // Envío robusto del mundo: no depende de la cadena de handshake.
             (game as any).enviarMapaAlInvitado(guestId);
             const unsub = this.unsubscribes.get(guestId);
             if (unsub) { unsub(); this.unsubscribes.delete(guestId); }
+            info.senalActiva = false;
             pc.onicecandidate = null;
             this.iceBuffers.delete(guestId);
             if (this.idPartidaActual) this.signaling!.limpiarSignaling(this.idPartidaActual, guestId);
@@ -217,7 +228,7 @@ export class NetworkManagerHttp {
         const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
         const iceBuffer: any[] = [];
         this.iceBuffers.set('host', iceBuffer);
-        const info: RemotePlayer = { pc, dc: null as any, entidad: null };
+        const info: RemotePlayer = { pc, dc: null as any, entidad: null, senalActiva: true };
 
         pc.ondatachannel = (event) => {
             const dc = event.channel;
@@ -226,8 +237,10 @@ export class NetworkManagerHttp {
             this.setupDataChannelHandlers(dc, 'host', game);
             
             dc.addEventListener('open', () => {
+                (dc as any).__abiertoEn = Date.now();
                 const unsub = this.unsubscribes.get('host');
                 if (unsub) { unsub(); this.unsubscribes.delete('host'); }
+                info.senalActiva = false;
                 pc.onicecandidate = null;
             });
         };

@@ -277,13 +277,19 @@ class Game implements IGame {
     window.setInterval(() => {
       if (!this.mpActivo) return;
         if (!this.esHost) {
-        const last = (this as any)._ultimoSnapshotMs ?? 0;
+        // OJO: este timestamp es la última snapshot REAL. El aviso no lo toca
+        // (antes lo pisaba y el botón se auto-ocultaba a los 2 s de aparecer).
+        let last = (this as any)._ultimoSnapshotMs ?? 0;
+        if (last === 0) { (this as any)._ultimoSnapshotMs = Date.now(); return; }
         const btn = document.getElementById('btnReanudarCanal') as HTMLButtonElement | null;
-        if (last > 0 && Date.now() - last >= 8000) {
-          this.registrarEventoLog?.('⚠ canal silencioso (sin snapshot ≥8s)');
+        if (Date.now() - last >= 8000 && !this.reconectando) {
+          const ultimoAviso = (this as any)._avisoSilencioMs ?? 0;
+          if (Date.now() - ultimoAviso >= 8000) {
+            (this as any)._avisoSilencioMs = Date.now();
+            this.registrarEventoLog?.('⚠ canal silencioso (sin snapshot ≥8s)');
+          }
           if (btn) btn.style.display = 'block';
-          (this as any)._ultimoSnapshotMs = Date.now();
-        } else if (btn && last > 0 && Date.now() - last < 4000) {
+        } else if (btn && Date.now() - last < 4000) {
           btn.style.display = 'none';
         }
       } else {
@@ -655,6 +661,9 @@ class Game implements IGame {
                 this.esHost = false;
                 this.network.esHost = false;
                 this.modoMultijugador = 'manual';
+                // Reconexión en caliente: la partida sigue detrás del panel; no
+                // obligar al invitado a volver al menú para seguir jugando.
+                if (this.motorIniciado) this.lobbyManager.cerrarPanelManual();
             } catch (e) {
                 const msg = e instanceof Error ? e.message : String(e);
                 this.registrarEventoLog(`❌ ${msg}`);
@@ -1543,31 +1552,129 @@ class Game implements IGame {
     }
   }
 
+  /** Canal que corresponde al modo actual (HTTP usa networkHttp; Firebase/manual, network). */
+  private canalReanudable(): { net: any; pcs: RTCPeerConnection[]; senalActiva: boolean; salaId: string | null } {
+    const net: any = this.modoMultijugador === 'http' ? this.networkHttp : this.network;
+    const pcs: RTCPeerConnection[] = [];
+    let senalActiva = false;
+    net?.jugadoresRemotos?.forEach((j: any) => {
+      if (!j?.pc) return;
+      pcs.push(j.pc as RTCPeerConnection);
+      if (j.senalActiva) senalActiva = true;
+    });
+    const salaId: string | null = net?.idPartidaActual ?? null;
+    return { net, pcs, senalActiva, salaId };
+  }
+
+  /** ¿Hay ya un DataChannel abierto con el host? (puede ir por delante del roster) */
+  private hayCanalAbierto(): boolean {
+    const net: any = this.modoMultijugador === 'http' ? this.networkHttp : this.network;
+    let abierto = false;
+    net?.jugadoresRemotos?.forEach((j: any) => { if (j?.dc?.readyState === 'open') abierto = true; });
+    return abierto;
+  }
+
+  private ocultarBotonReanudar(): void {
+    const btn = document.getElementById('btnReanudarCanal') as HTMLButtonElement | null;
+    if (btn) btn.style.display = 'none';
+  }
+
   async reanudarCanal(): Promise<void> {
     if (!this.mpActivo || this.esHost) return;
-    const pc = (this.network as any)?.jugadoresRemotos?.values?.().next?.().value?.pc;
-    let intentos = 0;
-    while (intentos < 3) {
-      intentos++;
-      this.registrarEventoLog?.(`Reanudando canal (intento ${intentos}/3)…`);
-      try { pc?.restartIce?.(); } catch { /* noop */ }
-      await new Promise(r => setTimeout(r, 2000));
-      if (pc?.iceConnectionState === 'connected') { this.registrarEventoLog?.('Canal reanudado'); return; }
+    if (this.reconectando || this.migracionEnCurso) {
+      this.registrarEventoLog?.('Ya hay una reconexión en curso.');
+      return;
     }
-    // Fallback Firestore
-    this.registrarEventoLog?.('ICE falló; re-negociando vía Firestore…');
+    const canal = this.canalReanudable();
+    if (canal.pcs.length === 0) {
+      this.registrarEventoLog?.('No hay canal que reanudar (esperando al host).');
+      this.ocultarBotonReanudar();
+      return;
+    }
+    const liberar = (): void => {
+      this.reconectando = false;
+      this.network.reconectando = false;
+      if (this.networkHttp) this.networkHttp.reconectando = false;
+    };
+    // Candado antes de cerrar/negociar: si no, el cierre del pc dispara una
+    // elección de host y compite con esta reconexión.
+    this.reconectando = true;
+    canal.net.reconectando = true;
+    this.ocultarBotonReanudar();
     try {
-      const pid = this.network?.idPartidaActual;
-      if (pid) {
-        try { await this.firebase.limpiarSignaling(pid, this.network.idLocal); } catch { /* noop */ }
-        await this.network.setupWebRTCGuest(pid, this);
-        this.registrarEventoLog?.('Re-negociación Firestore completada');
-        return;
+      const sano = canal.pcs.every((pc) => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed');
+      // Tras abrir el canal ya no hay ruta de señalización: un ICE restart no se
+      // puede intercambiar y en Firebase además tumbaba el canal vivo. Solo se
+      // intenta con transporte roto y ruta disponible; si no, re-negociación.
+      if (sano) {
+        this.registrarEventoLog?.('El transporte ICE sigue sano; re-negociando el canal de datos…');
+      } else if (!canal.senalActiva) {
+        this.registrarEventoLog?.('ICE roto y sin ruta de señalización; re-negociando el canal…');
+      } else {
+        for (let intento = 1; intento <= 3; intento++) {
+          this.registrarEventoLog?.(`Reanudando canal (intento ${intento}/3)…`);
+          for (const pc of canal.pcs) { try { pc.restartIce?.(); } catch { /* noop */ } }
+          await this.esperarMs(2000);
+          if (canal.pcs.some((pc) => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed')) {
+            this.registrarEventoLog?.('Canal reanudado (ICE).');
+            // El watcher volverá a avisar si los datos no reaparecen.
+            (this as any)._ultimoSnapshotMs = Date.now();
+            window.setTimeout(liberar, 3000);
+            return;
+          }
+        }
+        this.registrarEventoLog?.('ICE no reconectó; re-negociando el canal…');
+      }
+      this.ocultarBotonReanudar();
+      if (this.modoMultijugador === 'http' && this.networkHttp && canal.salaId) {
+        this.networkHttp.reiniciarPeers();
+        (this as any)._ultimoSnapshotMs = Date.now();
+        // `reiniciarPeers` paró el polling y limpió los callbacks de señal.
+        this.signaling?.iniciarPolling(this.networkHttp.idLocal);
+        await this.networkHttp.setupWebRTCGuest(canal.salaId, this);
+        this.registrarEventoLog?.('Re-negociación HTTP completada (esperando canal).');
+        // El host borra el registro del invitado al cerrarse el canal viejo; si
+        // eso cae después de re-registrarnos, nos quedamos fuera de la sala.
+        // Re-registrar unas cuantas veces hasta que el canal nuevo abra.
+        for (let intento = 0; intento < 4; intento++) {
+          await this.signaling?.registrarGuest(canal.salaId, this.connId, this.protagonista.nombre);
+          await this.esperarMs(3000);
+          const abierto = [...this.networkHttp.jugadoresRemotos.values()]
+            .some((j: any) => j?.dc?.readyState === 'open');
+          if (abierto) break;
+        }
+      } else if (this.modoMultijugador === 'firebase' && canal.salaId) {
+        this.network.desconectarPeers();
+        (this as any)._ultimoSnapshotMs = Date.now();
+        await this.network.setupWebRTCGuest(canal.salaId, this);
+        this.registrarEventoLog?.('Re-negociación Firebase completada (esperando canal).');
+        // El host borra el doc del invitado al abrir canal; si se cruza con
+        // nuestra re-negociación, nos quedamos sin oferta. Re-publicar el doc
+        // (merge para no pisar una oferta en vuelo) hasta que abra el canal.
+        const docConexion = () => this.firebase.getDb()?.collection('partidas')
+          .doc(canal.salaId!).collection('conexiones').doc(this.network.idLocal);
+        for (let intento = 0; intento < 4; intento++) {
+          await this.esperarMs(3000);
+          const abierto = [...this.network.jugadoresRemotos.values()]
+            .some((j: any) => j?.dc?.readyState === 'open');
+          if (abierto) break;
+          try {
+            await docConexion()?.set({ id: this.network.idLocal, nick: this.protagonista.nombre }, { merge: true });
+          } catch { /* noop */ }
+        }
+      } else {
+        // Manual: re-negociar SDP exige los dos lados; se pide oferta nueva al host.
+        try { this.network.desconectarPeers(); } catch { /* noop */ }
+        this.lobbyManager.showManualMode('guest');
+        this.registrarEventoLog?.('Canal perdido: pide al host una NUEVA OFERTA (OPCIONES → INVITAR) y pégala aquí.');
       }
     } catch (e) {
-      this.registrarEventoLog?.(`Re-negociación falló: ${(e as any)?.message ?? e}`);
+      this.registrarEventoLog?.(`Reconexión fallida: ${(e as any)?.message ?? e}`);
+    } finally {
+      // Margen para que el host ofrezca y el canal abra sin que la elección
+      // de host ni el watcher se disparen a la vez.
+      window.setTimeout(liberar, 5000);
     }
-    this.registrarEventoLog?.('Reconexión fallida');
   }
 
   private async vigilarHost(): Promise<void> {
@@ -1750,7 +1857,17 @@ class Game implements IGame {
   }
 
   private async ejecutarEleccionHost(hostCaidoPorCierre: boolean = false): Promise<void> {
+    // Una reconexión en curso manda: si el canal muere mientras tanto, el
+    // watcher vuelve a ofrecer REANUDAR (nada de elecciones silenciosas).
     if (this.esHost || this.juegoTerminado || this.migracionEnCurso || this.reconectando) return;
+    // Manual no tiene sala ni coordinador: elegir host aquí acababa en
+    // cerrarSinHost (la partida moría al caer el canal). Se pide oferta nueva.
+    if (this.modoMultijugador === 'manual') {
+      this.registrarEventoLog?.('Canal perdido en modo manual: pide una NUEVA OFERTA al host.');
+      try { this.network.desconectarPeers(); } catch { /* noop */ }
+      this.lobbyManager.showManualMode('guest');
+      return;
+    }
     // Resincronizar antes de re-elegir: dar una oportunidad al host original.
     if (hostCaidoPorCierre) {
       this.registrarEventoLog?.('Intentando resincronizar con host original antes de elegir…');
@@ -1936,7 +2053,10 @@ class Game implements IGame {
 
   private async reconectarANuevoHost(hostId: string): Promise<void> {
     if (this.esHost || this.reconectando) return;
-    if (this.hostConocidoId === hostId && this.mpActivo && this.remotosActivos.size > 0) return;
+    // Un canal recién abierto aún no tiene entidad en el roster: sin mirarlo,
+    // esta guarda re-negociaba encima del canal que acababa de recuperarse.
+    if (this.hostConocidoId === hostId && this.mpActivo
+      && (this.remotosActivos.size > 0 || this.hayCanalAbierto())) return;
     this.reconectando = true;
     this.migracionEnCurso = true;
     this.registrarEventoLog('Host perdido. Reconectando al nuevo Host...');

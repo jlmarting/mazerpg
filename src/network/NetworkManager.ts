@@ -28,6 +28,8 @@ export interface RemotePlayer {
     entidad: any;
     /** Funciones de desuscripción para limpiar listeners de Firebase cuando sea necesario */
     unsubscribes: (() => void)[];
+    /** ¿Queda ruta de señalización para renegociar (SDP/ICE)? Se apaga al abrir el canal. */
+    senalActiva?: boolean;
     /** Token opaco de la conexión manual (oferta/respuesta) */
     token?: string;
     /** Marca de creación para distinguir conexiones en curso de las atascadas. */
@@ -137,6 +139,12 @@ export class NetworkManager {
         };
 
         canal.addEventListener('close', () => {
+            // Cierre deliberado (reconexión/reemplazo): no tocar el canal nuevo
+            // ni disparar una elección de host por un canal que ya dimos de baja.
+            if ((canal as any).__cierrePropio) return;
+            // Canal que muere a los pocos segundos de abrir suele ser un
+            // reemplazo/duplicado del host, no su muerte: sin forzar el lease.
+            const abiertoMs = (canal as any).__abiertoEn ? Date.now() - (canal as any).__abiertoEn : 0;
             const idResuelto = this.aliasRemoto.get(idEmisor) ?? idEmisor;
             const actual = this.jugadoresRemotos.get(idResuelto);
             // Cierre de un canal viejo (reemplazado por un reintento): no debe
@@ -155,7 +163,7 @@ export class NetworkManager {
 
             if (eraElHost && !this.esHost) {
                 game.registrarEventoLog("El Host se ha desconectado. Iniciando elección de nuevo Host...");
-                game.iniciarEleccionHost();
+                game.iniciarEleccionHost(abiertoMs > 5000);
             }
 
             if (this.jugadoresRemotos.size === 0 && !this.esHost && !this.reconectando) {
@@ -188,6 +196,7 @@ export class NetworkManager {
             const edad = Date.now() - (existing.creadoEn ?? 0);
             if (conectado || (enCurso && edad < 8000)) return;
             existing.unsubscribes.forEach((unsub) => { try { unsub(); } catch { /* noop */ } });
+            if (existing.dc) (existing.dc as any).__cierrePropio = true;
             try { existing.dc?.close(); } catch { /* noop */ }
             try { existing.pc?.close(); } catch { /* noop */ }
             this.jugadoresRemotos.delete(guestId);
@@ -198,7 +207,7 @@ export class NetworkManager {
         this.vigilarIce(pc, guestId, game);
         const dc = pc.createDataChannel("mazeRPG");
         const iceBuffer: any[] = [];
-        const info: RemotePlayer = { pc, dc, entidad: null, unsubscribes: [], creadoEn: Date.now() };
+        const info: RemotePlayer = { pc, dc, entidad: null, unsubscribes: [], creadoEn: Date.now(), senalActiva: true };
         this.jugadoresRemotos.set(guestId, info);
         this.setupDataChannelHandlers(dc, guestId, game);
 
@@ -209,9 +218,11 @@ export class NetworkManager {
         // Enviamos nuestro handshake inicial (nick, clase, stats)
         // Limpiamos los listeners de Firebase ya que no necesitamos más señales
         dc.addEventListener('open', () => {
+            (dc as any).__abiertoEn = Date.now();
             game.ui.registrarLogConexion(`✅ CANAL P2P ABIERTO con ${guestId}.`);
             info.unsubscribes.forEach(unsub => unsub());
             info.unsubscribes = [];
+            info.senalActiva = false;
             // Ya no necesitamos generar más candidatos ICE locales
             pc.onicecandidate = null;
             // Limpiamos las señales de Firebase para esta conexión
@@ -295,6 +306,7 @@ export class NetworkManager {
     desconectarPeers(): void {
         this.jugadoresRemotos.forEach((j) => {
             j.unsubscribes.forEach((unsub) => { try { unsub(); } catch { /* noop */ } });
+            if (j.dc) (j.dc as any).__cierrePropio = true;
             try { j.dc?.close(); } catch { /* noop */ }
             try { j.pc?.close(); } catch { /* noop */ }
         });
@@ -325,7 +337,7 @@ export class NetworkManager {
         try { await game.firebase.limpiarSignaling(partidaId, this.idLocal); } catch { /* noop */ }
         const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
         const iceBuffer: any[] = [];
-        const info: RemotePlayer = { pc, dc: null as any, entidad: null, unsubscribes: [] };
+        const info: RemotePlayer = { pc, dc: null as any, entidad: null, unsubscribes: [], senalActiva: true };
 
         // ================================================================
         // MANEJADOR: Cuando el host crea un canal de datos y nos lo envía
@@ -344,8 +356,10 @@ export class NetworkManager {
             // El canal está listo para enviar y recibir datos
             // Limpiamos los listeners de Firebase ya que no necesitamos más señales
             dc.addEventListener('open', () => {
+                (dc as any).__abiertoEn = Date.now();
                 info.unsubscribes.forEach(unsub => unsub());
                 info.unsubscribes = [];
+                info.senalActiva = false;
                 // Ya no necesitamos generar más candidatos ICE locales
                 pc.onicecandidate = null;
             });
@@ -467,7 +481,7 @@ export class NetworkManager {
         const token = Math.random().toString(36).slice(2, 10);
         const guestId = `GUEST_${token}`;
 
-        const info: RemotePlayer = { pc, dc, entidad: null, unsubscribes: [], token };
+        const info: RemotePlayer = { pc, dc, entidad: null, unsubscribes: [], token, senalActiva: false };
         this.jugadoresRemotos.set(guestId, info);
         this.setupDataChannelHandlers(dc, guestId, game);
 
@@ -530,7 +544,7 @@ export class NetworkManager {
      */
     async aceptarOfertaManual(sdpB64: string, game: IGame): Promise<string> {
         const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
-        const info: RemotePlayer = { pc, dc: null as any, entidad: null, unsubscribes: [] };
+        const info: RemotePlayer = { pc, dc: null as any, entidad: null, unsubscribes: [], senalActiva: false };
 
         let payload;
         try {

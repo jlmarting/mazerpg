@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Smoke de reanudación de canal en 3 modos** (`scripts/smoke_reconexion.mjs`, 25 PASS): host+invitado reales por CDP en HTTP, Firebase y manual; escenario *zombi* (canal vivo, snapshots mudos) y *transporte muerto* (pc cerrado), comprobando aviso, botón, fallback del modo, canal nuevo, snapshots frescos y mundo 80×80 intacto.
+
+### Fixed
+- **REANUDAR CANAL en los tres modos**: el botón solo actuaba sobre el canal Firebase (en HTTP/manual terminaba en «Reconexión fallida»). Ahora resuelve el canal del modo (`networkHttp`/`network`), tiene candado `reconectando` y re-negocia por el camino de cada modo; en manual pide NUEVA OFERTA al host y el invitado vuelve solo a la partida al conectar.
+- **ICE restart sin ruta de señalización**: con el canal abierto ya no queda signaling (y en Firebase `restartIce` tumbaba el canal vivo). Solo se intentan los 3 `restartIce()` con transporte roto y ruta disponible; si el transporte está sano o no hay ruta, se re-negocia directamente.
+- **Aviso de canal silencioso**: el watcher pisaba `_ultimoSnapshotMs`, así que el botón se auto-ocultaba 2 s después de aparecer. El aviso usa ahora su propio anti-spam y el botón solo se oculta cuando vuelven snapshots reales.
+- **Carreras de reconexión con la elección de host**: el cierre deliberado de un canal no dispara elección ni limpia el listener del canal nuevo; un cierre <5 s tras abrir no fuerza el lease del host (evita que un invitado reclame el host por un reemplazo de canal); `reconectarANuevoHost` no re-negocia encima de un canal recién abierto.
+- **Registro del invitado tras reconectar (HTTP/Firebase)**: el host borraba el registro/doc al cerrarse el canal viejo y el invitado quedaba fuera de la sala; ahora se re-registra (HTTP) o re-publica el doc (Firebase, `merge`) hasta que abre el canal nuevo.
+
 ## [1.6.0] - 2026-11-15
 
 ### Added

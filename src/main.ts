@@ -279,7 +279,7 @@ class Game implements IGame {
         if (!this.esHost) {
         // OJO: este timestamp es la última snapshot REAL. El aviso no lo toca
         // (antes lo pisaba y el botón se auto-ocultaba a los 2 s de aparecer).
-        let last = (this as any)._ultimoSnapshotMs ?? 0;
+        const last = (this as any)._ultimoSnapshotMs ?? 0;
         if (last === 0) { (this as any)._ultimoSnapshotMs = Date.now(); return; }
         const btn = document.getElementById('btnReanudarCanal') as HTMLButtonElement | null;
         if (Date.now() - last >= 8000 && !this.reconectando) {

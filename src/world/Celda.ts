@@ -1,9 +1,12 @@
 import type { TipoCofre, TipoLlave } from '../core/tesoros';
 
 /** Terreno explícito de la celda; `ninguno` = lo decide el tema del nodo. */
-export type Terreno = 'ninguno' | 'agua' | 'cesped' | 'camino' | 'tierra';
+export type Terreno = 'ninguno' | 'agua' | 'cesped' | 'camino' | 'tierra' | 'arena';
 
-export const TERRENOS: ReadonlyArray<Terreno> = ['ninguno', 'agua', 'cesped', 'camino', 'tierra'];
+export const TERRENOS: ReadonlyArray<Terreno> = ['ninguno', 'agua', 'cesped', 'camino', 'tierra', 'arena'];
+
+/** Fachada de la casa espejo tallada en la parcela; `ninguna` = terreno normal. */
+export type Fachada = 'ninguna' | 'muro' | 'puerta' | 'tejado';
 
 export function esTerreno(valor: unknown): valor is Terreno {
   return typeof valor === 'string' && (TERRENOS as ReadonlyArray<string>).includes(valor);
@@ -44,6 +47,8 @@ export class Celda {
   mueble: string | null = null;
   /** Terreno declarado (parcela exterior); `ninguno` = tema por defecto del nodo. */
   tipoTerreno: Terreno = 'ninguno';
+  /** Fachada de la casa espejo (parcela exterior); se regenera, no se persiste. */
+  fachada: Fachada = 'ninguna';
 
   constructor(fila: number, columna: number) {
     this.fila = fila;

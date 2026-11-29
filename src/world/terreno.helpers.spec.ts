@@ -1,4 +1,4 @@
-import { Celda } from './Celda';
+import { Celda, esTerreno } from './Celda';
 import { serializarMapa, deserializarMapa } from './serialization';
 import { aplicarDelta } from './mundo';
 
@@ -101,6 +101,33 @@ function main(): void {
     cambio: { tipo: 'decor', campo: 'mueble', valor: 'cama' },
   });
   assert(muebles[1][1].mueble === 'cama', 'el delta decor.mueble sigue intacto');
+
+  // Parcela v2: playa y fachada de la casa espejo.
+  assert(esTerreno('arena'), 'arena es un terreno válido');
+  assert(new Celda(0, 0).fachada === 'ninguna', 'por defecto no hay fachada');
+
+  const conArena = mapaBasico(4, 4);
+  conArena[1][1].tipoTerreno = 'arena';
+  conArena[1][1].esTransitable = true;
+  const datosArena = serializarMapa(conArena, { v2: true });
+  const conArena2 = mapaBasico(4, 4);
+  deserializarMapa(conArena2, datosArena);
+  assert(conArena2[1][1].tipoTerreno === 'arena', 'arena sobrevive a la serialización');
+
+  aplicarDelta(mapa, {
+    fmt: 1,
+    nodoId: 'parcela-P1',
+    fila: 1,
+    columna: 1,
+    autoria: 'P1',
+    tick: 5,
+    cambio: { tipo: 'decor', campo: 'tipoTerreno', valor: 'arena' },
+  });
+  assert(mapa[1][1].tipoTerreno === 'arena', 'el delta decor.tipoTerreno acepta arena');
+
+  const huella = mapaBasico(2, 2);
+  huella[0][1].fachada = 'puerta';
+  assert(huella[0][1].fachada === 'puerta', 'la fachada se asigna por celda');
 
   console.log(`terreno: ${ok}/${total} ok`);
 }

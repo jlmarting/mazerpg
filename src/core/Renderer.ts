@@ -1175,6 +1175,9 @@ export class Renderer {
           if (celda.fachada !== 'ninguna') {
             // Casa espejo: los muros y el tejado se pintan como fachada, no como arboleda.
             this.pintarFachada(ctx, celda.fachada, fila, columna, x, y, tam);
+          } else if (celda.tipoTerreno === 'roca') {
+            // Acantilado: roca no transitable, no arboleda.
+            this.pintarRoca(ctx, fila, columna, x, y, tam);
           } else {
             this.pintarBloqueMuro(ctx, mapaLaberinto, fila, columna, x, y, tam, filasNodo, columnasNodo);
           }
@@ -1342,6 +1345,26 @@ export class Renderer {
       this.pintarAgua(ctx, fila, columna, x, y, tam);
       return;
     }
+    if (terreno === 'roca') {
+      this.pintarRoca(ctx, fila, columna, x, y, tam);
+      return;
+    }
+    if (terreno === 'arena') {
+      ctx.fillStyle = `rgb(${212 + Math.floor(h * 18)}, ${193 + Math.floor(h * 16)}, ${138 + Math.floor(h * 14)})`;
+      ctx.fillRect(x, y, tam, tam);
+      ctx.fillStyle = 'rgba(120, 92, 52, 0.22)';
+      for (let i = 0; i < 3; i++) {
+        const hx = hashCelda(fila + i * 13, columna + i * 7);
+        const hy = hashCelda(columna + i * 5, fila + i * 11);
+        ctx.fillRect(
+          x + tam * hx,
+          y + tam * hy,
+          Math.max(1, tam * 0.05),
+          Math.max(1, tam * 0.05),
+        );
+      }
+      return;
+    }
     // Césped (y por defecto): verde con motas y flores deterministas.
     const g = 120 + Math.floor(h * 50);
     ctx.fillStyle = `rgb(${45 + Math.floor(h * 20)}, ${g}, ${55 + Math.floor(h * 20)})`;
@@ -1361,6 +1384,24 @@ export class Renderer {
   /** Agua del nodo: misma textura que el mar del fondo (sin costura en el borde). */
   private pintarAgua(ctx: CanvasRenderingContext2D, fila: number, columna: number, x: number, y: number, tam: number) {
     pintarCeldaMar(ctx, fila, columna, x, y, tam);
+  }
+
+  /** Acantilado: pizarra oscura con estratos, grietas y sombra de desnivel al pie. */
+  private pintarRoca(ctx: CanvasRenderingContext2D, fila: number, columna: number, x: number, y: number, tam: number) {
+    const h = hashCelda(fila + 11, columna + 7);
+    ctx.fillStyle = `rgb(${52 + Math.floor(h * 16)}, ${56 + Math.floor(h * 16)}, ${64 + Math.floor(h * 14)})`;
+    ctx.fillRect(x, y, tam, tam);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+    ctx.fillRect(x, y + tam * 0.16, tam, Math.max(1, tam * 0.07));
+    ctx.fillRect(x + tam * 0.1, y + tam * 0.5, tam * 0.8, Math.max(1, tam * 0.05));
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.lineWidth = Math.max(1, tam * 0.04);
+    ctx.beginPath();
+    ctx.moveTo(x + tam * (0.15 + h * 0.3), y + tam * 0.2);
+    ctx.lineTo(x + tam * (0.25 + h * 0.3), y + tam * 0.62);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.fillRect(x, y + tam * 0.78, tam, tam * 0.22);
   }
 
   /**

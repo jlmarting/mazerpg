@@ -1,6 +1,6 @@
 import { Celda } from './Celda';
 import { GestorMundo, tipoDesdeNombre } from './GestorMundo';
-import { DIM_PARCELA, dimensionesPlanta, generarNodo } from './generadores';
+import { DIM_PARCELA, dimensionesPlanta, generarNodo, huellaCasaEspejo, type HuellaCasa } from './generadores';
 import { eliminarMurosEntre } from './generation';
 import { HousingLocal } from './housing';
 import {
@@ -195,14 +195,20 @@ export interface SembradoMundo {
 
 export interface ParcelaSembrada {
   parcela: NodoMundo;
+  /** Huella de la casa espejo tallada en la isla. */
+  huella: HuellaCasa;
+  /** Casa → isla: deja al jugador delante de la puerta de la casa espejo. */
   portalIda: ConectorMundo;
+  /** Puerta de la casa espejo → casa: entra en el mismo interior. */
+  portalPuerta: ConectorMundo;
+  /** Celda de entrada de la casa → isla: sale otra vez delante de la puerta. */
   portalVuelta: ConectorMundo;
 }
 
 /**
- * Parcela exterior: nodo personal `parcela-{ownerId}` generado con `isla`, hijo de la
- * casa, enlazado por dos portales de teletransporte (casa ⇄ parcela). Idempotente.
- * La isla no se persiste como nodo: se regenera por semilla; solo viajan sus deltas.
+ * Parcela exterior v2: nodo personal `parcela-v2-{ownerId}` generado con `isla` v2, hijo
+ * de la casa, con la huella de la casa espejo y su puerta enlazada al mismo interior.
+ * Idempotente. La isla no se persiste como nodo: se regenera por semilla; solo sus deltas.
  */
 export function sembrarParcelaJugador(params: {
   gestor: GestorMundo;
@@ -212,14 +218,14 @@ export function sembrarParcelaJugador(params: {
 }): ParcelaSembrada | null {
   const { gestor, housing, ownerId, casa } = params;
   if (!gestor.mundo.has(casa.id)) return null;
-  const id = `parcela-${ownerId}`;
+  const id = `parcela-v2-${ownerId}`;
   let parcela = gestor.mundo.get(id) ?? null;
   if (!parcela) {
     const gen: GenSpec = {
       nombre: 'isla',
-      version: 1,
+      version: 2,
       seed: semillaDerivada(casa.gen.seed, id),
-      params: { anilloAgua: 2 },
+      params: { casaFilas: casa.filas, casaColumnas: casa.columnas },
     };
     parcela = {
       id,
@@ -236,10 +242,7 @@ export function sembrarParcelaJugador(params: {
     gestor.mundo.set(id, parcela);
   }
 
-  // Llegada en la isla: celda transitable más céntrica (la cruz de caminos).
-  const llegadaIsla =
-    celdaCentral(celdasTransitables(parcela.celdas), { fila: -1, columna: -1 }, parcela.filas, parcela.columnas) ??
-    celdasTransitables(parcela.celdas)[0] ?? { fila: 0, columna: 0 };
+  const huella = huellaCasaEspejo(parcela.filas, parcela.columnas, casa.filas, casa.columnas);
 
   // Puerta en la casa: celda libre transitable que no pise otro portal.
   const libresCasa = celdasTransitables(casa.celdas).filter(({ fila, columna }) => !casa.celdas[fila][columna].esPortal);
@@ -259,34 +262,89 @@ export function sembrarParcelaJugador(params: {
       filaO: puertaCasa.fila,
       columnaO: puertaCasa.columna,
       nodoDestinoId: parcela.id,
-      filaD: llegadaIsla.fila,
-      columnaD: llegadaIsla.columna,
+      filaD: huella.frente.fila,
+      columnaD: huella.frente.columna,
       housingOwnerId: ownerId,
       lado: null,
     };
     gestor.registrarPortalPersonal(portalIda);
     housing.registrarPortal(portalIda);
+  } else {
+    // Sesión viva: el destino pasa del centro de la isla a la puerta de la casa espejo.
+    portalIda.nodoDestinoId = parcela.id;
+    portalIda.filaD = huella.frente.fila;
+    portalIda.columnaD = huella.frente.columna;
   }
 
-  const idVuelta = `${idIda}-vuelta`;
+  // Segunda celda de entrada al interior: la más lejana de la llegada raíz⇄casa.
+  const celdaDestinoCasa = celdasTransitables(casa.celdas)[0] ?? { fila: 0, columna: 0 };
+  const celdaEntrada = celdaEntradaIsla(casa, celdaDestinoCasa);
+
+  const idPuerta = `housing-parcela-casa-${ownerId}`;
+  let portalPuerta = gestor.conectores.get(idPuerta) ?? null;
+  if (!portalPuerta) {
+    portalPuerta = {
+      id: idPuerta,
+      tipo: 'portal',
+      nodoOrigenId: parcela.id,
+      filaO: huella.puerta.fila,
+      columnaO: huella.puerta.columna,
+      nodoDestinoId: casa.id,
+      filaD: celdaEntrada.fila,
+      columnaD: celdaEntrada.columna,
+      housingOwnerId: ownerId,
+      lado: null,
+    };
+    gestor.registrarPortalPersonal(portalPuerta);
+    housing.registrarPortal(portalPuerta);
+  }
+
+  const idVuelta = `${idPuerta}-vuelta`;
   let portalVuelta = gestor.conectores.get(idVuelta) ?? null;
   if (!portalVuelta) {
     portalVuelta = {
       id: idVuelta,
       tipo: 'entrada',
-      nodoOrigenId: parcela.id,
-      filaO: llegadaIsla.fila,
-      columnaO: llegadaIsla.columna,
-      nodoDestinoId: casa.id,
-      filaD: puertaCasa.fila,
-      columnaD: puertaCasa.columna,
+      nodoOrigenId: casa.id,
+      filaO: celdaEntrada.fila,
+      columnaO: celdaEntrada.columna,
+      nodoDestinoId: parcela.id,
+      filaD: huella.frente.fila,
+      columnaD: huella.frente.columna,
       housingOwnerId: ownerId,
       lado: null,
     };
     gestor.registrarPortalPersonal(portalVuelta);
   }
 
-  return { parcela, portalIda, portalVuelta };
+  return { parcela, huella, portalIda, portalPuerta, portalVuelta };
+}
+
+/**
+ * Celda de entrada de la casa para quien llega desde la isla: la transitable más lejana
+ * (Manhattan) de la llegada raíz⇄casa, sin pisar otro portal. Cae en `celdaDestinoCasa`
+ * solo si la casa no tiene una segunda celda libre (degradación declarada).
+ */
+export function celdaEntradaIsla(
+  casa: NodoMundo,
+  celdaDestinoCasa: { fila: number; columna: number },
+): { fila: number; columna: number } {
+  const libres = celdasTransitables(casa.celdas).filter(({ fila, columna }) => {
+    const celda = casa.celdas[fila][columna];
+    if (celda.esPortal) return false;
+    return fila !== celdaDestinoCasa.fila || columna !== celdaDestinoCasa.columna;
+  });
+  let mejor = celdaDestinoCasa;
+  let mejorDistancia = -1;
+  for (const punto of libres) {
+    const distancia =
+      Math.abs(punto.fila - celdaDestinoCasa.fila) + Math.abs(punto.columna - celdaDestinoCasa.columna);
+    if (distancia > mejorDistancia) {
+      mejor = punto;
+      mejorDistancia = distancia;
+    }
+  }
+  return mejor;
 }
 
 function celdasTransitables(celdas: Celda[][]): Array<{ fila: number; columna: number }> {

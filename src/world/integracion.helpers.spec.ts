@@ -1,6 +1,6 @@
 import { Celda } from './Celda';
 import { GestorMundo } from './GestorMundo';
-import { generarNodo, dimensionesPlanta, DIM_PARCELA } from './generadores';
+import { generarNodo, dimensionesPlanta, huellaCasaEspejo } from './generadores';
 import {
   aplicarDeltaConPersistencia,
   arrancarMundoGestor,
@@ -1048,7 +1048,7 @@ async function main(): Promise<void> {
     );
   }
 
-  // --- Parcela exterior: isla personal colgada de la casa ---
+  // --- Parcela v2: isla personal colgada de la casa, con casa espejo y puerta ---
   {
     const gestorP = new GestorMundo();
     gestorP.crearMundoInicial(GEN_RAIZ, 20, 20);
@@ -1064,15 +1064,21 @@ async function main(): Promise<void> {
       });
       assert(p1 !== null, 'sembrarParcelaJugador produce la parcela');
       if (p1) {
-        assert(p1.parcela.id === 'parcela-L1', 'la parcela es parcela-{ownerId}');
+        const huella = huellaCasaEspejo(
+          p1.parcela.filas,
+          p1.parcela.columnas,
+          casaP.casa.filas,
+          casaP.casa.columnas,
+        );
+        assert(p1.parcela.id === 'parcela-v2-L1', 'la parcela es parcela-v2-{ownerId}');
         assert(
           p1.parcela.tipo === 'personal' && p1.parcela.ownerId === 'L1',
           'la parcela es personal y del dueño',
         );
-        assert(p1.parcela.gen.nombre === 'isla', 'la parcela se genera con el generador isla');
+        assert(p1.parcela.gen.nombre === 'isla' && p1.parcela.gen.version === 2, 'la parcela usa isla v2');
         assert(
-          p1.parcela.filas === DIM_PARCELA.filas && p1.parcela.columnas === DIM_PARCELA.columnas,
-          'la parcela usa las dimensiones canónicas',
+          p1.parcela.filas === 50 && p1.parcela.columnas === 50,
+          'la parcela es 50×50',
         );
         assert(p1.parcela.poblacion?.modo === 'ninguna', 'la parcela no tiene enemigos');
         assert(
@@ -1082,19 +1088,40 @@ async function main(): Promise<void> {
           'portal de ida: casa → parcela',
         );
         assert(
-          p1.portalVuelta.nodoOrigenId === p1.parcela.id &&
-            p1.portalVuelta.nodoDestinoId === casaP.casa.id,
-          'portal de vuelta: parcela → casa',
+          p1.portalIda.filaD === huella.frente.fila && p1.portalIda.columnaD === huella.frente.columna,
+          'la ida deja al jugador delante de la casa espejo, no en el centro',
         );
-        const llegada = p1.parcela.celdas[p1.portalIda.filaD][p1.portalIda.columnaD];
-        assert(llegada.esTransitable, 'la llegada a la parcela es transitable');
-        assert(llegada.tipoTerreno !== 'agua', 'la llegada a la parcela no es agua');
-        const puerta = casaP.casa.celdas[p1.portalIda.filaO][p1.portalIda.columnaO];
-        assert(puerta.esTransitable, 'la puerta de la casa es transitable');
         assert(
-          p1.portalIda.filaO !== casaP.portal.filaO ||
-            p1.portalIda.columnaO !== casaP.portal.columnaO,
-          'la puerta de la parcela no pisa el portal raíz⇄casa',
+          p1.portalPuerta.nodoOrigenId === p1.parcela.id &&
+            p1.portalPuerta.nodoDestinoId === casaP.casa.id,
+          'la puerta de la casa espejo entra en la casa',
+        );
+        assert(
+          p1.portalPuerta.filaO === huella.puerta.fila &&
+            p1.portalPuerta.columnaO === huella.puerta.columna,
+          'el portal de la puerta nace en el muro sur de la huella',
+        );
+        assert(
+          p1.portalVuelta.nodoOrigenId === casaP.casa.id &&
+            p1.portalVuelta.nodoDestinoId === p1.parcela.id &&
+            p1.portalVuelta.filaD === huella.frente.fila &&
+            p1.portalVuelta.columnaD === huella.frente.columna,
+          'la vuelta desde la casa sale otra vez delante de la puerta',
+        );
+        const frente = p1.parcela.celdas[huella.frente.fila][huella.frente.columna];
+        assert(frente.esTransitable, 'el frente de la casa es transitable');
+        assert(frente.tipoTerreno !== 'agua', 'el frente no es agua');
+        assert(!frente.esPortal, 'el frente no es portal (sin bucle al llegar)');
+        const puertaIsla = p1.parcela.celdas[huella.puerta.fila][huella.puerta.columna];
+        assert(puertaIsla.esPortal, 'la puerta de la isla está marcada como portal');
+        assert(
+          p1.portalPuerta.filaD !== casaP.portal.filaD ||
+            p1.portalPuerta.columnaD !== casaP.portal.columnaD,
+          'la llegada desde la isla no pisa el portal raíz⇄casa',
+        );
+        assert(
+          !gestorP.conectores.has('housing-parcela-L1-vuelta'),
+          'no hay portal de vuelta por el centro de la isla',
         );
 
         const antes = gestorP.conectores.size;
@@ -1110,19 +1137,24 @@ async function main(): Promise<void> {
         );
         assert(gestorP.conectores.size === antes, 'la segunda siembra no duplica conectores');
 
-        const gestorViaje = gestorP;
-        const salida = gestorViaje.atravesar(p1.portalIda.id);
+        const salida = gestorP.atravesar(p1.portalIda.id);
         assert(
-          gestorViaje.nodoActivoId === p1.parcela.id &&
-            salida.fila === p1.portalIda.filaD &&
-            salida.columna === p1.portalIda.columnaD,
-          'atravesar la puerta deja al jugador en la parcela',
+          gestorP.nodoActivoId === p1.parcela.id &&
+            salida.fila === huella.frente.fila &&
+            salida.columna === huella.frente.columna,
+          'atravesar la puerta deja al jugador en la isla, delante de su casa',
         );
-        const vuelta = gestorViaje.atravesar(p1.portalVuelta.id);
+        const entrada = gestorP.atravesar(p1.portalPuerta.id);
         assert(
-          gestorViaje.nodoActivoId === casaP.casa.id &&
-            vuelta.fila === p1.portalVuelta.filaD,
-          'la vuelta deja al jugador en la casa',
+          gestorP.nodoActivoId === casaP.casa.id && entrada.fila === p1.portalPuerta.filaD,
+          'entrar por la puerta de la isla abre la casa',
+        );
+        const vuelta = gestorP.atravesar(p1.portalVuelta.id);
+        assert(
+          gestorP.nodoActivoId === p1.parcela.id &&
+            vuelta.fila === huella.frente.fila &&
+            vuelta.columna === huella.frente.columna,
+          'salir de la casa por esa puerta devuelve a la isla, delante de la casa',
         );
         assert(
           !puedeEditarNodo(p1.parcela, 'L9') && puedeEditarNodo(p1.parcela, 'L1'),

@@ -1,4 +1,4 @@
-import { Celda } from './Celda';
+import { Celda, esTerreno } from './Celda';
 import type { LadoCostura } from './costura';
 import type { PoblacionSpec } from './poblacion';
 
@@ -44,7 +44,7 @@ export type DeltaCambio =
   | { tipo: 'escenario'; tipoEscenario: 'puerta' | 'trampa' | 'ninguno'; estado: string }
   | { tipo: 'objeto'; campo: 'alimento' | 'tienePico' | 'burbuja' | 'llave'; valor: unknown | null }
   | { tipo: 'cofre'; abierto: boolean }
-  | { tipo: 'decor'; campo: 'sueloDecor' | 'mueble'; valor: string | null }
+  | { tipo: 'decor'; campo: 'sueloDecor' | 'mueble' | 'tipoTerreno'; valor: string | null }
   | { tipo: 'conector'; accion: 'añadir' | 'quitar'; conector: ConectorMundo };
 
 export interface DeltaMundo {
@@ -304,6 +304,9 @@ export function aplicarDelta(celdas: Celda[][], delta: DeltaMundo): boolean {
           return false;
         }
         celda.sueloDecor = valor;
+      } else if (cambio.campo === 'tipoTerreno') {
+        if (valor !== null && !esTerreno(valor)) return false;
+        celda.tipoTerreno = valor ?? 'ninguno';
       } else {
         celda.mueble = valor;
       }

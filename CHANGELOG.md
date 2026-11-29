@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-11-29
+
 ### Added
 - **T3 — modo pieza en el editor de arte** (ronda `20261016a`, plan-02): pintar una pieza sobre el **fantasma del frame base** (atenuado, referencia de alineación que no se exporta), capturar frames por `frameKey` (`clase_genero_estado_idx`) y exportar **atlas `pieces_v2.png` + `piezas_v2.json`** con el contrato v2: `version: 2`, anclas implícitas `(0,0,32,32)` y rects derivados de la posición en el atlas. El export **valida el contrato antes de descargar**: rects dentro del atlas y de 32×32, `frameKey` existentes en `sprites.json`, ranuras válidas, frames con rect y tonos dentro de la paleta del proyecto. Núcleo puro `planificarAtlasPiezas` / `validarContratoPiezas` / `frameKeysConocidos` (specs `piezasContrato` y `piezasV2`; suite 51/51) y **consumo compatible en el juego**: `combinarTablas` fusiona v1 + v2 (las variantes v2 ganan por clave, anclas sintetizadas por frameKey) y `registrarPiezasV2` solo registra el atlas si `pieces_v2` está en los recursos del sprites.json — sin atlas integrado el juego sigue con las piezas v1 intactas. `smoke_artista` pasa de 15 a **21/21** (fantasma visible, captura de frame y export con contrato en verde). El **primer export validado por el mando** queda integrado: `public/sprites/pieces_v2.png`, `src/config/piezas_v2.json` y el recurso `pieces_v2` en `sprites.json`.
 - **Smoke de reanudación de canal en 3 modos** (`scripts/smoke_reconexion.mjs`, 25 PASS): host+invitado reales por CDP en HTTP, Firebase y manual; escenario *zombi* (canal vivo, snapshots mudos) y *transporte muerto* (pc cerrado), comprobando aviso, botón, fallback del modo, canal nuevo, snapshots frescos y mundo 80×80 intacto.
+
+### Changed
+- **Bump `1.6.0 → 1.7.0`** (menor): editor de arte con modo pieza (`pieces_v2`) y reconexión robusta en los tres modos.
 
 ### Fixed
 - **REANUDAR CANAL en los tres modos**: el botón solo actuaba sobre el canal Firebase (en HTTP/manual terminaba en «Reconexión fallida»). Ahora resuelve el canal del modo (`networkHttp`/`network`), tiene candado `reconectando` y re-negocia por el camino de cada modo; en manual pide NUEVA OFERTA al host y el invitado vuelve solo a la partida al conectar.

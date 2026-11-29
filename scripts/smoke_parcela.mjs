@@ -191,7 +191,7 @@ async function main() {
     const isla = await evaluar(cdp, sessionId, `(() => {
       const g = window.game;
       const m = g.mapaLaberinto;
-      let agua = 0, cesped = 0, camino = 0, tierra = 0, arena = 0, arboles = 0, aguaTransitable = 0;
+      let agua = 0, cesped = 0, camino = 0, tierra = 0, arena = 0, roca = 0, arboles = 0, aguaTransitable = 0;
       let puerta = null, muro = 0, tejado = 0;
       for (let f = 0; f < m.length; f++) for (let c = 0; c < m[f].length; c++) {
         const cel = m[f][c];
@@ -200,6 +200,7 @@ async function main() {
         if (cel.tipoTerreno === 'camino') camino++;
         if (cel.tipoTerreno === 'tierra') tierra++;
         if (cel.tipoTerreno === 'arena') arena++;
+        if (cel.tipoTerreno === 'roca') roca++;
         if (cel.fachada === 'puerta') puerta = { fila: f, columna: c, transitable: cel.esTransitable, portal: cel.esPortal };
         if (cel.fachada === 'muro') muro++;
         if (cel.fachada === 'tejado') tejado++;
@@ -213,7 +214,7 @@ async function main() {
         version: g.nodoActivo?.gen?.version,
         puede: g.puedeEditarNodoActivo(),
         filas: m.length, columnas: m[0]?.length ?? 0,
-        agua, cesped, camino, tierra, arena, arboles, aguaTransitable,
+        agua, cesped, camino, tierra, arena, roca, arboles, aguaTransitable,
         puerta, muro, tejado,
         llegadaTransitable: !!celda?.esTransitable,
         llegadaTerreno: celda?.tipoTerreno,
@@ -229,8 +230,8 @@ async function main() {
     } else pase(`isla v2 de 50×50 (${isla.activo})`);
     if (isla.agua <= 0 || isla.aguaTransitable > 0) pana('agua del mar', JSON.stringify(isla));
     else pase(`mar (${isla.agua} celdas, ninguna transitable)`);
-    if (isla.arena <= 0) pana('playa', JSON.stringify(isla));
-    else pase(`playa (${isla.arena} celdas de arena)`);
+    if (isla.arena <= 0 || isla.roca <= 0) pana('playas y acantilados', JSON.stringify(isla));
+    else pase(`costa variada (playa ${isla.arena} · acantilado ${isla.roca})`);
     if (isla.cesped <= 0 || isla.camino <= 0) pana('césped y caminos', JSON.stringify(isla));
     else pase(`terreno interior (césped ${isla.cesped} · caminos ${isla.camino} · árboles ${isla.arboles})`);
     if (!isla.puerta || !isla.puerta.transitable || !isla.puerta.portal || isla.muro <= 0 || isla.tejado <= 0) {

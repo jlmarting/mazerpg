@@ -1,10 +1,11 @@
 /**
- * Smoke de la parcela exterior del housing (1 cliente, solo).
+ * Smoke de la parcela exterior v2 del housing (1 cliente, solo).
  *
- *  1. Desde la casa se cruza la puerta y se llega a la isla (`gen.nombre === 'isla'`).
- *  2. El ambiente es `exterior`, hay agua/césped/caminos y la llegada es transitable.
- *  3. Un delta de terreno se espeja a localStorage y sobrevive a la recarga.
- *  4. La vuelta a la casa funciona.
+ *  1. Desde la casa se cruza la puerta y se llega a la isla (`gen.nombre === 'isla'`, v2).
+ *  2. El ambiente es `exterior`; isla 50×50 con agua, playa, césped, caminos y casa espejo.
+ *  3. La llegada es el frente de la casa espejo (no el centro ni un portal).
+ *  4. La puerta de la isla entra en la casa y su vuelta devuelve al frente.
+ *  5. Un delta de terreno se espeja a localStorage y sobrevive a la recarga.
  *
  * Uso: node scripts/smoke_parcela.mjs
  */
@@ -190,35 +191,54 @@ async function main() {
     const isla = await evaluar(cdp, sessionId, `(() => {
       const g = window.game;
       const m = g.mapaLaberinto;
-      let agua = 0, cesped = 0, camino = 0, tierra = 0, arboles = 0, aguaTransitable = 0;
+      let agua = 0, cesped = 0, camino = 0, tierra = 0, arena = 0, arboles = 0, aguaTransitable = 0;
+      let puerta = null, muro = 0, tejado = 0;
       for (let f = 0; f < m.length; f++) for (let c = 0; c < m[f].length; c++) {
         const cel = m[f][c];
         if (cel.tipoTerreno === 'agua') { agua++; if (cel.esTransitable) aguaTransitable++; }
         if (cel.tipoTerreno === 'cesped') { cesped++; if (!cel.esTransitable) arboles++; }
         if (cel.tipoTerreno === 'camino') camino++;
         if (cel.tipoTerreno === 'tierra') tierra++;
+        if (cel.tipoTerreno === 'arena') arena++;
+        if (cel.fachada === 'puerta') puerta = { fila: f, columna: c, transitable: cel.esTransitable, portal: cel.esPortal };
+        if (cel.fachada === 'muro') muro++;
+        if (cel.fachada === 'tejado') tejado++;
       }
       const celda = m[g.protagonista.fila][g.protagonista.columna];
       return {
         ambiente: g.renderer.ambiente,
         activo: g.nodoActivo?.id,
         owner: g.nodoActivo?.ownerId,
+        padre: g.nodoActivo?.padreId,
+        version: g.nodoActivo?.gen?.version,
         puede: g.puedeEditarNodoActivo(),
         filas: m.length, columnas: m[0]?.length ?? 0,
-        agua, cesped, camino, tierra, arboles, aguaTransitable,
+        agua, cesped, camino, tierra, arena, arboles, aguaTransitable,
+        puerta, muro, tejado,
         llegadaTransitable: !!celda?.esTransitable,
         llegadaTerreno: celda?.tipoTerreno,
+        llegadaFachada: celda?.fachada,
+        llegadaPortal: !!celda?.esPortal,
       };
     })()`);
 
     if (isla.ambiente !== 'exterior') pana('el ambiente de la isla', `es ${isla.ambiente}`);
     else pase('ambiente exterior');
-    if (isla.agua <= 0 || isla.aguaTransitable > 0) pana('agua del anillo', JSON.stringify(isla));
-    else pase(`anillo de agua (${isla.agua} celdas, ninguna transitable)`);
+    if (isla.filas !== 50 || isla.columnas !== 50 || isla.version !== 2) {
+      pana('isla v2 de 50×50', JSON.stringify({ filas: isla.filas, columnas: isla.columnas, version: isla.version }));
+    } else pase(`isla v2 de 50×50 (${isla.activo})`);
+    if (isla.agua <= 0 || isla.aguaTransitable > 0) pana('agua del mar', JSON.stringify(isla));
+    else pase(`mar (${isla.agua} celdas, ninguna transitable)`);
+    if (isla.arena <= 0) pana('playa', JSON.stringify(isla));
+    else pase(`playa (${isla.arena} celdas de arena)`);
     if (isla.cesped <= 0 || isla.camino <= 0) pana('césped y caminos', JSON.stringify(isla));
     else pase(`terreno interior (césped ${isla.cesped} · caminos ${isla.camino} · árboles ${isla.arboles})`);
-    if (!isla.llegadaTransitable || isla.llegadaTerreno === 'agua') pana('llegada transitable', JSON.stringify(isla));
-    else pase(`llegada transitable (${isla.llegadaTerreno})`);
+    if (!isla.puerta || !isla.puerta.transitable || !isla.puerta.portal || isla.muro <= 0 || isla.tejado <= 0) {
+      pana('casa espejo tallada', JSON.stringify({ puerta: isla.puerta, muro: isla.muro, tejado: isla.tejado }));
+    } else pase(`casa espejo (puerta ${isla.puerta.fila},${isla.puerta.columna} · muro ${isla.muro} · tejado ${isla.tejado})`);
+    if (!isla.llegadaTransitable || isla.llegadaTerreno === 'agua' || isla.llegadaPortal) {
+      pana('llegada al frente de la casa', JSON.stringify(isla));
+    } else pase(`llegada al frente de la casa (${isla.llegadaFachada} · ${isla.llegadaTerreno})`);
     if (isla.puede !== true) pana('el dueño edita su parcela', JSON.stringify(isla));
     else pase(`dueño edita su parcela (${isla.activo})`);
 
@@ -250,17 +270,100 @@ async function main() {
     if (!espejo || espejo.deltas < 1) pana('espejo local de la parcela', JSON.stringify(espejo));
     else pase(`espejo local con ${espejo.deltas} delta(s) (gen ${espejo.gen})`);
 
-    // Vuelta a la casa.
-    const vuelta = await evaluar(cdp, sessionId, `(() => {
+    // Entrar por la puerta de la casa espejo: mismo interior, otra celda de llegada.
+    const puerta = await evaluar(cdp, sessionId, `(() => {
       const g = window.game;
-      const c = g.gestorMundo.conectores.get('housing-parcela-' + g.idLocalActivo + '-vuelta');
-      if (!c) return false;
-      g.atravesarConector(g.protagonista, c);
-      return true;
+      const c = g.gestorMundo.conectores.get('housing-parcela-casa-' + g.idLocalActivo);
+      if (!c) return null;
+      const cel = g.mapaLaberinto[c.filaO][c.columnaO];
+      return {
+        id: c.id, filaO: c.filaO, columnaO: c.columnaO, destino: c.nodoDestinoId,
+        fachada: cel.fachada, portal: cel.esPortal,
+        filaD: c.filaD, columnaD: c.columnaD,
+      };
     })()`);
-    await esperar(cdp, sessionId, `window.game.nodoActivo?.id?.startsWith('casa-')`, 8000, 'vuelta a la casa');
-    if (vuelta) pase('vuelta a la casa');
-    else pana('conector de vuelta');
+    if (!puerta || puerta.fachada !== 'puerta' || !puerta.portal || puerta.destino !== isla.padre) {
+      pana('portal de la puerta de la isla', JSON.stringify({ puerta, padre: isla.padre }));
+    } else {
+      pase(`portal de la puerta (${puerta.filaO},${puerta.columnaO} → ${puerta.destino})`);
+      const entrado = await evaluar(cdp, sessionId, `(() => {
+        const g = window.game;
+        const c = g.gestorMundo.conectores.get(${JSON.stringify(puerta.id)});
+        g.atravesarConector(g.protagonista, c);
+        return true;
+      })()`);
+      await esperar(cdp, sessionId, `window.game.nodoActivo?.id === ${JSON.stringify(isla.padre)}`, 8000, 'casa desde la isla');
+      await esperar(cdp, sessionId, `window.game.renderer.ambiente === 'casa'`, 5000, 'ambiente casa');
+      const dentro = await evaluar(cdp, sessionId, `(() => {
+        const g = window.game;
+        const raiz = g.gestorMundo.conectores.get('housing-portal-' + g.idLocalActivo);
+        return {
+          fila: g.protagonista.fila, columna: g.protagonista.columna,
+          raizFila: raiz?.filaD ?? -1, raizColumna: raiz?.columnaD ?? -1,
+          ambiente: g.renderer.ambiente,
+        };
+      })()`);
+      if (entrado && dentro.ambiente === 'casa' &&
+          (dentro.fila !== dentro.raizFila || dentro.columna !== dentro.raizColumna)) {
+        pase(`la puerta abre nuestra casa (${dentro.fila},${dentro.columna} ≠ llegada raíz)`);
+      } else pana('la puerta abre nuestra casa', JSON.stringify(dentro));
+
+      const vuelta = await evaluar(cdp, sessionId, `(() => {
+        const g = window.game;
+        const c = g.gestorMundo.conectores.get(${JSON.stringify(puerta.id + '-vuelta')});
+        if (!c) return false;
+        g.atravesarConector(g.protagonista, c);
+        return true;
+      })()`);
+      await esperar(cdp, sessionId, `window.game.nodoActivo?.gen?.nombre === 'isla'`, 8000, 'vuelta a la isla');
+      const posVuelta = await evaluar(cdp, sessionId, `(() => {
+        const g = window.game;
+        return { fila: g.protagonista.fila, columna: g.protagonista.columna };
+      })()`);
+      if (vuelta) {
+        pase(`vuelta a la isla delante de la puerta (${posVuelta.fila},${posVuelta.columna})`);
+      } else pana('conector de vuelta de la puerta');
+    }
+
+    // Océano fuera del nodo: con el jugador en la costa oeste, el borde izquierdo del
+    // canvas debe seguir siendo mar (el fondo no puede quedar negro).
+    await evaluar(cdp, sessionId, `(() => {
+      const g = window.game;
+      const m = g.mapaLaberinto;
+      let oeste = null;
+      for (let f = 0; f < m.length; f++) for (let c = 0; c < m[f].length; c++) {
+        if (!m[f][c].esTransitable) continue;
+        if (!oeste || c < oeste.c) oeste = { f, c };
+      }
+      g.protagonista.fila = oeste.f;
+      g.protagonista.columna = oeste.c;
+    })()`);
+    await SLEEP(1000);
+    const borde = await evaluar(cdp, sessionId, `(() => {
+      const g = window.game;
+      const cv = document.getElementById('mazeCanvas');
+      const ctx = cv.getContext('2d');
+      const top = g.config.ALTO_UI_TOP;
+      const bottom = g.config.ALTO_UI_BOTTOM;
+      const y = Math.floor(top + (cv.height - top - bottom) / 2);
+      const leer = (x) => {
+        const d = ctx.getImageData(x, y, 1, 1).data;
+        return [d[0], d[1], d[2]];
+      };
+      return { y, ancho: cv.width, izq: leer(2), pos: [g.protagonista.fila, g.protagonista.columna] };
+    })()`);
+    let marEnBorde = false;
+    for (let intento = 0; intento < 20 && !marEnBorde; intento++) {
+      const p = await evaluar(cdp, sessionId, `(() => {
+        const cv = document.getElementById('mazeCanvas');
+        const d = cv.getContext('2d').getImageData(2, ${borde.y}, 1, 1).data;
+        return [d[0], d[1], d[2]];
+      })()`);
+      marEnBorde = p[2] > 120 && p[2] > p[0] + 60;
+      if (!marEnBorde) await SLEEP(250);
+    }
+    if (marEnBorde) pase(`mar fuera del nodo en el borde (${borde.ancho}px · pos ${borde.pos.join(',')})`);
+    else pana('mar fuera del nodo', JSON.stringify(borde));
 
     // Recarga: la parcela se regenera y el delta persiste.
     await cdp.comando('Page.reload', {}, sessionId);

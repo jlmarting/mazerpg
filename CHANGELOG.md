@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Parcela exterior v2** (ronda `20261129b`, `spec-03`/`plan-04`, ampliación declarada del mando): isla **50×50** con costa irregular (radio estrellado con armónicos) y **playa** (`arena`); **casa espejo** tallada sobre la parcela (`Celda.fachada`: muro/tejado/puerta) cuya puerta abre el **mismo nodo `casa-{ownerId}`**; el portal casa→isla aterriza en el frente de la puerta, la puerta es el único camino de vuelta y el interior recibe desde la isla en una segunda celda libre. `isla` v1 sigue disponible; la parcela pasa a `parcela-v2-{ownerId}` (los deltas v1 quedan inertes). Render: **mar continuo** en celdas virtuales fuera del nodo (sin costura ni borde), fachada procedimental y **sin niebla ni viñeta** en `exterior`. Suite 54/54 y `smoke_parcela` ampliado (tamaño, playa, casa, puerta y mar).
+
 ### Added
 - **Parcela exterior del housing** (propuesta `20261010a`, ronda `20261129b`): sistema de terreno por celda (`agua`, `cesped`, `camino`, `tierra`) persistido con la sección `|T` de la serialización v2 y el delta `decor.tipoTerreno`; generador **`isla` v1** (anillo de agua, césped, caminos en cruz, árboles dispersos y una única componente transitable, sin enemigos) y tema de render **`exterior`** procedimental derivado de `tipo` + `gen` (`ambienteDeNodo`). El nodo `parcela-{ownerId}` cuelga de la casa por dos portales (ida/vuelta) y sus deltas se espejan como los de la casa; el invitado que visita la casa del host ve su misma parcela en solo lectura.
 

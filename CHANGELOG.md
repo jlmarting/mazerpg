@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Parcela exterior del housing** (propuesta `20261010a`, ronda `20261129b`): sistema de terreno por celda (`agua`, `cesped`, `camino`, `tierra`) persistido con la sección `|T` de la serialización v2 y el delta `decor.tipoTerreno`; generador **`isla` v1** (anillo de agua, césped, caminos en cruz, árboles dispersos y una única componente transitable, sin enemigos) y tema de render **`exterior`** procedimental derivado de `tipo` + `gen` (`ambienteDeNodo`). El nodo `parcela-{ownerId}` cuelga de la casa por dos portales (ida/vuelta) y sus deltas se espejan como los de la casa; el invitado que visita la casa del host ve su misma parcela en solo lectura.
+
 ## [1.7.1] - 2026-11-29
 
 ### Fixed

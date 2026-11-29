@@ -1,6 +1,24 @@
 {
-  "version": 2,
-  "atlas": "pieces_v2",
-  "variantes": {},
-  "rects": {}
+ "version": 2,
+ "atlas": "pieces_v2",
+ "variantes": {
+  "pieza-nueva": {
+   "ranura": "pelo",
+   "generos": [
+    "m"
+   ],
+   "tipo": "overlay",
+   "frames": [
+    "mago_f_walking_0"
+   ]
+  }
+ },
+ "rects": {
+  "pieza-nueva|mago_f_walking_0": {
+   "x": 0,
+   "y": 0,
+   "w": 32,
+   "h": 32
+  }
+ }
 }

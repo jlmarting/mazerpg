@@ -10,7 +10,8 @@
   "sheet_house": "sprites/house.png",
    "sheet_players_f": "sprites/players_f.png",
    "hero_custom_f": "sprites/hero_custom_f.png",
-   "pieces": "sprites/pieces.png"
+   "pieces": "sprites/pieces.png",
+   "pieces_v2": "sprites/pieces_v2.png"
   },
  "mapeo": {
   "jugadores": {

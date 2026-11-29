@@ -5,6 +5,8 @@ import { AvatarCompositor } from './AvatarCompositor';
 import { aparienciaEfectiva } from './avatarTintes';
 import { carasHaciaSuelo, hashCelda, varianteSuelo } from '../world/autotile';
 import type { NivelNodo } from '../world/streaming';
+import { ambienteDeNodo, type Ambiente } from '../world/ambiente';
+import type { NodoMundo } from '../world/mundo';
 
 const LOD_TAMANO_CELDA = 8;
 
@@ -12,7 +14,7 @@ interface CacheNodo {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   valido: boolean;
-  ambiente: 'dungeon' | 'casa' | 'campo';
+  ambiente: Ambiente;
   nivel: 'hot' | 'lod';
   tamanoCelda: number;
 }
@@ -22,7 +24,8 @@ interface NodoRender {
   celdas: Celda[][];
   filas: number;
   columnas: number;
-  tipo: string;
+  tipo: NodoMundo['tipo'];
+  gen?: { nombre: string };
 }
 
 interface NodoRenderEntry {
@@ -45,7 +48,7 @@ export class Renderer {
   /** Portales de housing (todos: ida y vuelta) para dibujarlos como casita con pulso. */
   private portalesHousing: Set<string> = new Set();
   /** Ambiente del nodo activo: 'casa' cambia el tema de suelos/muros. */
-  private ambiente: 'dungeon' | 'casa' | 'campo' = 'dungeon';
+  private ambiente: Ambiente = 'dungeon';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -1113,8 +1116,10 @@ export class Renderer {
     const clave = nivel === 'lod' ? `${nodo.id}:lod` : nodo.id;
     const w = Math.max(1, nodo.columnas) * tam;
     const h = Math.max(1, nodo.filas) * tam;
-    const ambiente: 'dungeon' | 'casa' | 'campo' =
-      nodo.id === '__laberinto__' ? this.ambiente : nodo.tipo === 'personal' ? 'casa' : nodo.tipo === 'abierto' ? 'campo' : 'dungeon';
+    const ambiente: Ambiente = ambienteDeNodo(
+      { id: nodo.id, tipo: nodo.tipo, gen: nodo.gen ?? { nombre: '' } },
+      this.ambiente,
+    );
 
     let entry = this.cacheNodos.get(clave);
     if (!entry || entry.canvas.width !== w || entry.canvas.height !== h || entry.ambiente !== ambiente || entry.nivel !== nivel) {
@@ -1230,6 +1235,10 @@ export class Renderer {
       this.pintarSueloCampo(ctx, celda, fila, columna, x, y, tam);
       return;
     }
+    if (this.ambiente === 'exterior') {
+      this.pintarSueloExterior(ctx, celda, fila, columna, x, y, tam);
+      return;
+    }
     // Tema casa: suelo según el material de la habitación (madera/baldosa/alfombra).
     if (this.ambiente === 'casa') {
       const material = celda.sueloDecor ?? 'madera';
@@ -1283,6 +1292,55 @@ export class Renderer {
     }
   }
 
+  /** Suelo de la parcela: césped, caminos de tierra o tierra desnuda por terreno. */
+  private pintarSueloExterior(ctx: CanvasRenderingContext2D, celda: Celda, fila: number, columna: number, x: number, y: number, tam: number) {
+    const h = hashCelda(fila, columna);
+    const terreno = celda.tipoTerreno;
+    if (terreno === 'camino') {
+      ctx.fillStyle = `rgb(${150 + Math.floor(h * 20)}, ${125 + Math.floor(h * 15)}, ${85 + Math.floor(h * 10)})`;
+      ctx.fillRect(x, y, tam, tam);
+      ctx.fillStyle = 'rgba(0,0,0,0.08)';
+      ctx.fillRect(x + tam * h, y + tam * 0.55, Math.max(1, tam * 0.12), Math.max(1, tam * 0.06));
+      return;
+    }
+    if (terreno === 'tierra') {
+      ctx.fillStyle = `rgb(${120 + Math.floor(h * 25)}, ${92 + Math.floor(h * 20)}, ${60 + Math.floor(h * 15)})`;
+      ctx.fillRect(x, y, tam, tam);
+      return;
+    }
+    if (terreno === 'agua') {
+      this.pintarAgua(ctx, fila, columna, x, y, tam);
+      return;
+    }
+    // Césped (y por defecto): verde con motas y flores deterministas.
+    const g = 120 + Math.floor(h * 50);
+    ctx.fillStyle = `rgb(${45 + Math.floor(h * 20)}, ${g}, ${55 + Math.floor(h * 20)})`;
+    ctx.fillRect(x, y, tam, tam);
+    if (h > 0.82) {
+      const colores = ['#ffd93d', '#ffffff', '#a78bfa'];
+      ctx.fillStyle = colores[Math.floor(hashCelda(columna, fila) * 3) % 3];
+      ctx.beginPath();
+      ctx.arc(x + tam * 0.5, y + tam * 0.5, Math.max(1.5, tam * 0.07), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (h > 0.55) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+      ctx.fillRect(x + tam * h, y + tam * 0.3, Math.max(1, tam * 0.06), Math.max(1, tam * 0.05));
+    }
+  }
+
+  /** Agua del anillo de la isla: dos tonos azules y una cresta clara determinista. */
+  private pintarAgua(ctx: CanvasRenderingContext2D, fila: number, columna: number, x: number, y: number, tam: number) {
+    const h = hashCelda(fila + 31, columna + 17);
+    const azul = 100 + Math.floor(h * 35);
+    ctx.fillStyle = `rgb(${30 + Math.floor(h * 20)}, ${azul}, ${180 + Math.floor(h * 40)})`;
+    ctx.fillRect(x, y, tam, tam);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    const ancho = Math.max(1, tam * (0.12 + h * 0.2));
+    ctx.fillRect(x + tam * 0.2, y + tam * (0.3 + h * 0.4), ancho, Math.max(1, tam * 0.06));
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+    ctx.fillRect(x, y + tam * 0.85, tam, Math.max(1, tam * 0.08));
+  }
+
   /** Árboles y arbustos en las celdas no transitables (sustituyen la piedra). */
   private pintarBloqueMuroCampo(ctx: CanvasRenderingContext2D, fila: number, columna: number, x: number, y: number, tam: number) {
     const h = hashCelda(fila + 7, columna + 13);
@@ -1311,6 +1369,15 @@ export class Renderer {
   private pintarBloqueMuro(ctx: CanvasRenderingContext2D, mapa: Celda[][], fila: number, columna: number, x: number, y: number, tam: number, numFilas: number, numColumnas: number) {
     if (this.ambiente === 'campo') {
       this.pintarBloqueMuroCampo(ctx, fila, columna, x, y, tam);
+      return;
+    }
+    if (this.ambiente === 'exterior') {
+      const celda = mapa[fila][columna];
+      if (celda.tipoTerreno === 'agua') {
+        this.pintarAgua(ctx, fila, columna, x, y, tam);
+      } else {
+        this.pintarBloqueMuroCampo(ctx, fila, columna, x, y, tam);
+      }
       return;
     }
     if (this.ambiente === 'casa') {
@@ -1506,7 +1573,7 @@ export class Renderer {
   }
 
   /** Cambia el tema de render (dungeon vs casa). Invalida las cachés al cambiar. */
-  setAmbiente(ambiente: 'dungeon' | 'casa' | 'campo'): void {
+  setAmbiente(ambiente: Ambiente): void {
     if (this.ambiente !== ambiente) {
       this.ambiente = ambiente;
       this.invalidarCacheLaberinto();

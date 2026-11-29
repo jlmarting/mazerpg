@@ -328,11 +328,71 @@ export function generarNatural(
   return mapa;
 }
 
+/** Dimensiones canónicas de la parcela exterior del housing. */
+export const DIM_PARCELA = { filas: 25, columnas: 25 } as const;
+
+/**
+ * Isla de la parcela exterior: anillo de agua, césped interior, cruz de caminos de
+ * tierra desde el centro y árboles dispersos. Determinista por semilla; garantiza una
+ * única componente transitable para que ningún rincón quede aislado.
+ */
+export function generarIsla(
+  rng: () => number,
+  filas: number,
+  columnas: number,
+  params: Record<string, number | string>,
+): Celda[][] {
+  const mapa = crearMapaVacio(filas, columnas);
+  const anillo = Math.max(1, Math.floor(Number(params.anilloAgua) || 2));
+  const centroF = Math.floor(filas / 2);
+  const centroC = Math.floor(columnas / 2);
+  const fFin = filas - anillo - 1;
+  const cFin = columnas - anillo - 1;
+
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      const celda = mapa[f][c];
+      const enAnillo = f < anillo || c < anillo || f > fFin || c > cFin;
+      if (enAnillo) {
+        celda.tipoTerreno = 'agua';
+        celda.esTransitable = false;
+      } else {
+        celda.tipoTerreno = 'cesped';
+        celda.esTransitable = true;
+      }
+    }
+  }
+
+  // Cruz de caminos de dos celdas de ancho desde el centro hasta el agua.
+  for (let f = anillo; f <= fFin; f++) {
+    for (let c = anillo; c <= cFin; c++) {
+      const enCruz = Math.abs(f - centroF) <= 1 || Math.abs(c - centroC) <= 1;
+      if (enCruz) mapa[f][c].tipoTerreno = 'camino';
+    }
+  }
+
+  // Árboles: césped no transitable, fuera de caminos y del claro central.
+  for (let f = anillo; f <= fFin; f++) {
+    for (let c = anillo; c <= cFin; c++) {
+      const celda = mapa[f][c];
+      if (celda.tipoTerreno !== 'cesped') continue;
+      const claroCentral = Math.abs(f - centroF) <= 2 && Math.abs(c - centroC) <= 2;
+      if (claroCentral) continue;
+      if (rng() < 0.08) celda.esTransitable = false;
+    }
+  }
+
+  conectarTransitables(mapa);
+  sellarComponentesAisladas(mapa);
+  return mapa;
+}
+
 export const GENERADORES: Readonly<Record<string, Readonly<Record<number, GeneradorFn>>>> = {
   mazmorra: { 1: generarMazmorra },
   abierto: { 1: generarAbierto },
   planta: { 1: generarPlanta, 2: generarPlantaHabitaciones },
   natural: { 1: generarNatural },
+  isla: { 1: generarIsla },
 };
 
 export function generarNodo(gen: GenSpec, filas: number, columnas: number): Celda[][] {
@@ -348,7 +408,8 @@ export function generarNodo(gen: GenSpec, filas: number, columnas: number): Celd
   const salas: SalaBSP[] = [];
   const celdas = generador(rng, filas, columnas, gen.params, salas);
   // Un nodo puede pedir un interior limpio (p.ej. la casa: sin comida/burbujas/portales).
-  if (gen.params.sinAmbientales !== 1) {
+  // La isla de la parcela es siempre limpia (terreno, sin objetos de mazmorra).
+  if (gen.params.sinAmbientales !== 1 && gen.nombre !== 'isla') {
     poblarObjetosAmbiente(celdas, rng);
     if (gen.nombre === 'mazmorra') poblarTesoros(celdas, salas, rng);
   }

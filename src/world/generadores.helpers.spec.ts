@@ -2,6 +2,7 @@ import { Celda } from './Celda';
 import { generarNodo, mulberry32, GENERADORES, dimensionesPlanta } from './generadores';
 import { generarLaberintoBSP } from './generation';
 import { NUMERO_FILAS, NUMERO_COLUMNAS, ENEMIGOS_BASE } from './constants';
+import type { GenSpec } from './mundo';
 
 let ok = 0;
 let total = 0;
@@ -294,6 +295,79 @@ function main(): void {
     contarAlcanzables(casaSinAmb) === conSuelo,
     'planta v2: el mobiliario no rompe la conectividad de las habitaciones',
   );
+
+  // --- Isla: parcela exterior del housing ---
+  const genIsla: GenSpec = { nombre: 'isla', version: 1, seed: 42, params: {} };
+  const isla = generarNodo(genIsla, 25, 25);
+  const islaIgual = generarNodo(genIsla, 25, 25);
+
+  let bordeAgua = true;
+  for (let i = 0; i < 25; i++) {
+    if (isla[0][i].tipoTerreno !== 'agua' || isla[24][i].tipoTerreno !== 'agua') bordeAgua = false;
+    if (isla[i][0].tipoTerreno !== 'agua' || isla[i][24].tipoTerreno !== 'agua') bordeAgua = false;
+  }
+  assert(bordeAgua, 'isla: el borde completo es agua');
+
+  let aguaTransitable = false;
+  let agua = 0;
+  let cesped = 0;
+  let camino = 0;
+  let arboles = 0;
+  let ambientales = 0;
+  for (const fila of isla) {
+    for (const cel of fila) {
+      if (cel.tipoTerreno === 'agua') {
+        agua++;
+        if (cel.esTransitable) aguaTransitable = true;
+      }
+      if (cel.tipoTerreno === 'cesped') cesped++;
+      if (cel.tipoTerreno === 'camino') camino++;
+      if (cel.tipoTerreno === 'cesped' && !cel.esTransitable) arboles++;
+      if (cel.alimento || cel.burbuja || cel.cofre || cel.esSalida) ambientales++;
+    }
+  }
+  assert(!aguaTransitable, 'isla: el agua nunca es transitable');
+  assert(agua > 150, `isla: anillo de agua amplio (${agua} celdas)`);
+  assert(cesped > 200, `isla: césped suficiente (${cesped} celdas)`);
+  assert(camino > 20, `isla: caminos de tierra presentes (${camino} celdas)`);
+  assert(arboles > 10, `isla: árboles presentes (${arboles} celdas)`);
+  assert(ambientales === 0, 'isla: sin comida, burbujas, cofres ni salida');
+
+  let determinista = true;
+  for (let f = 0; f < 25 && determinista; f++) {
+    for (let c = 0; c < 25; c++) {
+      const a = isla[f][c];
+      const b = islaIgual[f][c];
+      if (a.tipoTerreno !== b.tipoTerreno || a.esTransitable !== b.esTransitable) {
+        determinista = false;
+        break;
+      }
+    }
+  }
+  assert(determinista, 'isla: misma semilla ⇒ misma isla');
+
+  const alcanzables = new Set<string>();
+  const pila: Array<[number, number]> = [];
+  for (let f = 0; f < 25 && pila.length === 0; f++) {
+    for (let c = 0; c < 25; c++) {
+      if (isla[f][c].esTransitable) { pila.push([f, c]); break; }
+    }
+  }
+  while (pila.length) {
+    const [f, c] = pila.pop()!;
+    const clave = `${f},${c}`;
+    if (alcanzables.has(clave)) continue;
+    alcanzables.add(clave);
+    for (const [df, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as Array<[number, number]>) {
+      const nf = f + df;
+      const nc = c + dc;
+      if (nf < 0 || nc < 0 || nf >= 25 || nc >= 25) continue;
+      if (isla[nf][nc].esTransitable) pila.push([nf, nc]);
+    }
+  }
+  let transitables = 0;
+  for (const fila of isla) for (const cel of fila) if (cel.esTransitable) transitables++;
+  assert(alcanzables.size === transitables, 'isla: una sola componente transitable (sin bolsas)');
 
   console.log(`${ok}/${total} ok`);
 }

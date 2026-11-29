@@ -3,31 +3,117 @@ rules_version = '2';
 service cloud.firestore {
 
 // ============================================================================
-// Reglas Firestore — mazerpg
+// Reglas Firestore — mazerpg (ronda 20261129c)
 // ============================================================================
-// ÁRBOL CERRADO. La app NO usa autenticación (todo el cliente escribe con el
-// SDK web sin request.auth). El endurecimiento previo validaba la forma exacta
-// de cada documento campo a campo, pero usaba construcciones que **deniegan en
-// runtime** y rompían toda operación (verificado 2026-10-13):
-//   * `String.size()` → error (no hay size() sobre string en estas reglas).
-//   * comprobaciones de tipo numérico (`is number`/`is int`/`is float`) → no
-//     casan con los números del SDK web.
-//   * `allow list: if idValido(<comodín>)` → el comodín de colección no es un
-//     string acotado en consultas → deniega list.
-//   * `.get(k, default)` (2 args) → warning y valor nulo.
-// Diseño actual: **solo se sirve el árbol `/partidas/**`**; todo lo demás queda
-// denegado por el catch-all. Dentro del árbol, lectura y escritura permitidas
-// (sin auth, como ya era la decisión documentada).
-// (Pendiente opcional: re-endurecer con validación de forma usando SOLO
-//  construcciones que compilen/rulen bien.)
+// La app NO usa autenticación: todo el cliente escribe con el SDK web sin
+// request.auth. App Check filtra clientes; estas reglas validan FORMA y RUTAS.
+//
+// Lecciones del 2026-10-13 (no repetir):
+//   * nada de `String.size()` — longitudes por `matches()`.
+//   * nada de comprobaciones de tipo numérico (`is number`/`is int`).
+//   * nada de `.get(k, default)` de 2 argumentos.
+//   * nada de condiciones en `allow list` con comodines de colección.
+//
+// Diseño: solo se sirve /partidas/**; cada colección conocida valida claves de
+// primer nivel; cualquier subcolección no declarada queda denegada.
 
 match /databases/{database}/documents {
 
-  // Todo el estado de partida vive bajo /partidas/{pid}/**
+  function idValido(v) {
+    return v is string && v.matches('^[A-Za-z0-9_-]{1,80}$');
+  }
+
+  function soloClaves(d, permitidas) {
+    return d.keys().hasOnly(permitidas);
+  }
+
+  function tiene(d, requeridas) {
+    return d.keys().hasAll(requeridas);
+  }
+
+  function clavesPartida(d) {
+    return soloClaves(d, ['hostId', 'hostNick', 'hostEpoch', 'playerId', 'creacion',
+      'numJugadores', 'estado', 'lastSeen', 'jugadores', 'meta']);
+  }
+
+  function clavesMundo(d) {
+    return soloClaves(d, ['gen', 'ownerId', 'createdAt', 'updatedAt',
+      'ultimaCompactacionTick', 'snapshot']);
+  }
+
+  // --------------------------------------------------------------------------
+  // Sala: estado, roster, fichas y señalización WebRTC.
+  // --------------------------------------------------------------------------
   match /partidas/{pid} {
-    allow read, write: if true;
+    allow read: if true;
+
+    allow create: if idValido(pid)
+      && clavesPartida(request.resource.data)
+      && tiene(request.resource.data, ['hostId', 'hostNick', 'hostEpoch', 'playerId',
+        'creacion', 'numJugadores', 'estado', 'lastSeen', 'jugadores']);
+
+    // Update sin campos obligatorios: las partidas antiguas pueden no tenerlos
+    // y la app los añade con updates parciales.
+    allow update: if idValido(pid) && clavesPartida(request.resource.data);
+    allow delete: if false;
+
+    match /jugadores/{jid} {
+      allow read: if true;
+      allow create, update: if idValido(jid)
+        && soloClaves(request.resource.data, ['nick', 'clase', 'apariencia', 'genero', 'inventario', 'actualizado'])
+        && tiene(request.resource.data, ['nick', 'clase']);
+      allow delete: if false;
+    }
+
+    match /conexiones/{cid} {
+      allow read: if true;
+      // El invitado crea {id,nick}; el host fusiona {offer}; el invitado {answer}.
+      allow create, update: if idValido(cid)
+        && soloClaves(request.resource.data, ['id', 'nick', 'offer', 'answer']);
+      allow delete: if true;
+
+      match /iceCandidatesHost/{iid} {
+        allow read: if true;
+        allow create: if idValido(iid)
+          && soloClaves(request.resource.data, ['candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment']);
+        allow delete: if true;
+        allow update: if false;
+      }
+
+      match /iceCandidatesGuest/{iid} {
+        allow read: if true;
+        allow create: if idValido(iid)
+          && soloClaves(request.resource.data, ['candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment']);
+        allow delete: if true;
+        allow update: if false;
+      }
+    }
+
+    match /mundos/{nodoId} {
+      allow read: if true;
+
+      allow create: if idValido(nodoId)
+        && clavesMundo(request.resource.data)
+        && tiene(request.resource.data, ['gen', 'ownerId', 'createdAt', 'updatedAt']);
+
+      allow update: if idValido(nodoId) && clavesMundo(request.resource.data);
+      allow delete: if false;
+
+      match /deltas/{did} {
+        allow read: if true;
+        allow create: if idValido(did)
+          && tiene(request.resource.data, ['fmt', 'nodoId', 'fila', 'columna', 'autoria', 'tick', 'cambio'])
+          && soloClaves(request.resource.data, ['fmt', 'nodoId', 'fila', 'columna', 'autoria', 'tick', 'cambio'])
+          && request.resource.data.fmt == 1
+          && request.resource.data.nodoId == nodoId;
+        allow delete: if true;
+        allow update: if false;
+      }
+    }
+
+    // Cualquier otra subcolección de una partida queda denegada.
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 

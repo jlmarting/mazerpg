@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "signaling": "node server/signaling.mjs",
     "test": "node scripts/test.mjs",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-mazerpg \"node scripts/rules_test.mjs\"",
     "test:server": "node server/signaling.spec.mjs"
   },
   "devDependencies": {

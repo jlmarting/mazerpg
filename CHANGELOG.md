@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **App Check en modo monitor**: site key por `FIREBASE_APPCHECK_SITE_KEY` (CI) o `config.txt` (local), debug token solo en local y no-op sin site key. Runbook en `docs/app-check.md`.
+- **Arnés de reglas Firestore** (`npm run test:rules`, 19 casos allow/deny) sobre el emulador, sin autenticación.
+
+### Changed
+- **Reglas de Firestore endurecidas**: allowlists por colección (`partidas`, `jugadores`, `conexiones` + ICE, `mundos` + `deltas`), ids validados por patrón y subcolecciones no declaradas denegadas.
+
 ## [1.8.0] - 2026-11-29
 
 ### Changed

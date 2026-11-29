@@ -1,5 +1,5 @@
 import { Celda } from './Celda';
-import { generarNodo, mulberry32, GENERADORES, dimensionesPlanta } from './generadores';
+import { generarNodo, mulberry32, GENERADORES, dimensionesPlanta, huellaCasaEspejo } from './generadores';
 import { generarLaberintoBSP } from './generation';
 import { NUMERO_FILAS, NUMERO_COLUMNAS, ENEMIGOS_BASE } from './constants';
 import type { GenSpec } from './mundo';
@@ -368,6 +368,109 @@ function main(): void {
   let transitables = 0;
   for (const fila of isla) for (const cel of fila) if (cel.esTransitable) transitables++;
   assert(alcanzables.size === transitables, 'isla: una sola componente transitable (sin bolsas)');
+
+  // --- Isla v2: parcela ampliada con costa irregular y casa espejo ---
+  const genIsla2: GenSpec = {
+    nombre: 'isla',
+    version: 2,
+    seed: 7,
+    params: { casaFilas: 9, casaColumnas: 16 },
+  };
+  const isla2 = generarNodo(genIsla2, 50, 50);
+  const isla2Igual = generarNodo(genIsla2, 50, 50);
+
+  let bordeAgua2 = true;
+  for (let i = 0; i < 50; i++) {
+    if (isla2[0][i].tipoTerreno !== 'agua' || isla2[49][i].tipoTerreno !== 'agua') bordeAgua2 = false;
+    if (isla2[i][0].tipoTerreno !== 'agua' || isla2[i][49].tipoTerreno !== 'agua') bordeAgua2 = false;
+  }
+  assert(bordeAgua2, 'isla v2: el borde completo es agua');
+
+  const h2 = huellaCasaEspejo(50, 50, 9, 16);
+  assert(h2.filas === 9 && h2.columnas === 16, 'huella: conserva las dimensiones de la casa');
+  assert(isla2[h2.puerta.fila][h2.puerta.columna].fachada === 'puerta', 'huella: la puerta está tallada');
+  assert(isla2[h2.puerta.fila][h2.puerta.columna].esTransitable, 'huella: la puerta se pisa');
+  assert(isla2[h2.fila0][h2.columna0].fachada === 'muro', 'huella: la esquina es muro');
+  assert(isla2[h2.fila0 + 1][h2.columna0 + 1].fachada === 'tejado', 'huella: dentro hay tejado');
+  assert(!isla2[h2.fila0 + 1][h2.columna0 + 1].esTransitable, 'huella: el tejado no se pisa');
+  assert(isla2[h2.frente.fila][h2.frente.columna].esTransitable, 'huella: el frente es transitable');
+  assert(isla2[h2.frente.fila][h2.frente.columna].fachada === 'ninguna', 'huella: el frente no es fachada');
+
+  let agua2 = 0;
+  let arena2 = 0;
+  let cesped2 = 0;
+  let camino2 = 0;
+  let arboles2 = 0;
+  let transitables2 = 0;
+  for (const fila of isla2) {
+    for (const cel of fila) {
+      if (cel.esTransitable) transitables2++;
+      if (cel.tipoTerreno === 'agua') agua2++;
+      if (cel.tipoTerreno === 'arena') arena2++;
+      if (cel.tipoTerreno === 'cesped') cesped2++;
+      if (cel.tipoTerreno === 'camino') camino2++;
+      if (cel.tipoTerreno === 'cesped' && !cel.esTransitable) arboles2++;
+    }
+  }
+  assert(agua2 > 500, `isla v2: mar amplio (${agua2} celdas de agua)`);
+  assert(arena2 > 40, `isla v2: playa presente (${arena2} celdas de arena)`);
+  assert(cesped2 > 700, `isla v2: césped amplio (${cesped2} celdas)`);
+  assert(camino2 > 60, `isla v2: caminos presentes (${camino2} celdas)`);
+  assert(arboles2 > 40, `isla v2: árboles presentes (${arboles2} celdas)`);
+
+  let arenaSinAgua = 0;
+  for (let f = 0; f < 50; f++) {
+    for (let c = 0; c < 50; c++) {
+      if (isla2[f][c].tipoTerreno !== 'arena') continue;
+      const tocaAgua =
+        isla2[f - 1]?.[c]?.tipoTerreno === 'agua' ||
+        isla2[f + 1]?.[c]?.tipoTerreno === 'agua' ||
+        isla2[f][c - 1]?.tipoTerreno === 'agua' ||
+        isla2[f][c + 1]?.tipoTerreno === 'agua';
+      if (!tocaAgua) arenaSinAgua++;
+    }
+  }
+  assert(arenaSinAgua === 0, 'isla v2: toda la arena toca el agua');
+
+  assert(
+    contarAlcanzables(isla2) === transitables2,
+    'isla v2: una sola componente transitable (sin bolsas)',
+  );
+
+  let determinista2 = true;
+  for (let f = 0; f < 50 && determinista2; f++) {
+    for (let c = 0; c < 50; c++) {
+      const a = isla2[f][c];
+      const b = isla2Igual[f][c];
+      if (a.tipoTerreno !== b.tipoTerreno || a.esTransitable !== b.esTransitable || a.fachada !== b.fachada) {
+        determinista2 = false;
+        break;
+      }
+    }
+  }
+  assert(determinista2, 'isla v2: misma semilla ⇒ misma isla');
+
+  let costaMin = 50;
+  let costaMax = 0;
+  for (let f = 15; f < 35; f++) {
+    let borde = -1;
+    for (let c = 0; c < 50; c++) {
+      if (isla2[f][c].tipoTerreno !== 'agua') { borde = c; break; }
+    }
+    if (borde < 0) continue;
+    if (borde < costaMin) costaMin = borde;
+    if (borde > costaMax) costaMax = borde;
+  }
+  assert(
+    costaMax - costaMin >= 3,
+    `isla v2: la costa es irregular (borde izquierdo entre ${costaMin} y ${costaMax})`,
+  );
+
+  const genIslaV1: GenSpec = { nombre: 'isla', version: 1, seed: 7, params: {} };
+  assert(
+    generarNodo(genIslaV1, 25, 25)[0][0].tipoTerreno === 'agua',
+    'isla v1 sigue disponible y sin cambios',
+  );
 
   console.log(`${ok}/${total} ok`);
 }

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Rects del guerrero en `sprites.json`**: el redibujo de `players.png`/`hero_custom.png` en `c167f7d` dejó el mapeo apuntando a coordenadas viejas y cortaba pies y borde derecho de `idle`/`walking` (m y f). Recalculados por bbox del sprite, 32×32, sin invadir al vecino; diff mínimo (8 rects).
+
 ## [1.7.0] - 2026-11-29
 
 ### Added

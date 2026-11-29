@@ -405,6 +405,12 @@ export function generarIslaV2(
   const ruido = (t: number) =>
     0.5 * armonico(1, t) + 0.28 * armonico(2, t) + 0.14 * armonico(3, t) + 0.08 * armonico(4, t);
 
+  // Bioma costero: playas y acantilados en tramos continuos de ángulo.
+  const fasesCosta = [rng(), rng()].map((v) => v * Math.PI * 2);
+  const bioma = (t: number) =>
+    0.6 * ((1 + Math.sin(2 * t + fasesCosta[0])) / 2) +
+    0.4 * ((1 + Math.sin(5 * t + fasesCosta[1])) / 2);
+
   for (let f = 0; f < filas; f++) {
     for (let c = 0; c < columnas; c++) {
       const celda = mapa[f][c];
@@ -417,8 +423,18 @@ export function generarIslaV2(
       if (q > 1) {
         celda.tipoTerreno = 'agua';
         celda.esTransitable = false;
-      } else if (q > 0.93) {
-        celda.tipoTerreno = 'arena';
+      } else if (bioma(angulo) < 0.44) {
+        // Acantilado: roca no transitable en la banda exterior.
+        if (q > 0.85) {
+          celda.tipoTerreno = 'roca';
+          celda.esTransitable = false;
+        } else {
+          celda.tipoTerreno = 'cesped';
+          celda.esTransitable = true;
+        }
+      } else if (bioma(angulo) > 0.52) {
+        // Playa: arena transitable en la orla.
+        celda.tipoTerreno = q > 0.90 ? 'arena' : 'cesped';
         celda.esTransitable = true;
       } else {
         celda.tipoTerreno = 'cesped';
@@ -427,20 +443,36 @@ export function generarIslaV2(
     }
   }
 
-  // La playa es solo la orla: la arena que no toca agua vuelve a césped.
-  const arenaInterior: Array<[number, number]> = [];
+  // La playa es la arena conectada con el mar: las bolsas de arena tierra adentro
+  // vuelven a césped. Así la orla puede tener varias celdas de ancho sin quedar suelta.
+  const vistosPlaya = new Set<number>();
+  const pilaPlaya: Array<[number, number]> = [];
   for (let f = 0; f < filas; f++) {
     for (let c = 0; c < columnas; c++) {
-      if (mapa[f][c].tipoTerreno !== 'arena') continue;
-      const tocaAgua =
-        mapa[f - 1]?.[c]?.tipoTerreno === 'agua' ||
-        mapa[f + 1]?.[c]?.tipoTerreno === 'agua' ||
-        mapa[f][c - 1]?.tipoTerreno === 'agua' ||
-        mapa[f][c + 1]?.tipoTerreno === 'agua';
-      if (!tocaAgua) arenaInterior.push([f, c]);
+      if (mapa[f][c].tipoTerreno !== 'agua') continue;
+      vistosPlaya.add(f * columnas + c);
+      pilaPlaya.push([f, c]);
     }
   }
-  for (const [f, c] of arenaInterior) mapa[f][c].tipoTerreno = 'cesped';
+  while (pilaPlaya.length > 0) {
+    const [f, c] = pilaPlaya.pop()!;
+    for (const [nf, nc] of [
+      [f - 1, c], [f + 1, c], [f, c - 1], [f, c + 1],
+    ] as Array<[number, number]>) {
+      if (nf < 0 || nc < 0 || nf >= filas || nc >= columnas) continue;
+      const indice = nf * columnas + nc;
+      if (vistosPlaya.has(indice) || mapa[nf][nc].tipoTerreno !== 'arena') continue;
+      vistosPlaya.add(indice);
+      pilaPlaya.push([nf, nc]);
+    }
+  }
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      if (mapa[f][c].tipoTerreno === 'arena' && !vistosPlaya.has(f * columnas + c)) {
+        mapa[f][c].tipoTerreno = 'cesped';
+      }
+    }
+  }
 
   const casaFilas = Math.floor(Number(params.casaFilas) || 0);
   const casaColumnas = Math.floor(Number(params.casaColumnas) || 0);

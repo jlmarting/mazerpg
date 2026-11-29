@@ -413,24 +413,40 @@ function main(): void {
     }
   }
   assert(agua2 > 500, `isla v2: mar amplio (${agua2} celdas de agua)`);
-  assert(arena2 > 40, `isla v2: playa presente (${arena2} celdas de arena)`);
+  assert(arena2 > 25, `isla v2: playa presente (${arena2} celdas de arena)`);
   assert(cesped2 > 700, `isla v2: césped amplio (${cesped2} celdas)`);
   assert(camino2 > 60, `isla v2: caminos presentes (${camino2} celdas)`);
   assert(arboles2 > 40, `isla v2: árboles presentes (${arboles2} celdas)`);
 
-  let arenaSinAgua = 0;
+  const playaAlcanzable = new Set<number>();
+  const pilaPlaya: Array<[number, number]> = [];
   for (let f = 0; f < 50; f++) {
     for (let c = 0; c < 50; c++) {
-      if (isla2[f][c].tipoTerreno !== 'arena') continue;
-      const tocaAgua =
-        isla2[f - 1]?.[c]?.tipoTerreno === 'agua' ||
-        isla2[f + 1]?.[c]?.tipoTerreno === 'agua' ||
-        isla2[f][c - 1]?.tipoTerreno === 'agua' ||
-        isla2[f][c + 1]?.tipoTerreno === 'agua';
-      if (!tocaAgua) arenaSinAgua++;
+      if (isla2[f][c].tipoTerreno === 'agua') {
+        playaAlcanzable.add(f * 50 + c);
+        pilaPlaya.push([f, c]);
+      }
     }
   }
-  assert(arenaSinAgua === 0, 'isla v2: toda la arena toca el agua');
+  while (pilaPlaya.length > 0) {
+    const [f, c] = pilaPlaya.pop()!;
+    for (const [nf, nc] of [
+      [f - 1, c], [f + 1, c], [f, c - 1], [f, c + 1],
+    ] as Array<[number, number]>) {
+      if (nf < 0 || nc < 0 || nf >= 50 || nc >= 50) continue;
+      const indice = nf * 50 + nc;
+      if (playaAlcanzable.has(indice) || isla2[nf][nc].tipoTerreno !== 'arena') continue;
+      playaAlcanzable.add(indice);
+      pilaPlaya.push([nf, nc]);
+    }
+  }
+  let arenaAislada = 0;
+  for (let f = 0; f < 50; f++) {
+    for (let c = 0; c < 50; c++) {
+      if (isla2[f][c].tipoTerreno === 'arena' && !playaAlcanzable.has(f * 50 + c)) arenaAislada++;
+    }
+  }
+  assert(arenaAislada === 0, 'isla v2: la playa está conectada al mar (sin arena tierra adentro)');
 
   assert(
     contarAlcanzables(isla2) === transitables2,
@@ -470,6 +486,51 @@ function main(): void {
   assert(
     generarNodo(genIslaV1, 25, 25)[0][0].tipoTerreno === 'agua',
     'isla v1 sigue disponible y sin cambios',
+  );
+
+  // --- Costa variada: tramos de playa y de acantilado ---
+  const BINS = 36;
+  const marcasPlaya = new Array<boolean>(BINS).fill(false);
+  const marcasRoca = new Array<boolean>(BINS).fill(false);
+  let roca = 0;
+  let rocaTransitable = 0;
+  for (let f = 0; f < 50; f++) {
+    for (let c = 0; c < 50; c++) {
+      const cel = isla2[f][c];
+      if (cel.tipoTerreno === 'roca') {
+        roca++;
+        if (cel.esTransitable) rocaTransitable++;
+      }
+      if (cel.tipoTerreno !== 'arena' && cel.tipoTerreno !== 'roca') continue;
+      const tocaAgua =
+        isla2[f - 1]?.[c]?.tipoTerreno === 'agua' ||
+        isla2[f + 1]?.[c]?.tipoTerreno === 'agua' ||
+        isla2[f][c - 1]?.tipoTerreno === 'agua' ||
+        isla2[f][c + 1]?.tipoTerreno === 'agua';
+      if (!tocaAgua) continue;
+      const angulo = Math.atan2(f - 24.5, c - 24.5);
+      const bin = Math.floor(((angulo + Math.PI) / (2 * Math.PI)) * BINS) % BINS;
+      if (cel.tipoTerreno === 'arena') marcasPlaya[bin] = true;
+      else marcasRoca[bin] = true;
+    }
+  }
+  const rachas = (marcas: boolean[]): number => {
+    if (marcas.every(Boolean)) return 1;
+    let total = 0;
+    for (let i = 0; i < marcas.length; i++) {
+      if (marcas[i] && !marcas[(i - 1 + marcas.length) % marcas.length]) total++;
+    }
+    return total;
+  };
+  assert(roca > 60, `isla v2: acantilados presentes (${roca} celdas de roca)`);
+  assert(rocaTransitable === 0, 'isla v2: la roca nunca es transitable');
+  assert(
+    rachas(marcasPlaya) >= 2,
+    `isla v2: al menos dos tramos de playa (${rachas(marcasPlaya)})`,
+  );
+  assert(
+    rachas(marcasRoca) >= 2,
+    `isla v2: al menos dos tramos de acantilado (${rachas(marcasRoca)})`,
   );
 
   console.log(`${ok}/${total} ok`);

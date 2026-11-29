@@ -1,9 +1,9 @@
 import type { TipoCofre, TipoLlave } from '../core/tesoros';
 
 /** Terreno explícito de la celda; `ninguno` = lo decide el tema del nodo. */
-export type Terreno = 'ninguno' | 'agua' | 'cesped' | 'camino' | 'tierra' | 'arena';
+export type Terreno = 'ninguno' | 'agua' | 'cesped' | 'camino' | 'tierra' | 'arena' | 'roca';
 
-export const TERRENOS: ReadonlyArray<Terreno> = ['ninguno', 'agua', 'cesped', 'camino', 'tierra', 'arena'];
+export const TERRENOS: ReadonlyArray<Terreno> = ['ninguno', 'agua', 'cesped', 'camino', 'tierra', 'arena', 'roca'];
 
 /** Fachada de la casa espejo tallada en la parcela; `ninguna` = terreno normal. */
 export type Fachada = 'ninguna' | 'muro' | 'puerta' | 'tejado';

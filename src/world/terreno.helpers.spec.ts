@@ -104,6 +104,7 @@ function main(): void {
 
   // Parcela v2: playa y fachada de la casa espejo.
   assert(esTerreno('arena'), 'arena es un terreno válido');
+  assert(esTerreno('roca'), 'roca es un terreno válido');
   assert(new Celda(0, 0).fachada === 'ninguna', 'por defecto no hay fachada');
 
   const conArena = mapaBasico(4, 4);

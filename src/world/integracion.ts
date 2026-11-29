@@ -1,6 +1,6 @@
 import { Celda } from './Celda';
 import { GestorMundo, tipoDesdeNombre } from './GestorMundo';
-import { dimensionesPlanta, generarNodo } from './generadores';
+import { DIM_PARCELA, dimensionesPlanta, generarNodo } from './generadores';
 import { eliminarMurosEntre } from './generation';
 import { HousingLocal } from './housing';
 import {
@@ -190,6 +190,103 @@ export interface SembradoMundo {
   casa: NodoMundo;
   portalHousing: ConectorMundo;
   portalHousingVuelta: ConectorMundo;
+  parcela: NodoMundo | null;
+}
+
+export interface ParcelaSembrada {
+  parcela: NodoMundo;
+  portalIda: ConectorMundo;
+  portalVuelta: ConectorMundo;
+}
+
+/**
+ * Parcela exterior: nodo personal `parcela-{ownerId}` generado con `isla`, hijo de la
+ * casa, enlazado por dos portales de teletransporte (casa ⇄ parcela). Idempotente.
+ * La isla no se persiste como nodo: se regenera por semilla; solo viajan sus deltas.
+ */
+export function sembrarParcelaJugador(params: {
+  gestor: GestorMundo;
+  housing: HousingLocal;
+  ownerId: string;
+  casa: NodoMundo;
+}): ParcelaSembrada | null {
+  const { gestor, housing, ownerId, casa } = params;
+  if (!gestor.mundo.has(casa.id)) return null;
+  const id = `parcela-${ownerId}`;
+  let parcela = gestor.mundo.get(id) ?? null;
+  if (!parcela) {
+    const gen: GenSpec = {
+      nombre: 'isla',
+      version: 1,
+      seed: semillaDerivada(casa.gen.seed, id),
+      params: { anilloAgua: 2 },
+    };
+    parcela = {
+      id,
+      padreId: casa.id,
+      transform: { df: 0, dc: 0 },
+      filas: DIM_PARCELA.filas,
+      columnas: DIM_PARCELA.columnas,
+      tipo: 'personal',
+      gen,
+      celdas: generarNodo(gen, DIM_PARCELA.filas, DIM_PARCELA.columnas),
+      ownerId,
+      poblacion: { modo: 'ninguna' },
+    };
+    gestor.mundo.set(id, parcela);
+  }
+
+  // Llegada en la isla: celda transitable más céntrica (la cruz de caminos).
+  const llegadaIsla =
+    celdaCentral(celdasTransitables(parcela.celdas), { fila: -1, columna: -1 }, parcela.filas, parcela.columnas) ??
+    celdasTransitables(parcela.celdas)[0] ?? { fila: 0, columna: 0 };
+
+  // Puerta en la casa: celda libre transitable que no pise otro portal.
+  const libresCasa = celdasTransitables(casa.celdas).filter(({ fila, columna }) => !casa.celdas[fila][columna].esPortal);
+  const candidatasCasa = libresCasa.length > 0 ? libresCasa : celdasTransitables(casa.celdas);
+  const puertaCasa =
+    (candidatasCasa.length > 0
+      ? celdaCentral(candidatasCasa, { fila: -1, columna: -1 }, casa.filas, casa.columnas)
+      : null) ?? { fila: 0, columna: 0 };
+
+  const idIda = `housing-parcela-${ownerId}`;
+  let portalIda = gestor.conectores.get(idIda) ?? null;
+  if (!portalIda) {
+    portalIda = {
+      id: idIda,
+      tipo: 'portal',
+      nodoOrigenId: casa.id,
+      filaO: puertaCasa.fila,
+      columnaO: puertaCasa.columna,
+      nodoDestinoId: parcela.id,
+      filaD: llegadaIsla.fila,
+      columnaD: llegadaIsla.columna,
+      housingOwnerId: ownerId,
+      lado: null,
+    };
+    gestor.registrarPortalPersonal(portalIda);
+    housing.registrarPortal(portalIda);
+  }
+
+  const idVuelta = `${idIda}-vuelta`;
+  let portalVuelta = gestor.conectores.get(idVuelta) ?? null;
+  if (!portalVuelta) {
+    portalVuelta = {
+      id: idVuelta,
+      tipo: 'entrada',
+      nodoOrigenId: parcela.id,
+      filaO: llegadaIsla.fila,
+      columnaO: llegadaIsla.columna,
+      nodoDestinoId: casa.id,
+      filaD: puertaCasa.fila,
+      columnaD: puertaCasa.columna,
+      housingOwnerId: ownerId,
+      lado: null,
+    };
+    gestor.registrarPortalPersonal(portalVuelta);
+  }
+
+  return { parcela, portalIda, portalVuelta };
 }
 
 function celdasTransitables(celdas: Celda[][]): Array<{ fila: number; columna: number }> {
@@ -539,6 +636,8 @@ export function sembrarMundoBase(params: {
 
   housing.guardarCasa(casa);
 
+  const parcela = sembrarParcelaJugador({ gestor, housing, ownerId: idLocal, casa })?.parcela ?? null;
+
   return {
     nodoActivoId: raiz.id,
     nodoHijo: hijo,
@@ -547,6 +646,7 @@ export function sembrarMundoBase(params: {
     casa,
     portalHousing,
     portalHousingVuelta,
+    parcela,
   };
 }
 
@@ -554,6 +654,7 @@ export interface CasaJugadorSembrada {
   casa: NodoMundo;
   portal: ConectorMundo;
   portalVuelta: ConectorMundo;
+  parcela: NodoMundo | null;
 }
 
 /**
@@ -644,7 +745,9 @@ export function sembrarCasaJugador(params: {
     gestor.registrarPortalPersonal(portalVuelta);
   }
 
-  return { casa, portal, portalVuelta };
+  const parcela = sembrarParcelaJugador({ gestor, housing, ownerId, casa })?.parcela ?? null;
+
+  return { casa, portal, portalVuelta, parcela };
 }
 
 /**

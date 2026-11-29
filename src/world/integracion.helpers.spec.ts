@@ -1,6 +1,6 @@
 import { Celda } from './Celda';
 import { GestorMundo } from './GestorMundo';
-import { generarNodo, dimensionesPlanta } from './generadores';
+import { generarNodo, dimensionesPlanta, DIM_PARCELA } from './generadores';
 import {
   aplicarDeltaConPersistencia,
   arrancarMundoGestor,
@@ -12,6 +12,7 @@ import {
   sembrarCadenaZonas,
   sembrarCasaJugador,
   sembrarMundoBase,
+  sembrarParcelaJugador,
   type NodoPersistidoLike,
   type PersistenciaMundoLike,
 } from './integracion';
@@ -1013,8 +1014,8 @@ async function main(): Promise<void> {
       'con las mismas dimensiones la cadena mantiene la fila',
     );
     assert(
-      gestorCadena.mundo.size === 6,
-      'la cadena deja root + zona1 + 3 zonas + casa en el gestor',
+      gestorCadena.mundo.size === 7,
+      'la cadena deja root + zona1 + 3 zonas + casa + parcela en el gestor',
     );
     const ida2 = gestorCadena.conectores.get('conector-zona-abierto-2');
     gestorCadena.activarNodo('zona-abierto-1');
@@ -1042,9 +1043,93 @@ async function main(): Promise<void> {
     const creadas2 = sembrarCadenaZonas(gestorCadena, baseCadena.nodoHijo, 3, { filas: 20, columnas: 20 });
     assert(creadas2.length === 3, 'la cadena es idempotente en nodos');
     assert(
-      gestorCadena.mundo.size === 6 && gestorCadena.conectores.size === conectoresAntes,
+      gestorCadena.mundo.size === 7 && gestorCadena.conectores.size === conectoresAntes,
       'la cadena no duplica nodos ni conectores al repetirse',
     );
+  }
+
+  // --- Parcela exterior: isla personal colgada de la casa ---
+  {
+    const gestorP = new GestorMundo();
+    gestorP.crearMundoInicial(GEN_RAIZ, 20, 20);
+    const housingP = new HousingLocal('L1', new AlmacenTest());
+    const casaP = sembrarCasaJugador({ gestor: gestorP, housing: housingP, ownerId: 'L1' });
+    assert(casaP !== null, 'parcela: hay casa de la que colgar la isla');
+    if (casaP) {
+      const p1 = sembrarParcelaJugador({
+        gestor: gestorP,
+        housing: housingP,
+        ownerId: 'L1',
+        casa: casaP.casa,
+      });
+      assert(p1 !== null, 'sembrarParcelaJugador produce la parcela');
+      if (p1) {
+        assert(p1.parcela.id === 'parcela-L1', 'la parcela es parcela-{ownerId}');
+        assert(
+          p1.parcela.tipo === 'personal' && p1.parcela.ownerId === 'L1',
+          'la parcela es personal y del dueño',
+        );
+        assert(p1.parcela.gen.nombre === 'isla', 'la parcela se genera con el generador isla');
+        assert(
+          p1.parcela.filas === DIM_PARCELA.filas && p1.parcela.columnas === DIM_PARCELA.columnas,
+          'la parcela usa las dimensiones canónicas',
+        );
+        assert(p1.parcela.poblacion?.modo === 'ninguna', 'la parcela no tiene enemigos');
+        assert(
+          p1.portalIda.nodoOrigenId === casaP.casa.id &&
+            p1.portalIda.nodoDestinoId === p1.parcela.id &&
+            p1.portalIda.housingOwnerId === 'L1',
+          'portal de ida: casa → parcela',
+        );
+        assert(
+          p1.portalVuelta.nodoOrigenId === p1.parcela.id &&
+            p1.portalVuelta.nodoDestinoId === casaP.casa.id,
+          'portal de vuelta: parcela → casa',
+        );
+        const llegada = p1.parcela.celdas[p1.portalIda.filaD][p1.portalIda.columnaD];
+        assert(llegada.esTransitable, 'la llegada a la parcela es transitable');
+        assert(llegada.tipoTerreno !== 'agua', 'la llegada a la parcela no es agua');
+        const puerta = casaP.casa.celdas[p1.portalIda.filaO][p1.portalIda.columnaO];
+        assert(puerta.esTransitable, 'la puerta de la casa es transitable');
+        assert(
+          p1.portalIda.filaO !== casaP.portal.filaO ||
+            p1.portalIda.columnaO !== casaP.portal.columnaO,
+          'la puerta de la parcela no pisa el portal raíz⇄casa',
+        );
+
+        const antes = gestorP.conectores.size;
+        const p2 = sembrarParcelaJugador({
+          gestor: gestorP,
+          housing: housingP,
+          ownerId: 'L1',
+          casa: casaP.casa,
+        });
+        assert(
+          p2 !== null && p2.parcela.id === p1.parcela.id && p2.portalIda.id === p1.portalIda.id,
+          'sembrarParcelaJugador es idempotente',
+        );
+        assert(gestorP.conectores.size === antes, 'la segunda siembra no duplica conectores');
+
+        const gestorViaje = gestorP;
+        const salida = gestorViaje.atravesar(p1.portalIda.id);
+        assert(
+          gestorViaje.nodoActivoId === p1.parcela.id &&
+            salida.fila === p1.portalIda.filaD &&
+            salida.columna === p1.portalIda.columnaD,
+          'atravesar la puerta deja al jugador en la parcela',
+        );
+        const vuelta = gestorViaje.atravesar(p1.portalVuelta.id);
+        assert(
+          gestorViaje.nodoActivoId === casaP.casa.id &&
+            vuelta.fila === p1.portalVuelta.filaD,
+          'la vuelta deja al jugador en la casa',
+        );
+        assert(
+          !puedeEditarNodo(p1.parcela, 'L9') && puedeEditarNodo(p1.parcela, 'L1'),
+          'solo el dueño edita su parcela; el invitado solo visita',
+        );
+      }
+    }
   }
 
   console.log(`${ok}/${total} ok`);

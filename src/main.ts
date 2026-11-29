@@ -166,6 +166,8 @@ class Game implements IGame {
   private readonly espejo: EspejoLocal = new EspejoLocal();
   /** Casas sembradas por el host, por dueño (`idLocal`): ownerId → nodoId. */
   private casasEspejo: Map<string, string> = new Map();
+  /** Parcelas exteriores sembradas, por dueño: ownerId → nodoId. */
+  private parcelasEspejo: Map<string, string> = new Map();
   private deltasCasaPendientes: DeltaMundo[] = [];
   private timerEspejoCasa: number | null = null;
   private firebaseHeartbeatInterval: number | null = null;
@@ -2949,6 +2951,11 @@ class Game implements IGame {
       this.casasEspejo.set(this.idLocalActivo, sembrado.casa.id);
       const doc = this.espejo.cargarDoc(sembrado.casa.id);
       if (doc) rehidratarHistoria(sembrado.casa.celdas, doc);
+      if (sembrado.parcela) {
+        this.parcelasEspejo.set(this.idLocalActivo, sembrado.parcela.id);
+        const docParcela = this.espejo.cargarDoc(sembrado.parcela.id);
+        if (docParcela) rehidratarHistoria(sembrado.parcela.celdas, docParcela);
+      }
       this.registrarEventoLog(
         'Mundo conectado: salida a zona y portal de casa personal registrados.',
       );
@@ -2973,8 +2980,16 @@ class Game implements IGame {
     });
     if (!sembrada) return;
     this.casasEspejo.set(ownerId, sembrada.casa.id);
+    if (sembrada.parcela) this.parcelasEspejo.set(ownerId, sembrada.parcela.id);
     if (this.persistenciaMundo) {
       void this.persistenciaMundo.guardarNodo(sembrada.casa.id, sembrada.casa.gen, sembrada.casa.ownerId);
+      if (sembrada.parcela) {
+        void this.persistenciaMundo.guardarNodo(
+          sembrada.parcela.id,
+          sembrada.parcela.gen,
+          sembrada.parcela.ownerId,
+        );
+      }
     }
     this.invalidarPortalesHousing();
     this.registrarEventoLog(`Casa de ${ownerId} asegurada (${sembrada.casa.id}).`);
@@ -3033,7 +3048,16 @@ class Game implements IGame {
           housing: this.housing,
           ownerId: persistido.ownerId,
         });
-        if (sembrada) this.casasEspejo.set(persistido.ownerId, sembrada.casa.id);
+        if (sembrada) {
+          this.casasEspejo.set(persistido.ownerId, sembrada.casa.id);
+          if (sembrada.parcela) {
+            this.parcelasEspejo.set(persistido.ownerId, sembrada.parcela.id);
+            const historiaParcela = await this.persistenciaMundo.cargarNodo(sembrada.parcela.id);
+            if (historiaParcela) {
+              rehidratarHistoria(sembrada.parcela.celdas, historiaParcela);
+            }
+          }
+        }
       }
       this.invalidarPortalesHousing();
     } catch (e) {
@@ -4321,7 +4345,7 @@ class Game implements IGame {
    */
   private programarGuardadoCasa(delta: DeltaMundo): void {
     if (this.persistenciaMundo) return;
-    if (!this.esNodoCasaEspejo(delta.nodoId)) return;
+    if (!this.esNodoPersonalEspejo(delta.nodoId)) return;
     this.deltasCasaPendientes.push(delta);
     if (this.timerEspejoCasa !== null) window.clearTimeout(this.timerEspejoCasa);
     this.timerEspejoCasa = window.setTimeout(() => {
@@ -4331,8 +4355,11 @@ class Game implements IGame {
   }
 
   /** ¿El nodo es la casa de algún jugador sembrada por este host? */
-  private esNodoCasaEspejo(nodoId: string): boolean {
+  private esNodoPersonalEspejo(nodoId: string): boolean {
     for (const id of this.casasEspejo.values()) {
+      if (id === nodoId) return true;
+    }
+    for (const id of this.parcelasEspejo.values()) {
       if (id === nodoId) return true;
     }
     return false;
@@ -4350,7 +4377,7 @@ class Game implements IGame {
     if (pendientes.length === 0) return;
     const porNodo = new Map<string, DeltaMundo[]>();
     for (const delta of pendientes) {
-      if (!this.esNodoCasaEspejo(delta.nodoId)) continue;
+      if (!this.esNodoPersonalEspejo(delta.nodoId)) continue;
       const lista = porNodo.get(delta.nodoId);
       if (lista) lista.push(delta);
       else porNodo.set(delta.nodoId, [delta]);
@@ -4402,7 +4429,7 @@ class Game implements IGame {
    */
   private espejoEnemigosCasa(nodoSalienteId: string, fotoEnemigos: EnemigoFoto[] | null): void {
     if (this.persistenciaMundo) return;
-    if (!this.esNodoCasaEspejo(nodoSalienteId)) return;
+    if (!this.esNodoPersonalEspejo(nodoSalienteId)) return;
     if (!fotoEnemigos || fotoEnemigos.length === 0) return;
     this.vaciarEspejoCasa(); // los deltas pendientes viajan en el mismo doc antes de la fusión
     const doc = this.espejo.cargarDoc(nodoSalienteId);

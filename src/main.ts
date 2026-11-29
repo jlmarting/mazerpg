@@ -63,6 +63,7 @@ import { ArbitroDeltas } from './world/ArbitroDeltas';
 import { abrirCeldaCostura, celdaDestinoEnCostura } from './world/costura';
 import { consolidarDeltasNodo, costurasDeNodo, type NodoRemoto } from './world/mundoRemoto';
 import { calcularStreaming, type NivelNodo, type SeleccionStreaming } from './world/streaming';
+import { ambienteDeMensaje, ambienteDeNodo, type Ambiente } from './world/ambiente';
 import { aplicarDelta, conTickAutor, consolidarCeldasLWW, FMT_DELTA, leerSnapshotNodo, rehidratarHistoria, restaurarEnemigos, type ConectorMundo, type DeltaMundo, type EnemigoFoto, type GenSpec, type NodoMundo, type SnapshotNodo } from './world/mundo';
 
 declare global {
@@ -165,6 +166,8 @@ class Game implements IGame {
   private readonly espejo: EspejoLocal = new EspejoLocal();
   /** Casas sembradas por el host, por dueño (`idLocal`): ownerId → nodoId. */
   private casasEspejo: Map<string, string> = new Map();
+  /** Parcelas exteriores sembradas, por dueño: ownerId → nodoId. */
+  private parcelasEspejo: Map<string, string> = new Map();
   private deltasCasaPendientes: DeltaMundo[] = [];
   private timerEspejoCasa: number | null = null;
   private firebaseHeartbeatInterval: number | null = null;
@@ -207,7 +210,7 @@ class Game implements IGame {
   private portalesInactivosCache: Set<string> = new Set();
   private portalesInactivosRecalculadoEn: number = Number.NEGATIVE_INFINITY;
   /** Tema de render del nodo que el host tiene activo; el invitado no tiene árbol propio. */
-  private ambienteRemoto: 'casa' | 'dungeon' | 'campo' | null = null;
+  private ambienteRemoto: Ambiente | null = null;
   private readonly INTERVALO_PORTALES_MS: number = 250;
   /** Debounce del guardado del espejo de la casa (solo sin Firebase). */
   private static readonly DEBOUNCE_ESPEJO_CASA_MS = 1500;
@@ -408,7 +411,7 @@ class Game implements IGame {
         transform: { df: 0, dc: 0 },
         filas: this.mapaLaberinto.length,
         columnas: this.mapaLaberinto[0]?.length ?? 0,
-        tipo: this.ambienteRemoto === 'casa' ? 'personal' : 'mazmorra',
+        tipo: this.ambienteRemoto === 'casa' || this.ambienteRemoto === 'exterior' ? 'personal' : 'mazmorra',
         gen: { nombre: 'mazmorra', version: 1, seed: 0, params: {} },
         celdas: this.mapaLaberinto,
         ownerId: null,
@@ -472,7 +475,7 @@ class Game implements IGame {
       descubiertos: this.nodosDescubiertos,
       activoId: this.gestorMundo.nodoActivoId,
       jugador: this.worldDesdeCeldaActiva(this.protagonista.fila, this.protagonista.columna),
-      casaActiva: this.nodoActivo?.tipo === 'personal',
+      casaActiva: this.nodoActivo ? ambienteDeNodo(this.nodoActivo) === 'casa' : false,
     };
   }
 
@@ -2401,7 +2404,7 @@ class Game implements IGame {
       if (btnBotin) btnBotin.style.display = this.config.vistaDebugActivada ? 'block' : 'none';
       if (btnRestart) btnRestart.style.display = this.config.vistaDebugActivada ? 'block' : 'none';
       if (btnTeleportHousing) {
-        const enCasa = this.nodoActivo?.tipo === 'personal';
+        const enCasa = this.nodoActivo ? ambienteDeNodo(this.nodoActivo) === 'casa' : false;
         btnTeleportHousing.style.display = this.config.vistaDebugActivada ? 'block' : 'none';
         btnTeleportHousing.innerHTML = enCasa
           ? '🏠 AL MAPA<div class="cooldown-overlay"></div>'
@@ -2948,6 +2951,11 @@ class Game implements IGame {
       this.casasEspejo.set(this.idLocalActivo, sembrado.casa.id);
       const doc = this.espejo.cargarDoc(sembrado.casa.id);
       if (doc) rehidratarHistoria(sembrado.casa.celdas, doc);
+      if (sembrado.parcela) {
+        this.parcelasEspejo.set(this.idLocalActivo, sembrado.parcela.id);
+        const docParcela = this.espejo.cargarDoc(sembrado.parcela.id);
+        if (docParcela) rehidratarHistoria(sembrado.parcela.celdas, docParcela);
+      }
       this.registrarEventoLog(
         'Mundo conectado: salida a zona y portal de casa personal registrados.',
       );
@@ -2972,8 +2980,16 @@ class Game implements IGame {
     });
     if (!sembrada) return;
     this.casasEspejo.set(ownerId, sembrada.casa.id);
+    if (sembrada.parcela) this.parcelasEspejo.set(ownerId, sembrada.parcela.id);
     if (this.persistenciaMundo) {
       void this.persistenciaMundo.guardarNodo(sembrada.casa.id, sembrada.casa.gen, sembrada.casa.ownerId);
+      if (sembrada.parcela) {
+        void this.persistenciaMundo.guardarNodo(
+          sembrada.parcela.id,
+          sembrada.parcela.gen,
+          sembrada.parcela.ownerId,
+        );
+      }
     }
     this.invalidarPortalesHousing();
     this.registrarEventoLog(`Casa de ${ownerId} asegurada (${sembrada.casa.id}).`);
@@ -3032,7 +3048,16 @@ class Game implements IGame {
           housing: this.housing,
           ownerId: persistido.ownerId,
         });
-        if (sembrada) this.casasEspejo.set(persistido.ownerId, sembrada.casa.id);
+        if (sembrada) {
+          this.casasEspejo.set(persistido.ownerId, sembrada.casa.id);
+          if (sembrada.parcela) {
+            this.parcelasEspejo.set(persistido.ownerId, sembrada.parcela.id);
+            const historiaParcela = await this.persistenciaMundo.cargarNodo(sembrada.parcela.id);
+            if (historiaParcela) {
+              rehidratarHistoria(sembrada.parcela.celdas, historiaParcela);
+            }
+          }
+        }
       }
       this.invalidarPortalesHousing();
     } catch (e) {
@@ -3337,7 +3362,7 @@ class Game implements IGame {
     // en el mensaje 'mapa' (si no, la casa se pintaba como mazmorra).
     const ambiente = !this.esHost && this.mpActivo && this.ambienteRemoto !== null
       ? this.ambienteRemoto
-      : (this.nodoActivo?.tipo === 'personal' ? 'casa' : this.nodoActivo?.tipo === 'abierto' ? 'campo' : 'dungeon');
+      : (this.nodoActivo ? ambienteDeNodo(this.nodoActivo) : 'dungeon');
     this.renderer.setAmbiente(ambiente);
 
     let persistence = this.config.TIEMPO_DESVANECIMIENTO_NIEBLA;
@@ -3763,7 +3788,7 @@ class Game implements IGame {
     }
     if (!enviadoCompacto) {
         const mapaCompacto = serializarMapa(this.mapaLaberinto, { v2: true });
-        const ambiente = this.nodoActivo?.tipo === 'personal' ? 'casa' : this.nodoActivo?.tipo === 'abierto' ? 'campo' : 'dungeon';
+        const ambiente = this.nodoActivo ? ambienteDeNodo(this.nodoActivo) : 'dungeon';
         const activo = this.nodoActivo;
         const transformActivo = this.gestorMundo.nodoActivoId
             ? this.gestorMundo.transformAbsoluto(this.gestorMundo.nodoActivoId)
@@ -4170,10 +4195,11 @@ class Game implements IGame {
       this.registrarEventoLog('El housing solo está disponible en el lado local (host/solo).');
       return;
     }
-    const enCasa = this.nodoActivo?.tipo === 'personal';
+    const nodoActivo = this.nodoActivo;
+    const enHousing = nodoActivo?.tipo === 'personal';
     let conector: ConectorMundo | null = null;
     for (const c of this.gestorMundo.conectores.values()) {
-      if (enCasa) {
+      if (enHousing) {
         if (c.tipo === 'entrada' && c.nodoOrigenId === this.gestorMundo.nodoActivoId && c.housingOwnerId !== null) {
           conector = c;
           break;
@@ -4269,7 +4295,7 @@ class Game implements IGame {
       tipo: 'mundo',
       version: 2,
       nodoActivoId: activo.id,
-      ambiente: activo.tipo === 'personal' ? 'casa' : activo.tipo === 'abierto' ? 'campo' : 'dungeon',
+      ambiente: ambienteDeNodo(activo),
       dificultad: this.config.dificultad,
       continuo: activo.tipo !== 'personal' && remotos.length > 1,
       nodos: remotos,
@@ -4319,7 +4345,7 @@ class Game implements IGame {
    */
   private programarGuardadoCasa(delta: DeltaMundo): void {
     if (this.persistenciaMundo) return;
-    if (!this.esNodoCasaEspejo(delta.nodoId)) return;
+    if (!this.esNodoPersonalEspejo(delta.nodoId)) return;
     this.deltasCasaPendientes.push(delta);
     if (this.timerEspejoCasa !== null) window.clearTimeout(this.timerEspejoCasa);
     this.timerEspejoCasa = window.setTimeout(() => {
@@ -4329,8 +4355,11 @@ class Game implements IGame {
   }
 
   /** ¿El nodo es la casa de algún jugador sembrada por este host? */
-  private esNodoCasaEspejo(nodoId: string): boolean {
+  private esNodoPersonalEspejo(nodoId: string): boolean {
     for (const id of this.casasEspejo.values()) {
+      if (id === nodoId) return true;
+    }
+    for (const id of this.parcelasEspejo.values()) {
       if (id === nodoId) return true;
     }
     return false;
@@ -4348,7 +4377,7 @@ class Game implements IGame {
     if (pendientes.length === 0) return;
     const porNodo = new Map<string, DeltaMundo[]>();
     for (const delta of pendientes) {
-      if (!this.esNodoCasaEspejo(delta.nodoId)) continue;
+      if (!this.esNodoPersonalEspejo(delta.nodoId)) continue;
       const lista = porNodo.get(delta.nodoId);
       if (lista) lista.push(delta);
       else porNodo.set(delta.nodoId, [delta]);
@@ -4400,7 +4429,7 @@ class Game implements IGame {
    */
   private espejoEnemigosCasa(nodoSalienteId: string, fotoEnemigos: EnemigoFoto[] | null): void {
     if (this.persistenciaMundo) return;
-    if (!this.esNodoCasaEspejo(nodoSalienteId)) return;
+    if (!this.esNodoPersonalEspejo(nodoSalienteId)) return;
     if (!fotoEnemigos || fotoEnemigos.length === 0) return;
     this.vaciarEspejoCasa(); // los deltas pendientes viajan en el mismo doc antes de la fusión
     const doc = this.espejo.cargarDoc(nodoSalienteId);
@@ -5517,7 +5546,8 @@ class Game implements IGame {
     const nodo = this.nodoActivo;
     if (!nodo || nodo.tipo !== 'personal') return;
     if (puedeEditarNodo(nodo, this.idLocalActivo)) return;
-    this.registrarEventoLog(`Casa de ${nodo.ownerId ?? 'otro jugador'}: solo visita (no puedes editar).`);
+    const queEs = ambienteDeNodo(nodo) === 'exterior' ? 'Parcela' : 'Casa';
+    this.registrarEventoLog(`${queEs} de ${nodo.ownerId ?? 'otro jugador'}: solo visita (no puedes editar).`);
   }
 
   private atravesarConector(entidad: any, conector: ConectorMundo): void {
@@ -6107,7 +6137,7 @@ class Game implements IGame {
             break;
         case 'mundo': {
             this.mundoRemotoCompacto = true;
-            this.ambienteRemoto = msg.ambiente === 'casa' ? 'casa' : msg.ambiente === 'campo' ? 'campo' : 'dungeon';
+            this.ambienteRemoto = ambienteDeMensaje(msg.ambiente);
             const offsetPrevio = this.renderer.obtenerOffsetCamaraMundo(
                 this.worldDesdeCeldaActiva(this.protagonista.visualFila, this.protagonista.visualColumna),
                 this.config,
@@ -6138,7 +6168,7 @@ class Game implements IGame {
         }
         case 'mapa': {
             this.mundoRemotoCompacto = false;
-            this.ambienteRemoto = msg.ambiente === 'casa' ? 'casa' : msg.ambiente === 'campo' ? 'campo' : 'dungeon';
+            this.ambienteRemoto = ambienteDeMensaje(msg.ambiente);
             const offsetPrevio = this.renderer.obtenerOffsetCamaraMundo(
                 this.worldDesdeCeldaActiva(this.protagonista.visualFila, this.protagonista.visualColumna),
                 this.config,

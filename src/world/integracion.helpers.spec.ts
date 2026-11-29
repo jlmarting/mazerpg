@@ -1,6 +1,6 @@
 import { Celda } from './Celda';
 import { GestorMundo } from './GestorMundo';
-import { generarNodo, dimensionesPlanta } from './generadores';
+import { generarNodo, dimensionesPlanta, huellaCasaEspejo } from './generadores';
 import {
   aplicarDeltaConPersistencia,
   arrancarMundoGestor,
@@ -12,6 +12,7 @@ import {
   sembrarCadenaZonas,
   sembrarCasaJugador,
   sembrarMundoBase,
+  sembrarParcelaJugador,
   type NodoPersistidoLike,
   type PersistenciaMundoLike,
 } from './integracion';
@@ -1013,8 +1014,8 @@ async function main(): Promise<void> {
       'con las mismas dimensiones la cadena mantiene la fila',
     );
     assert(
-      gestorCadena.mundo.size === 6,
-      'la cadena deja root + zona1 + 3 zonas + casa en el gestor',
+      gestorCadena.mundo.size === 7,
+      'la cadena deja root + zona1 + 3 zonas + casa + parcela en el gestor',
     );
     const ida2 = gestorCadena.conectores.get('conector-zona-abierto-2');
     gestorCadena.activarNodo('zona-abierto-1');
@@ -1042,9 +1043,125 @@ async function main(): Promise<void> {
     const creadas2 = sembrarCadenaZonas(gestorCadena, baseCadena.nodoHijo, 3, { filas: 20, columnas: 20 });
     assert(creadas2.length === 3, 'la cadena es idempotente en nodos');
     assert(
-      gestorCadena.mundo.size === 6 && gestorCadena.conectores.size === conectoresAntes,
+      gestorCadena.mundo.size === 7 && gestorCadena.conectores.size === conectoresAntes,
       'la cadena no duplica nodos ni conectores al repetirse',
     );
+  }
+
+  // --- Parcela v2: isla personal colgada de la casa, con casa espejo y puerta ---
+  {
+    const gestorP = new GestorMundo();
+    gestorP.crearMundoInicial(GEN_RAIZ, 20, 20);
+    const housingP = new HousingLocal('L1', new AlmacenTest());
+    const casaP = sembrarCasaJugador({ gestor: gestorP, housing: housingP, ownerId: 'L1' });
+    assert(casaP !== null, 'parcela: hay casa de la que colgar la isla');
+    if (casaP) {
+      const p1 = sembrarParcelaJugador({
+        gestor: gestorP,
+        housing: housingP,
+        ownerId: 'L1',
+        casa: casaP.casa,
+      });
+      assert(p1 !== null, 'sembrarParcelaJugador produce la parcela');
+      if (p1) {
+        const huella = huellaCasaEspejo(
+          p1.parcela.filas,
+          p1.parcela.columnas,
+          casaP.casa.filas,
+          casaP.casa.columnas,
+        );
+        assert(p1.parcela.id === 'parcela-v2-L1', 'la parcela es parcela-v2-{ownerId}');
+        assert(
+          p1.parcela.tipo === 'personal' && p1.parcela.ownerId === 'L1',
+          'la parcela es personal y del dueño',
+        );
+        assert(p1.parcela.gen.nombre === 'isla' && p1.parcela.gen.version === 2, 'la parcela usa isla v2');
+        assert(
+          p1.parcela.filas === 50 && p1.parcela.columnas === 50,
+          'la parcela es 50×50',
+        );
+        assert(p1.parcela.poblacion?.modo === 'ninguna', 'la parcela no tiene enemigos');
+        assert(
+          p1.portalIda.nodoOrigenId === casaP.casa.id &&
+            p1.portalIda.nodoDestinoId === p1.parcela.id &&
+            p1.portalIda.housingOwnerId === 'L1',
+          'portal de ida: casa → parcela',
+        );
+        assert(
+          p1.portalIda.filaD === huella.frente.fila && p1.portalIda.columnaD === huella.frente.columna,
+          'la ida deja al jugador delante de la casa espejo, no en el centro',
+        );
+        assert(
+          p1.portalPuerta.nodoOrigenId === p1.parcela.id &&
+            p1.portalPuerta.nodoDestinoId === casaP.casa.id,
+          'la puerta de la casa espejo entra en la casa',
+        );
+        assert(
+          p1.portalPuerta.filaO === huella.puerta.fila &&
+            p1.portalPuerta.columnaO === huella.puerta.columna,
+          'el portal de la puerta nace en el muro sur de la huella',
+        );
+        assert(
+          p1.portalVuelta.nodoOrigenId === casaP.casa.id &&
+            p1.portalVuelta.nodoDestinoId === p1.parcela.id &&
+            p1.portalVuelta.filaD === huella.frente.fila &&
+            p1.portalVuelta.columnaD === huella.frente.columna,
+          'la vuelta desde la casa sale otra vez delante de la puerta',
+        );
+        const frente = p1.parcela.celdas[huella.frente.fila][huella.frente.columna];
+        assert(frente.esTransitable, 'el frente de la casa es transitable');
+        assert(frente.tipoTerreno !== 'agua', 'el frente no es agua');
+        assert(!frente.esPortal, 'el frente no es portal (sin bucle al llegar)');
+        const puertaIsla = p1.parcela.celdas[huella.puerta.fila][huella.puerta.columna];
+        assert(puertaIsla.esPortal, 'la puerta de la isla está marcada como portal');
+        assert(
+          p1.portalPuerta.filaD !== casaP.portal.filaD ||
+            p1.portalPuerta.columnaD !== casaP.portal.columnaD,
+          'la llegada desde la isla no pisa el portal raíz⇄casa',
+        );
+        assert(
+          !gestorP.conectores.has('housing-parcela-L1-vuelta'),
+          'no hay portal de vuelta por el centro de la isla',
+        );
+
+        const antes = gestorP.conectores.size;
+        const p2 = sembrarParcelaJugador({
+          gestor: gestorP,
+          housing: housingP,
+          ownerId: 'L1',
+          casa: casaP.casa,
+        });
+        assert(
+          p2 !== null && p2.parcela.id === p1.parcela.id && p2.portalIda.id === p1.portalIda.id,
+          'sembrarParcelaJugador es idempotente',
+        );
+        assert(gestorP.conectores.size === antes, 'la segunda siembra no duplica conectores');
+
+        const salida = gestorP.atravesar(p1.portalIda.id);
+        assert(
+          gestorP.nodoActivoId === p1.parcela.id &&
+            salida.fila === huella.frente.fila &&
+            salida.columna === huella.frente.columna,
+          'atravesar la puerta deja al jugador en la isla, delante de su casa',
+        );
+        const entrada = gestorP.atravesar(p1.portalPuerta.id);
+        assert(
+          gestorP.nodoActivoId === casaP.casa.id && entrada.fila === p1.portalPuerta.filaD,
+          'entrar por la puerta de la isla abre la casa',
+        );
+        const vuelta = gestorP.atravesar(p1.portalVuelta.id);
+        assert(
+          gestorP.nodoActivoId === p1.parcela.id &&
+            vuelta.fila === huella.frente.fila &&
+            vuelta.columna === huella.frente.columna,
+          'salir de la casa por esa puerta devuelve a la isla, delante de la casa',
+        );
+        assert(
+          !puedeEditarNodo(p1.parcela, 'L9') && puedeEditarNodo(p1.parcela, 'L1'),
+          'solo el dueño edita su parcela; el invitado solo visita',
+        );
+      }
+    }
   }
 
   console.log(`${ok}/${total} ok`);

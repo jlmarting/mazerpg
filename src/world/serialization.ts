@@ -1,4 +1,4 @@
-import { Celda } from './Celda';
+import { Celda, esTerreno } from './Celda';
 
 /**
  * Serializa el mapa en una cadena compacta para evitar límites de WebRTC.
@@ -34,7 +34,7 @@ export function serializarMapa(mapaLaberinto: Celda[][], opts?: { v2?: boolean }
 
 /**
  * Tail v2: secciones |S (sueloDecor), |D (mueble), |E (tipoEscenario + estadoEscenario),
- * solo para celdas con valor ≠ por defecto y solo secciones con ≥1 registro.
+ * |T (terreno), … solo para celdas con valor ≠ por defecto y solo secciones con ≥1 registro.
  * Coordenadas en base36; valores textuales tal cual.
  */
 function serializarColaV2(mapaLaberinto: Celda[][], filas: number, columnas: number): string {
@@ -44,6 +44,7 @@ function serializarColaV2(mapaLaberinto: Celda[][], filas: number, columnas: num
   let seccionC = "";
   let seccionK = "";
   let seccionX = "";
+  let seccionT = "";
   for (let f = 0; f < filas; f++) {
     for (let c = 0; c < columnas; c++) {
       const celda = mapaLaberinto[f][c];
@@ -66,6 +67,9 @@ function serializarColaV2(mapaLaberinto: Celda[][], filas: number, columnas: num
       if (celda.esSalida) {
         seccionX = f.toString(36) + ',' + c.toString(36);
       }
+      if (celda.tipoTerreno !== 'ninguno') {
+        seccionT += (seccionT ? ';' : '') + f.toString(36) + ',' + c.toString(36) + ',' + celda.tipoTerreno;
+      }
     }
   }
   let cola = "";
@@ -75,6 +79,7 @@ function serializarColaV2(mapaLaberinto: Celda[][], filas: number, columnas: num
   if (seccionC) cola += "|C" + seccionC;
   if (seccionK) cola += "|K" + seccionK;
   if (seccionX) cola += "|X" + seccionX;
+  if (seccionT) cola += "|T" + seccionT;
   return cola;
 }
 
@@ -113,6 +118,7 @@ export function deserializarMapa(mapaLaberinto: Celda[][], datos: string): { fil
       celda.muros.izquierdo = !!(valor & 8);
       celda.esTransitable = !!(valor & 16);
       celda.esSalida = false;
+      celda.tipoTerreno = 'ninguno';
     }
   }
 
@@ -166,6 +172,13 @@ function aplicarColaV2(mapaLaberinto: Celda[][], filas: number, columnas: number
     } else if (letra === 'X') {
       aplicarSeccion(mapaLaberinto, filas, columnas, parte.substring(1), (celda) => {
         celda.esSalida = true;
+      });
+    } else if (letra === 'T') {
+      aplicarSeccion(mapaLaberinto, filas, columnas, parte.substring(1), (celda, campos) => {
+        const terreno = campos.slice(2).join(',');
+        if (terreno !== 'ninguno' && esTerreno(terreno)) {
+          celda.tipoTerreno = terreno;
+        }
       });
     }
     // letra desconocida: saltar hasta el próximo | (el split ya la aísla)

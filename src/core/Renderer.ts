@@ -4,7 +4,10 @@ import { SpriteManager } from './SpriteManager';
 import { AvatarCompositor } from './AvatarCompositor';
 import { aparienciaEfectiva } from './avatarTintes';
 import { carasHaciaSuelo, hashCelda, varianteSuelo } from '../world/autotile';
+import { pintarCeldaMar, rangoCeldasMar } from './mar.helpers';
 import type { NivelNodo } from '../world/streaming';
+import { ambienteDeNodo, type Ambiente } from '../world/ambiente';
+import type { NodoMundo } from '../world/mundo';
 
 const LOD_TAMANO_CELDA = 8;
 
@@ -12,7 +15,7 @@ interface CacheNodo {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   valido: boolean;
-  ambiente: 'dungeon' | 'casa' | 'campo';
+  ambiente: Ambiente;
   nivel: 'hot' | 'lod';
   tamanoCelda: number;
 }
@@ -22,7 +25,8 @@ interface NodoRender {
   celdas: Celda[][];
   filas: number;
   columnas: number;
-  tipo: string;
+  tipo: NodoMundo['tipo'];
+  gen?: { nombre: string };
 }
 
 interface NodoRenderEntry {
@@ -45,7 +49,7 @@ export class Renderer {
   /** Portales de housing (todos: ida y vuelta) para dibujarlos como casita con pulso. */
   private portalesHousing: Set<string> = new Set();
   /** Ambiente del nodo activo: 'casa' cambia el tema de suelos/muros. */
-  private ambiente: 'dungeon' | 'casa' | 'campo' = 'dungeon';
+  private ambiente: Ambiente = 'dungeon';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -141,6 +145,23 @@ export class Renderer {
     const ordenados = [...nodos].sort(
       (a, b) => (orden[a.nivel ?? 'hot'] ?? 2) - (orden[b.nivel ?? 'hot'] ?? 2),
     );
+    const activo = nodos.find((entry) => entry.nodo.id === nodoActivoId);
+    if (activo) {
+      const ambienteActivo = ambienteDeNodo(
+        { ...activo.nodo, gen: activo.nodo.gen ?? { nombre: '' } },
+        this.ambiente,
+      );
+      if (ambienteActivo === 'exterior') {
+        this.pintarMarExterior(
+          activo.nodo,
+          {
+            colOffset: offsetMundo.colOffset - activo.transform.dc,
+            filaOffset: offsetMundo.filaOffset - activo.transform.df,
+          },
+          config,
+        );
+      }
+    }
     let offsetActivo: CameraOffset | null = null;
     for (const entry of ordenados) {
       const offset = {
@@ -315,6 +336,9 @@ export class Renderer {
    */
   dibujarNiebla(mapaLaberinto: Celda[][], offset: CameraOffset, config: GameConfig, persistenceOverride?: number) {
     if (config.vistaDebugActivada) return;
+    // Isla a cielo abierto: sin niebla. El mar debe verse hasta el horizonte y la casa
+    // espejo se reconoce desde la puerta.
+    if (this.ambiente === 'exterior') return;
     const { colOffset, filaOffset } = offset;
     const { TAMANO_CELDA, ALTO_UI_TOP, CELDAS_VISIBLES_X, CELDAS_VISIBLES_Y, TIEMPO_DESVANECIMIENTO_NIEBLA } = config;
     const fadeTime = persistenceOverride || TIEMPO_DESVANECIMIENTO_NIEBLA;
@@ -1113,8 +1137,10 @@ export class Renderer {
     const clave = nivel === 'lod' ? `${nodo.id}:lod` : nodo.id;
     const w = Math.max(1, nodo.columnas) * tam;
     const h = Math.max(1, nodo.filas) * tam;
-    const ambiente: 'dungeon' | 'casa' | 'campo' =
-      nodo.id === '__laberinto__' ? this.ambiente : nodo.tipo === 'personal' ? 'casa' : nodo.tipo === 'abierto' ? 'campo' : 'dungeon';
+    const ambiente: Ambiente = ambienteDeNodo(
+      { id: nodo.id, tipo: nodo.tipo, gen: nodo.gen ?? { nombre: '' } },
+      this.ambiente,
+    );
 
     let entry = this.cacheNodos.get(clave);
     if (!entry || entry.canvas.width !== w || entry.canvas.height !== h || entry.ambiente !== ambiente || entry.nivel !== nivel) {
@@ -1146,7 +1172,15 @@ export class Renderer {
         const y = fila * tam;
 
         if (!celda.esTransitable) {
-          this.pintarBloqueMuro(ctx, mapaLaberinto, fila, columna, x, y, tam, filasNodo, columnasNodo);
+          if (celda.fachada !== 'ninguna') {
+            // Casa espejo: los muros y el tejado se pintan como fachada, no como arboleda.
+            this.pintarFachada(ctx, celda.fachada, fila, columna, x, y, tam);
+          } else if (celda.tipoTerreno === 'roca') {
+            // Acantilado: roca no transitable, no arboleda.
+            this.pintarRoca(ctx, fila, columna, x, y, tam);
+          } else {
+            this.pintarBloqueMuro(ctx, mapaLaberinto, fila, columna, x, y, tam, filasNodo, columnasNodo);
+          }
           continue;
         }
 
@@ -1176,7 +1210,7 @@ export class Renderer {
           ctx.fill();
         }
 
-        if (celda.esPortal) {
+        if (celda.esPortal && celda.fachada !== 'puerta') {
           const esHousing =
             celda.conectorId !== null && this.portalesHousing.has(celda.conectorId);
           const atenuado =
@@ -1228,6 +1262,10 @@ export class Renderer {
   private pintarSuelo(ctx: CanvasRenderingContext2D, celda: Celda, fila: number, columna: number, x: number, y: number, tam: number) {
     if (this.ambiente === 'campo') {
       this.pintarSueloCampo(ctx, celda, fila, columna, x, y, tam);
+      return;
+    }
+    if (this.ambiente === 'exterior') {
+      this.pintarSueloExterior(ctx, celda, fila, columna, x, y, tam);
       return;
     }
     // Tema casa: suelo según el material de la habitación (madera/baldosa/alfombra).
@@ -1283,6 +1321,151 @@ export class Renderer {
     }
   }
 
+  /** Suelo de la parcela: césped, caminos de tierra o tierra desnuda por terreno. */
+  private pintarSueloExterior(ctx: CanvasRenderingContext2D, celda: Celda, fila: number, columna: number, x: number, y: number, tam: number) {
+    if (celda.fachada !== 'ninguna') {
+      this.pintarFachada(ctx, celda.fachada, fila, columna, x, y, tam);
+      return;
+    }
+    const h = hashCelda(fila, columna);
+    const terreno = celda.tipoTerreno;
+    if (terreno === 'camino') {
+      ctx.fillStyle = `rgb(${150 + Math.floor(h * 20)}, ${125 + Math.floor(h * 15)}, ${85 + Math.floor(h * 10)})`;
+      ctx.fillRect(x, y, tam, tam);
+      ctx.fillStyle = 'rgba(0,0,0,0.08)';
+      ctx.fillRect(x + tam * h, y + tam * 0.55, Math.max(1, tam * 0.12), Math.max(1, tam * 0.06));
+      return;
+    }
+    if (terreno === 'tierra') {
+      ctx.fillStyle = `rgb(${120 + Math.floor(h * 25)}, ${92 + Math.floor(h * 20)}, ${60 + Math.floor(h * 15)})`;
+      ctx.fillRect(x, y, tam, tam);
+      return;
+    }
+    if (terreno === 'agua') {
+      this.pintarAgua(ctx, fila, columna, x, y, tam);
+      return;
+    }
+    if (terreno === 'roca') {
+      this.pintarRoca(ctx, fila, columna, x, y, tam);
+      return;
+    }
+    if (terreno === 'arena') {
+      ctx.fillStyle = `rgb(${212 + Math.floor(h * 18)}, ${193 + Math.floor(h * 16)}, ${138 + Math.floor(h * 14)})`;
+      ctx.fillRect(x, y, tam, tam);
+      ctx.fillStyle = 'rgba(120, 92, 52, 0.22)';
+      for (let i = 0; i < 3; i++) {
+        const hx = hashCelda(fila + i * 13, columna + i * 7);
+        const hy = hashCelda(columna + i * 5, fila + i * 11);
+        ctx.fillRect(
+          x + tam * hx,
+          y + tam * hy,
+          Math.max(1, tam * 0.05),
+          Math.max(1, tam * 0.05),
+        );
+      }
+      return;
+    }
+    // Césped (y por defecto): verde con motas y flores deterministas.
+    const g = 120 + Math.floor(h * 50);
+    ctx.fillStyle = `rgb(${45 + Math.floor(h * 20)}, ${g}, ${55 + Math.floor(h * 20)})`;
+    ctx.fillRect(x, y, tam, tam);
+    if (h > 0.82) {
+      const colores = ['#ffd93d', '#ffffff', '#a78bfa'];
+      ctx.fillStyle = colores[Math.floor(hashCelda(columna, fila) * 3) % 3];
+      ctx.beginPath();
+      ctx.arc(x + tam * 0.5, y + tam * 0.5, Math.max(1.5, tam * 0.07), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (h > 0.55) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+      ctx.fillRect(x + tam * h, y + tam * 0.3, Math.max(1, tam * 0.06), Math.max(1, tam * 0.05));
+    }
+  }
+
+  /** Agua del nodo: misma textura que el mar del fondo (sin costura en el borde). */
+  private pintarAgua(ctx: CanvasRenderingContext2D, fila: number, columna: number, x: number, y: number, tam: number) {
+    pintarCeldaMar(ctx, fila, columna, x, y, tam);
+  }
+
+  /** Acantilado: pizarra oscura con estratos, grietas y sombra de desnivel al pie. */
+  private pintarRoca(ctx: CanvasRenderingContext2D, fila: number, columna: number, x: number, y: number, tam: number) {
+    const h = hashCelda(fila + 11, columna + 7);
+    ctx.fillStyle = `rgb(${52 + Math.floor(h * 16)}, ${56 + Math.floor(h * 16)}, ${64 + Math.floor(h * 14)})`;
+    ctx.fillRect(x, y, tam, tam);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+    ctx.fillRect(x, y + tam * 0.16, tam, Math.max(1, tam * 0.07));
+    ctx.fillRect(x + tam * 0.1, y + tam * 0.5, tam * 0.8, Math.max(1, tam * 0.05));
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.lineWidth = Math.max(1, tam * 0.04);
+    ctx.beginPath();
+    ctx.moveTo(x + tam * (0.15 + h * 0.3), y + tam * 0.2);
+    ctx.lineTo(x + tam * (0.25 + h * 0.3), y + tam * 0.62);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.fillRect(x, y + tam * 0.78, tam, tam * 0.22);
+  }
+
+  /**
+   * Océano fuera del nodo: pinta las celdas virtuales alineadas con la rejilla del nodo
+   * (misma x/y por celda), saltando las del propio nodo. Así el mar llega al horizonte.
+   */
+  private pintarMarExterior(nodo: NodoRender, offset: CameraOffset, config: GameConfig) {
+    const { TAMANO_CELDA, ALTO_UI_TOP, ALTO_UI_BOTTOM } = config;
+    const altoJuego = this.canvas.height - ALTO_UI_TOP - ALTO_UI_BOTTOM;
+    if (altoJuego <= 0) return;
+    const r = rangoCeldasMar(
+      offset.filaOffset,
+      offset.colOffset,
+      TAMANO_CELDA,
+      this.canvas.width,
+      altoJuego,
+    );
+    for (let f = r.fInicio; f <= r.fFin; f++) {
+      for (let c = r.cInicio; c <= r.cFin; c++) {
+        if (f >= 0 && f < nodo.filas && c >= 0 && c < nodo.columnas) continue;
+        const x = (c - offset.colOffset) * TAMANO_CELDA;
+        const y = (f - offset.filaOffset) * TAMANO_CELDA + ALTO_UI_TOP;
+        pintarCeldaMar(this.ctx, f, c, x, y, TAMANO_CELDA);
+      }
+    }
+  }
+
+  /** Casa espejo vista desde fuera: tejado, muro y puerta procedimentales. */
+  private pintarFachada(
+    ctx: CanvasRenderingContext2D,
+    fachada: Celda['fachada'],
+    fila: number,
+    columna: number,
+    x: number,
+    y: number,
+    tam: number,
+  ) {
+    const h = hashCelda(fila + 5, columna + 9);
+    if (fachada === 'tejado') {
+      ctx.fillStyle = `rgb(${70 + Math.floor(h * 18)}, ${38 + Math.floor(h * 12)}, ${32 + Math.floor(h * 10)})`;
+      ctx.fillRect(x, y, tam, tam);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+      ctx.fillRect(x, y + tam * 0.5, tam, Math.max(1, tam * 0.08));
+      ctx.fillRect(x + tam * 0.25, y, Math.max(1, tam * 0.06), tam * 0.5);
+      ctx.fillRect(x + tam * 0.75, y + tam * 0.5, Math.max(1, tam * 0.06), tam * 0.5);
+      return;
+    }
+    if (fachada === 'muro') {
+      ctx.fillStyle = `rgb(${150 + Math.floor(h * 20)}, ${138 + Math.floor(h * 18)}, ${118 + Math.floor(h * 16)})`;
+      ctx.fillRect(x, y, tam, tam);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+      ctx.fillRect(x, y + tam * 0.8, tam, Math.max(1, tam * 0.1));
+      return;
+    }
+    ctx.fillStyle = '#6b4423';
+    ctx.fillRect(x, y, tam, tam);
+    ctx.fillStyle = '#4a2f18';
+    ctx.fillRect(x + tam * 0.15, y + tam * 0.1, tam * 0.7, tam * 0.8);
+    ctx.fillStyle = '#d9b45b';
+    ctx.beginPath();
+    ctx.arc(x + tam * 0.75, y + tam * 0.55, Math.max(1.5, tam * 0.06), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   /** Árboles y arbustos en las celdas no transitables (sustituyen la piedra). */
   private pintarBloqueMuroCampo(ctx: CanvasRenderingContext2D, fila: number, columna: number, x: number, y: number, tam: number) {
     const h = hashCelda(fila + 7, columna + 13);
@@ -1311,6 +1494,15 @@ export class Renderer {
   private pintarBloqueMuro(ctx: CanvasRenderingContext2D, mapa: Celda[][], fila: number, columna: number, x: number, y: number, tam: number, numFilas: number, numColumnas: number) {
     if (this.ambiente === 'campo') {
       this.pintarBloqueMuroCampo(ctx, fila, columna, x, y, tam);
+      return;
+    }
+    if (this.ambiente === 'exterior') {
+      const celda = mapa[fila][columna];
+      if (celda.tipoTerreno === 'agua') {
+        this.pintarAgua(ctx, fila, columna, x, y, tam);
+      } else {
+        this.pintarBloqueMuroCampo(ctx, fila, columna, x, y, tam);
+      }
       return;
     }
     if (this.ambiente === 'casa') {
@@ -1415,6 +1607,9 @@ export class Renderer {
    * Un solo fill por frame, en coordenadas de mundo (dentro del zoom).
    */
   dibujarViñeta(colJugador: number, filaJugador: number, offset: CameraOffset, config: GameConfig) {
+    // Isla a cielo abierto: sin viñeta. Su cuadrado de oscurecimiento dejaría un
+    // rectángulo visible sobre el mar.
+    if (this.ambiente === 'exterior') return;
     const { TAMANO_CELDA, ALTO_UI_TOP, RADIO_VISION } = config;
     const cx = (colJugador - offset.colOffset + 0.5) * TAMANO_CELDA;
     const cy = (filaJugador - offset.filaOffset + 0.5) * TAMANO_CELDA + ALTO_UI_TOP;
@@ -1506,7 +1701,7 @@ export class Renderer {
   }
 
   /** Cambia el tema de render (dungeon vs casa). Invalida las cachés al cambiar. */
-  setAmbiente(ambiente: 'dungeon' | 'casa' | 'campo'): void {
+  setAmbiente(ambiente: Ambiente): void {
     if (this.ambiente !== ambiente) {
       this.ambiente = ambiente;
       this.invalidarCacheLaberinto();

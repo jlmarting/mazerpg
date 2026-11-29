@@ -162,6 +162,11 @@ export class HousingLocal {
     return conector;
   }
 
+  /** Registra un portal ya construido (p.ej. el de la parcela) para que lo conozca el housing. */
+  registrarPortal(conector: ConectorMundo): void {
+    this.portalesRegistrados.set(conector.id, conector);
+  }
+
   portalDisponible(conector: ConectorMundo, onlineIds: Set<string>): boolean {
     return conector.housingOwnerId !== null && onlineIds.has(conector.housingOwnerId);
   }

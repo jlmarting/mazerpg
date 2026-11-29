@@ -328,11 +328,273 @@ export function generarNatural(
   return mapa;
 }
 
+/** Dimensiones canónicas de la parcela exterior del housing. */
+export const DIM_PARCELA = { filas: 50, columnas: 50 } as const;
+
+/** Huella de la casa espejo tallada en la parcela exterior. */
+export interface HuellaCasa {
+  fila0: number;
+  columna0: number;
+  filas: number;
+  columnas: number;
+  /** Celda del muro sur, centro: la puerta que entra en la casa. */
+  puerta: { fila: number; columna: number };
+  /** Celda transitable justo delante de la puerta (nunca portal). */
+  frente: { fila: number; columna: number };
+}
+
+/**
+ * Huella centrada de la casa espejo sobre la parcela, con la puerta en el centro del
+ * muro sur. Ambas orillas comparten la misma función para que generador y portales
+ * calculen la misma puerta.
+ */
+export function huellaCasaEspejo(
+  filas: number,
+  columnas: number,
+  casaFilas: number,
+  casaColumnas: number,
+): HuellaCasa {
+  const cf = Math.max(3, Math.min(Math.floor(casaFilas) || 3, filas - 2));
+  const cc = Math.max(3, Math.min(Math.floor(casaColumnas) || 3, columnas - 2));
+  const fila0 = Math.floor((filas - cf) / 2);
+  const columna0 = Math.floor((columnas - cc) / 2);
+  const puerta = {
+    fila: fila0 + cf - 1,
+    columna: columna0 + Math.floor((cc - 1) / 2),
+  };
+  const frente = {
+    fila: Math.min(filas - 1, puerta.fila + 1),
+    columna: puerta.columna,
+  };
+  return { fila0, columna0, filas: cf, columnas: cc, puerta, frente };
+}
+
+function dentroDeHuella(
+  fila: number,
+  columna: number,
+  huella: HuellaCasa,
+  margen: number,
+): boolean {
+  return (
+    fila >= huella.fila0 - margen &&
+    fila < huella.fila0 + huella.filas + margen &&
+    columna >= huella.columna0 - margen &&
+    columna < huella.columna0 + huella.columnas + margen
+  );
+}
+
+/**
+ * Isla v2 de la parcela: 50×50, costa orgánica por radio estrellado con armónicos y
+ * playa. La forma es estrellada respecto del centro, así que no puede partir la tierra
+ * ni crear lagunas. Si `params.casaFilas/casaColumnas` llegan, talla la casa espejo.
+ */
+export function generarIslaV2(
+  rng: () => number,
+  filas: number,
+  columnas: number,
+  params: Record<string, number | string>,
+): Celda[][] {
+  const mapa = crearMapaVacio(filas, columnas);
+  const centroF = (filas - 1) / 2;
+  const centroC = (columnas - 1) / 2;
+  const radioBase = Math.max(3, Math.min(filas, columnas) / 2 - 3);
+
+  // Fases deterministas: la misma semilla produce la misma costa.
+  const fases = [rng(), rng(), rng(), rng()].map((v) => v * Math.PI * 2);
+  const armonico = (k: number, t: number) => (1 + Math.sin(k * t + fases[k - 1])) / 2;
+  const ruido = (t: number) =>
+    0.5 * armonico(1, t) + 0.28 * armonico(2, t) + 0.14 * armonico(3, t) + 0.08 * armonico(4, t);
+
+  // Bioma costero: playas y acantilados en tramos continuos de ángulo.
+  const fasesCosta = [rng(), rng()].map((v) => v * Math.PI * 2);
+  const bioma = (t: number) =>
+    0.6 * ((1 + Math.sin(2 * t + fasesCosta[0])) / 2) +
+    0.4 * ((1 + Math.sin(5 * t + fasesCosta[1])) / 2);
+
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      const celda = mapa[f][c];
+      const df = f - centroF;
+      const dc = c - centroC;
+      const dist = Math.hypot(df, dc);
+      const angulo = Math.atan2(df, dc);
+      const radio = radioBase * (0.8 + 0.2 * ruido(angulo));
+      const q = dist / radio;
+      if (q > 1) {
+        celda.tipoTerreno = 'agua';
+        celda.esTransitable = false;
+      } else if (bioma(angulo) < 0.44) {
+        // Acantilado: roca no transitable en la banda exterior.
+        if (q > 0.85) {
+          celda.tipoTerreno = 'roca';
+          celda.esTransitable = false;
+        } else {
+          celda.tipoTerreno = 'cesped';
+          celda.esTransitable = true;
+        }
+      } else if (bioma(angulo) > 0.52) {
+        // Playa: arena transitable en la orla.
+        celda.tipoTerreno = q > 0.90 ? 'arena' : 'cesped';
+        celda.esTransitable = true;
+      } else {
+        celda.tipoTerreno = 'cesped';
+        celda.esTransitable = true;
+      }
+    }
+  }
+
+  // La playa es la arena conectada con el mar: las bolsas de arena tierra adentro
+  // vuelven a césped. Así la orla puede tener varias celdas de ancho sin quedar suelta.
+  const vistosPlaya = new Set<number>();
+  const pilaPlaya: Array<[number, number]> = [];
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      if (mapa[f][c].tipoTerreno !== 'agua') continue;
+      vistosPlaya.add(f * columnas + c);
+      pilaPlaya.push([f, c]);
+    }
+  }
+  while (pilaPlaya.length > 0) {
+    const [f, c] = pilaPlaya.pop()!;
+    for (const [nf, nc] of [
+      [f - 1, c], [f + 1, c], [f, c - 1], [f, c + 1],
+    ] as Array<[number, number]>) {
+      if (nf < 0 || nc < 0 || nf >= filas || nc >= columnas) continue;
+      const indice = nf * columnas + nc;
+      if (vistosPlaya.has(indice) || mapa[nf][nc].tipoTerreno !== 'arena') continue;
+      vistosPlaya.add(indice);
+      pilaPlaya.push([nf, nc]);
+    }
+  }
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      if (mapa[f][c].tipoTerreno === 'arena' && !vistosPlaya.has(f * columnas + c)) {
+        mapa[f][c].tipoTerreno = 'cesped';
+      }
+    }
+  }
+
+  const casaFilas = Math.floor(Number(params.casaFilas) || 0);
+  const casaColumnas = Math.floor(Number(params.casaColumnas) || 0);
+  const huella =
+    casaFilas >= 3 && casaColumnas >= 3
+      ? huellaCasaEspejo(filas, columnas, casaFilas, casaColumnas)
+      : null;
+
+  // Cruz de caminos anclada a la puerta de la casa (o al centro si no hay casa).
+  const caminoC = huella ? huella.puerta.columna : Math.floor(columnas / 2);
+  const caminoF = huella ? huella.fila0 + Math.floor(huella.filas / 2) : Math.floor(filas / 2);
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      const celda = mapa[f][c];
+      if (!celda.esTransitable) continue;
+      if (Math.abs(c - caminoC) > 1 && Math.abs(f - caminoF) > 1) continue;
+      celda.tipoTerreno = 'camino';
+    }
+  }
+
+  // Árboles: césped no transitable fuera de caminos, playa y claro de la casa.
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      const celda = mapa[f][c];
+      if (celda.tipoTerreno !== 'cesped') continue;
+      if (huella && dentroDeHuella(f, c, huella, 2)) continue;
+      if (rng() < 0.08) celda.esTransitable = false;
+    }
+  }
+
+  // Tallar la casa espejo: muros, tejado y puerta transitable.
+  if (huella) {
+    for (let f = huella.fila0; f < huella.fila0 + huella.filas; f++) {
+      for (let c = huella.columna0; c < huella.columna0 + huella.columnas; c++) {
+        const borde =
+          f === huella.fila0 ||
+          f === huella.fila0 + huella.filas - 1 ||
+          c === huella.columna0 ||
+          c === huella.columna0 + huella.columnas - 1;
+        const celda = mapa[f][c];
+        celda.fachada = borde ? 'muro' : 'tejado';
+        celda.esTransitable = false;
+        celda.tipoTerreno = 'tierra';
+      }
+    }
+    const puerta = mapa[huella.puerta.fila][huella.puerta.columna];
+    puerta.fachada = 'puerta';
+    puerta.esTransitable = true;
+    puerta.tipoTerreno = 'camino';
+    const frente = mapa[huella.frente.fila][huella.frente.columna];
+    frente.fachada = 'ninguna';
+    frente.esTransitable = true;
+    frente.tipoTerreno = 'camino';
+  }
+
+  conectarTransitables(mapa);
+  sellarComponentesAisladas(mapa);
+  return mapa;
+}
+
+/**
+ * Isla de la parcela exterior: anillo de agua, césped interior, cruz de caminos de
+ * tierra desde el centro y árboles dispersos. Determinista por semilla; garantiza una
+ * única componente transitable para que ningún rincón quede aislado.
+ */
+export function generarIsla(
+  rng: () => number,
+  filas: number,
+  columnas: number,
+  params: Record<string, number | string>,
+): Celda[][] {
+  const mapa = crearMapaVacio(filas, columnas);
+  const anillo = Math.max(1, Math.floor(Number(params.anilloAgua) || 2));
+  const centroF = Math.floor(filas / 2);
+  const centroC = Math.floor(columnas / 2);
+  const fFin = filas - anillo - 1;
+  const cFin = columnas - anillo - 1;
+
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      const celda = mapa[f][c];
+      const enAnillo = f < anillo || c < anillo || f > fFin || c > cFin;
+      if (enAnillo) {
+        celda.tipoTerreno = 'agua';
+        celda.esTransitable = false;
+      } else {
+        celda.tipoTerreno = 'cesped';
+        celda.esTransitable = true;
+      }
+    }
+  }
+
+  // Cruz de caminos de dos celdas de ancho desde el centro hasta el agua.
+  for (let f = anillo; f <= fFin; f++) {
+    for (let c = anillo; c <= cFin; c++) {
+      const enCruz = Math.abs(f - centroF) <= 1 || Math.abs(c - centroC) <= 1;
+      if (enCruz) mapa[f][c].tipoTerreno = 'camino';
+    }
+  }
+
+  // Árboles: césped no transitable, fuera de caminos y del claro central.
+  for (let f = anillo; f <= fFin; f++) {
+    for (let c = anillo; c <= cFin; c++) {
+      const celda = mapa[f][c];
+      if (celda.tipoTerreno !== 'cesped') continue;
+      const claroCentral = Math.abs(f - centroF) <= 2 && Math.abs(c - centroC) <= 2;
+      if (claroCentral) continue;
+      if (rng() < 0.08) celda.esTransitable = false;
+    }
+  }
+
+  conectarTransitables(mapa);
+  sellarComponentesAisladas(mapa);
+  return mapa;
+}
+
 export const GENERADORES: Readonly<Record<string, Readonly<Record<number, GeneradorFn>>>> = {
   mazmorra: { 1: generarMazmorra },
   abierto: { 1: generarAbierto },
   planta: { 1: generarPlanta, 2: generarPlantaHabitaciones },
   natural: { 1: generarNatural },
+  isla: { 1: generarIsla, 2: generarIslaV2 },
 };
 
 export function generarNodo(gen: GenSpec, filas: number, columnas: number): Celda[][] {
@@ -348,7 +610,8 @@ export function generarNodo(gen: GenSpec, filas: number, columnas: number): Celd
   const salas: SalaBSP[] = [];
   const celdas = generador(rng, filas, columnas, gen.params, salas);
   // Un nodo puede pedir un interior limpio (p.ej. la casa: sin comida/burbujas/portales).
-  if (gen.params.sinAmbientales !== 1) {
+  // La isla de la parcela es siempre limpia (terreno, sin objetos de mazmorra).
+  if (gen.params.sinAmbientales !== 1 && gen.nombre !== 'isla') {
     poblarObjetosAmbiente(celdas, rng);
     if (gen.nombre === 'mazmorra') poblarTesoros(celdas, salas, rng);
   }

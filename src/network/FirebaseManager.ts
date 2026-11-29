@@ -1,5 +1,7 @@
 import firebase from 'firebase/compat/app';
 import 'firebase/compat/firestore';
+import 'firebase/compat/app-check';
+import { resolverAppCheck } from './appCheck';
 import { PersistenciaMundo } from '../world/PersistenciaMundo';
 import type { AparienciaAvatar } from '../core/avatarTintes';
 import { sanearApariencia } from '../core/avatarTintes';
@@ -32,10 +34,28 @@ export class FirebaseManager {
   constructor() {
     if (firebaseConfig.apiKey && firebaseConfig.apiKey !== "API_KEY_PLACEHOLDER" && !firebaseConfig.apiKey.startsWith("__")) {
       firebase.initializeApp(firebaseConfig);
+      this.activarAppCheck();
       this.db = firebase.firestore();
       this.initialized = true;
     } else {
       console.warn("Firebase no configurado. El lobby multijugador no funcionará hasta que se añadan las credenciales.");
+    }
+  }
+
+  /**
+   * Activa App Check en modo monitor si hay site key válida. Nunca impide
+   * arrancar Firebase: sin site key (dev/CI sin secret) es un no-op.
+   */
+  private activarAppCheck(): void {
+    const resuelto = resolverAppCheck(firebaseConfig, (window as any).FIREBASE_APPCHECK_DEBUG_TOKEN);
+    if (!resuelto) return;
+    try {
+      if (resuelto.debugToken) {
+        (window as any).FIREBASE_APPCHECK_DEBUG_TOKEN = resuelto.debugToken;
+      }
+      firebase.appCheck().activate(resuelto.siteKey, true);
+    } catch (e) {
+      this.reportar('app check', e);
     }
   }
 

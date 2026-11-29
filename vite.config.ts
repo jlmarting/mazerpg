@@ -12,7 +12,7 @@ function clavesFichero(): Record<string, string> | null {
   if (!existsSync(ruta)) return null;
   const valores: Record<string, string> = {};
   for (const linea of readFileSync(ruta, 'utf8').split('\n')) {
-    const m = linea.match(/^\s*(apiKey|authDomain|projectId|storageBucket|messagingSenderId|appId)\s*:\s*['"]([^'"]*)['"]/);
+    const m = linea.match(/^\s*(apiKey|authDomain|projectId|storageBucket|messagingSenderId|appId|appCheckSiteKey|appCheckDebugToken)\s*:\s*['"]([^'"]*)['"]/);
     if (m) valores[m[1]] = m[2];
   }
   return 'apiKey' in valores ? valores : null;
@@ -26,6 +26,7 @@ const MARCADORES: Record<string, string> = {
   storageBucket: 'STORAGE_BUCKET',
   messagingSenderId: 'MESSAGING_SENDER_ID',
   appId: 'APP_ID',
+  appCheckSiteKey: 'APPCHECK_SITE_KEY',
 };
 /** Sustituye los marcadores Firebase también en dev (CI los inyecta vía Secret al desplegar). */
 const firebaseKeysDev: Plugin = {
@@ -35,6 +36,11 @@ const firebaseKeysDev: Plugin = {
     for (const [campo, marcador] of Object.entries(MARCADORES)) {
       const valor = claves[campo];
       if (valor) html = html.split(`__FIREBASE_${marcador}__`).join(valor);
+    }
+    // Debug token de App Check solo en local (config.txt fuera del repo).
+    if (claves.appCheckDebugToken) {
+      const lineaDebug = '// __FIREBASE_APPCHECK_DEBUG__ (scripts/inyectar-config-local.mjs lo sustituye en local)';
+      html = html.replace(lineaDebug, `window.FIREBASE_APPCHECK_DEBUG_TOKEN = ${JSON.stringify(claves.appCheckDebugToken)};`);
     }
     return html;
   },

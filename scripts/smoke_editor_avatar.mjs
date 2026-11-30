@@ -139,6 +139,7 @@ async function main() {
     const { targetId } = await cdp.comando('Target.createTarget', { url: `http://localhost:${PUERTO_PREVIEW}/` });
     const { sessionId } = await cdp.comando('Target.attachToTarget', { targetId, flatten: true });
     await cdp.comando('Runtime.enable', {}, sessionId);
+    await cdp.comando('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 1, mobile: true }, sessionId);
 
     await esperar(cdp, sessionId, `!!window.game`, 15000, 'window.game expuesto');
 

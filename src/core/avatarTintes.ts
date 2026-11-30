@@ -1,15 +1,17 @@
 import { PALETAS, APARIENCIA_DEFECTO } from '../config/apariencia';
 import PiezasJSON from '../config/piezas.json';
 import PiezasV2JSON from '../config/piezas_v2.json';
+import { sanearSprite, hashSprite, type SpriteAvatar } from './avatarSprite';
 
 export type ZonaAvatar = 'piel' | 'pelo' | 'torso' | 'piernas';
 export type RanuraPieza = 'pelo' | 'torso' | 'piernas' | 'casco';
 
 export interface AparienciaAvatar {
-  formato: 1;
+  formato: 1 | 2;
   zonas: Record<ZonaAvatar, string>;
   genero: 'm' | 'f';
   piezas: Record<RanuraPieza, string | null>;
+  sprite?: SpriteAvatar;
 }
 
 export interface VariantePieza {
@@ -162,8 +164,9 @@ function defectoDe(clase: string): AparienciaAvatar {
 export function sanearApariencia(a: unknown, clase: string): AparienciaAvatar {
   const def = defectoDe(clase);
   if (typeof a !== 'object' || a === null) return def;
-  const obj = a as { formato?: unknown; zonas?: unknown; genero?: unknown; piezas?: unknown };
-  if (obj.formato !== 1 || typeof obj.zonas !== 'object' || obj.zonas === null) return def;
+  const obj = a as { formato?: unknown; zonas?: unknown; genero?: unknown; piezas?: unknown; sprite?: unknown };
+  if (obj.formato !== 1 && obj.formato !== 2) return def;
+  if (typeof obj.zonas !== 'object' || obj.zonas === null) return def;
   const z = obj.zonas as Record<string, unknown>;
   const zonas = { ...def.zonas };
   for (const zona of ZONAS) {
@@ -174,7 +177,10 @@ export function sanearApariencia(a: unknown, clase: string): AparienciaAvatar {
     }
   }
   const genero = obj.genero === 'f' ? 'f' : 'm';
-  return { formato: 1, zonas, genero, piezas: sanearPiezas(obj.piezas, TABLA_PIEZAS, genero) };
+  const piezas = sanearPiezas(obj.piezas, TABLA_PIEZAS, genero);
+  const sprite = obj.formato === 2 ? sanearSprite(obj.sprite) : null;
+  if (sprite) return { formato: 2, zonas, genero, piezas, sprite };
+  return { formato: 1, zonas, genero, piezas };
 }
 
 /** Apariencia efectiva para render/red: ausente → defecto de la clase (siempre saneada). */
@@ -199,7 +205,8 @@ export function aplicarAparienciaRemota(
 export function claveVariante(clase: string, frame: string, a: AparienciaAvatar): string {
   const z = a.zonas;
   const p = a.piezas;
-  return `${clase}|${a.genero}|${frame}|${z.piel},${z.pelo},${z.torso},${z.piernas}|${p.pelo},${p.torso},${p.piernas},${p.casco}`.toLowerCase();
+  const custom = a.sprite ? hashSprite(a.sprite) : '-';
+  return `${clase}|${a.genero}|${frame}|${z.piel},${z.pelo},${z.torso},${z.piernas}|${p.pelo},${p.torso},${p.piernas},${p.casco}|${custom}`.toLowerCase();
 }
 
 /**
@@ -216,7 +223,10 @@ export function conservarCoincidencias(
   for (const zona of ZONAS) {
     if (elegida.zonas[zona] === defectoPrevio.zonas[zona]) zonas[zona] = defectoNuevo.zonas[zona];
   }
-  return { formato: 1, zonas, genero: elegida.genero === 'f' ? 'f' : 'm', piezas: { ...elegida.piezas } };
+  const base = { zonas, genero: elegida.genero === 'f' ? ('f' as const) : ('m' as const), piezas: { ...elegida.piezas } };
+  return elegida.sprite
+    ? { formato: 2 as const, ...base, sprite: elegida.sprite }
+    : { formato: 1 as const, ...base };
 }
 
 /**

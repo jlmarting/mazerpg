@@ -1751,3 +1751,31 @@ body.esquema-acordeon-movil .action-btn .btn-text { display: none; }
     .editor-avatar-side { gap: 10px; }
     .editor-avatar-footer { position: sticky; bottom: 0; background: #171208; padding: 8px 0; }
 }
+
+/* ===== Avatares personalizados: panel de conexiones ===== */
+#avatarJugadores { display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+#avatarJugadores:empty { display: none; }
+.avatar-jugador {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border: 1px solid #3a2a12;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.35);
+    font-size: 12px;
+    color: #e9d8a6;
+}
+.avatar-jugador span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avatar-jugador button {
+    background: #1b1710;
+    border: 1px solid #6b5320;
+    color: #e9d8a6;
+    font-family: 'Courier New', monospace;
+    font-size: 10px;
+    padding: 3px 6px;
+    border-radius: 3px;
+    cursor: pointer;
+}
+.avatar-jugador button:hover { border-color: var(--oro-brillo); }
+.avatar-jugador.oculto { opacity: 0.55; border-style: dashed; }

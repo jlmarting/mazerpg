@@ -195,7 +195,8 @@ async function main() {
   } finally {
     try { chrome?.kill('SIGKILL'); } catch {}
     try { preview?.kill('SIGKILL'); } catch {}
-    rmSync(perfil, { recursive: true, force: true });
+    await SLEEP(700);
+    try { rmSync(perfil, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* perfil ocupado por chrome al salir */ }
   }
   process.exit(fallos === 0 ? 0 : 1);
 }

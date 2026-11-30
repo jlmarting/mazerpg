@@ -7,7 +7,7 @@ el rollback.
 ## 1. Modelo de seguridad
 
 - La app **no usa autenticación**: todo cliente escribe sin `request.auth`.
-- **App Check** filtra clientes que no son la app legítima (reCAPTCHA en web).
+- **App Check** filtra clientes que no son la app legítima (reCAPTCHA Enterprise, dentro de Google Cloud Fraud Defense).
 - Las **reglas de Firestore** validan forma y rutas, pero no identifican usuarios.
 - `firestore.rules` sirve solo `/partidas/**`; cada colección conocida valida sus
   claves de primer nivel y cualquier subcolección no declarada queda denegada.
@@ -16,21 +16,29 @@ el rollback.
 
 ## 2. Consola (lo hace el mando)
 
-1. Firebase Console → **App Check** → Apps → registrar la app web del proyecto
-   `mazerpg-b2aa4`.
-2. Crear el proveedor **reCAPTCHA v3** y copiar la **site key**.
+1. Google Cloud Console → **Security → Fraud Defense (reCAPTCHA)** en el proyecto
+   `mazerpg-b2aa4`: habilitar la API si lo pide y crear una clave **Web** de tipo
+   *score-based*, sin checkbox challenge. Dominios: `mazerpg-b2aa4.web.app`,
+   `mazerpg-b2aa4.firebaseapp.com` y `jlmarting.github.io`. No añadir `localhost`
+   a la clave de producción.
+2. Firebase Console → **App Check** → Apps → registrar la app web con el proveedor
+   **reCAPTCHA Enterprise** y pegar esa clave. Enterprise **no usa secret key**:
+   la clave y la API de Google Cloud bastan.
 3. GitHub → Settings → Secrets and variables → Actions → nuevo secret
-   `FIREBASE_APPCHECK_SITE_KEY` con esa site key.
+   `FIREBASE_APPCHECK_SITE_KEY` con la misma clave. CI la inyecta en el HTML.
 4. **Debug token** (solo local/smokes): App Check → Apps → menú → *Manage debug
    tokens* → añadir un token fijo. Guardarlo **fuera del repo**, en
    `../config.txt` junto a las claves:
    ```text
-   appCheckSiteKey: "6L..."
+   appCheckSiteKey: "clave-enterprise"
    appCheckDebugToken: "token-fijo-de-local"
    ```
 5. Firestore → App Check → **monitor**. Verificar métricas durante unos días.
 6. Pasar a **enforce** cuando las métricas muestren tráfico verificado y ningún
    cliente legítimo desconocido. Anotar la fecha y quién lo hizo.
+
+> reCAPTCHA Classic (v3) está obsoleto: no crear claves v3. El cliente ya usa
+> `ReCaptchaEnterpriseProvider`.
 
 ## 3. Cliente
 
@@ -39,8 +47,9 @@ el rollback.
 - En local, `vite.config.ts` sustituye ambos desde `../config.txt` (dev y build).
 - En CI, los workflows de Hosting (merge/PR) y Pages sustituyen la site key con
   el secret. Sin secret, el marcador queda vacío y **App Check no se activa**.
-- `FirebaseManager.activarAppCheck()` se ejecuta antes de crear Firestore; un
-  fallo se reporta y nunca impide arrancar. Sin site key válida es **no-op**.
+- `FirebaseManager.activarAppCheck()` se ejecuta antes de crear Firestore con
+  `ReCaptchaEnterpriseProvider`; un fallo se reporta y nunca impide arrancar. Sin
+  clave válida es **no-op**.
 - El debug token se inyecta solo si existe en `config.txt`; nunca viaja en CI ni
   en producción.
 

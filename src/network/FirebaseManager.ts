@@ -53,7 +53,10 @@ export class FirebaseManager {
       if (resuelto.debugToken) {
         (window as any).FIREBASE_APPCHECK_DEBUG_TOKEN = resuelto.debugToken;
       }
-      firebase.appCheck().activate(resuelto.siteKey, true);
+      firebase.appCheck().activate(
+        new firebase.appCheck.ReCaptchaEnterpriseProvider(resuelto.siteKey),
+        true,
+      );
     } catch (e) {
       this.reportar('app check', e);
     }

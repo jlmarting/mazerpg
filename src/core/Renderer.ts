@@ -464,7 +464,7 @@ export class Renderer {
         // (local y remoto por igual; null = ruta actual).
         if (!esNPC) {
             const variante = this.avatarCompositor.obtenerVariante(
-                keyADibujar, clase, entidad.estadoActual, aparienciaEfectiva(clase, entidad.apariencia));
+                keyADibujar, clase, entidad.estadoActual, aparienciaEfectiva(clase, entidad.apariencia), { custom: true });
             if (variante) keyADibujar = variante;
         }
         dibujado = this.spriteManager.dibujarSprite(this.ctx, keyADibujar, x - tamEntidad / 2, y - tamEntidad / 2, tamEntidad, tamEntidad);

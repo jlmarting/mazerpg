@@ -40,6 +40,7 @@ import { aplicarIntercambio, sanearCesta, type EstadoParte } from './core/interc
 import type { CestaTrade } from './core/intercambio';
 import type { InventarioGuardado } from './core/inventario';
 import { TruequeUI } from './ui/TruequeUI';
+import { EditorAvatar } from './ui/EditorAvatar';
 import { anadirLinea } from './ui/truequeModelo';
 import { ITEMS } from './config/items';
 import { elegirBotin, sortearOro } from './config/botin';
@@ -1156,6 +1157,23 @@ class Game implements IGame {
       { ...fichaJugador(this.protagonista.nombre, this.protagonista.clase, ef), inventario: this.protagonista.exportarInventario() });
   }
 
+  /** Abre el editor in-game de sprite (retoke de clase) sobre el modal actual. */
+  abrirEditorAvatar(
+    clase: string,
+    genero: 'm' | 'f',
+    apariencia: import('./core/avatarTintes').AparienciaAvatar,
+    alGuardar: (sprite: import('./core/avatarSprite').SpriteAvatar | undefined) => void,
+  ): void {
+    new EditorAvatar({
+      clase,
+      genero,
+      apariencia,
+      spriteManager: this.renderer.spriteManager,
+      compositor: this.renderer.avatarCompositor,
+      alGuardar,
+    }).abrir();
+  }
+
   /** Pinta el sprite tineado (frame idle) en el canvas del modal: lo que ves es lo que viaja. */
   pintarPreviewAvatar(canvas: HTMLCanvasElement, clase: string, apariencia: import('./core/avatarTintes').AparienciaAvatar): void {
     const ctx = canvas.getContext('2d');
@@ -1167,7 +1185,7 @@ class Game implements IGame {
     const base = `${pref}_${clase}_idle`;
     const nombreBase = sm.obtenerSprite(base) ? base : `${base}_0`;
     if (!sm.obtenerSprite(nombreBase)) return;
-    const variante = this.renderer.avatarCompositor.obtenerVariante(nombreBase, clase, 'idle', ef) || nombreBase;
+    const variante = this.renderer.avatarCompositor.obtenerVariante(nombreBase, clase, 'idle', ef, { custom: true }) || nombreBase;
     const info = sm.obtenerSprite(variante);
     if (!info || !info.image) return;
     ctx.imageSmoothingEnabled = false;

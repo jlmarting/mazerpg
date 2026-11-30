@@ -4,6 +4,10 @@ Documento de operación de la ronda `20261129c-app-check-hardening` (propuesta
 `20261129b`). Cubre el cliente, las reglas de Firestore, la activación en consola y
 el rollback.
 
+> **Estado (2026-11-30):** preparado y desplegado, pero **inactivo**. El mando aparcó
+> la activación por la complejidad del alta (Fraud Defense/Enterprise + consola). Sin
+> clave, el cliente es no-op y las reglas endurecidas siguen live. Retomar por §2.
+
 ## 1. Modelo de seguridad
 
 - La app **no usa autenticación**: todo cliente escribe sin `request.auth`.

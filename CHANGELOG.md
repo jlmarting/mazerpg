@@ -8,10 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **App Check en modo monitor**: site key por `FIREBASE_APPCHECK_SITE_KEY` (CI) o `config.txt` (local), debug token solo en local y no-op sin site key. Runbook en `docs/app-check.md`.
+- **App Check en modo monitor**: provider **reCAPTCHA Enterprise** (Google Cloud Fraud Defense), clave por `FIREBASE_APPCHECK_SITE_KEY` (CI) o `config.txt` (local), debug token solo en local y no-op sin clave. Runbook en `docs/app-check.md`.
 - **Arnés de reglas Firestore** (`npm run test:rules`, 19 casos allow/deny) sobre el emulador, sin autenticación.
 
 ### Changed
+- **App Check usa `ReCaptchaEnterpriseProvider`**: reCAPTCHA Classic (v3) está obsoleto y Google lo sustituye por Google Cloud Fraud Defense (reCAPTCHA Enterprise). Sin clave configurada sigue siendo no-op.
 - **Reglas de Firestore endurecidas**: allowlists por colección (`partidas`, `jugadores`, `conexiones` + ICE, `mundos` + `deltas`), ids validados por patrón y subcolecciones no declaradas denegadas.
 
 ## [1.8.0] - 2026-11-29

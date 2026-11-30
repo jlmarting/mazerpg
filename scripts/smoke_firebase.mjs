@@ -169,6 +169,21 @@ async function main() {
     if (sala) pase(`host: sala Firebase creada (${String(sala)})`);
     else pana('host: sala creada', 'network.idPartidaActual null');
 
+    // Avatar v2: el host fija un sprite antes de que entre el invitado; el
+    // handshake de apertura del canal debe transportarlo y el invitado sanearlo.
+    await evaluar(cdp, host, `(() => {
+      const rle = btoa(String.fromCharCode(3,255,3,255,3,255,3,255,3,4));
+      const a = window.game.protagonista.apariencia || { zonas: {}, piezas: {}, genero: 'm' };
+      window.game.protagonista.apariencia = {
+        formato: 2,
+        zonas: a.zonas,
+        genero: a.genero,
+        piezas: a.piezas,
+        sprite: { version: 1, ancho: 32, alto: 32, frames: { 'guerrero_m_idle_0': { rle } } },
+      };
+      return true;
+    })()`);
+
     // INVITADO: MULTIJUGADOR (Firebase) + UNIRSE por id — desde donde diga SMOKE_GUEST_URL
     const invitado = await abrir('invitado', process.env.SMOKE_GUEST_URL || `http://localhost:${PUERTO_PREVIEW}/`);
     await evaluar(cdp, invitado, `{ document.getElementById('btnModoFirebase')?.click(); }`);
@@ -186,6 +201,10 @@ async function main() {
     await esperar(cdp, host, `window.game.remotosActivos.size >= 1`, 20000, 'host: invitado visible');
     pase('FB: invitado conectado y visible para el host');
     await esperar(cdp, host, `[...window.game.remotosActivos.values()].some((r) => r?.entidad)`, 15000, 'host ve entidad del invitado');
+    await esperar(cdp, invitado, `(() => { const r = [...window.game.remotosActivos.values()].find((x) => x?.entidad)?.entidad; return !!(r?.apariencia?.sprite); })()`, 15000, 'invitado recibe sprite v2');
+    const framesAvatar = await evaluar(cdp, invitado, `(() => { const r = [...window.game.remotosActivos.values()].find((x) => x?.entidad)?.entidad; return Object.keys(r?.apariencia?.sprite?.frames || {}).length; })()`);
+    if (framesAvatar > 0) pase(`FB: sprite v2 transportado (${framesAvatar} frame)`);
+    else pana('FB: sprite v2 transportado', String(framesAvatar));
 
     // MOVIMIENTO básico del invitado (el host debe verlo). Prueba direcciones
     // hasta encontrar una transitable: el spawn es aleatorio.

@@ -1587,3 +1587,195 @@ body.esquema-acordeon-movil .action-btn .btn-text { display: none; }
 @media (max-width: 480px) {
     .equipo-objetos { grid-template-columns: 1fr; }
 }
+
+/* ===== Editor in-game de avatar (ronda 20261130a) ===== */
+.avatar-sprite-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.btn-edit-avatar {
+    background: linear-gradient(180deg, #3a3f44 0%, #23262b 100%);
+    border: 1px solid #6b5320;
+    color: #e9d8a6;
+    padding: 8px 14px;
+    font-family: 'Courier New', monospace;
+    font-size: 12px;
+    letter-spacing: 1px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.btn-edit-avatar:hover { border-color: var(--oro-brillo); color: #fff; }
+.avatar-sprite-estado { font-size: 11px; color: #9a8a6a; text-transform: uppercase; letter-spacing: 1px; }
+
+.editor-avatar-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(0, 0, 0, 0.9);
+}
+.editor-avatar-panel {
+    width: min(960px, 100%);
+    max-height: 94dvh;
+    overflow: auto;
+    background:
+        radial-gradient(circle at 12px 12px, #8a6d2f 2.5px, transparent 3px),
+        radial-gradient(circle at calc(100% - 12px) 12px, #8a6d2f 2.5px, transparent 3px),
+        linear-gradient(180deg, #241c12 0%, #171208 100%);
+    border: 2px solid var(--oro);
+    border-radius: 8px;
+    box-shadow: 0 0 0 1px #000, 0 0 60px rgba(0, 0, 0, 0.95);
+    color: #e9d8a6;
+}
+.editor-avatar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid #6b5320;
+}
+.editor-avatar-head h2 {
+    margin: 0;
+    font-family: Palatino, 'Palatino Linotype', Georgia, serif;
+    letter-spacing: 3px;
+    color: var(--oro-brillo);
+    font-size: 18px;
+}
+.editor-avatar-close {
+    background: transparent;
+    border: 1px solid #6b5320;
+    color: #e9d8a6;
+    font-size: 22px;
+    line-height: 1;
+    width: 34px;
+    height: 34px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.editor-avatar-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 18px;
+    padding: 16px;
+}
+.editor-avatar-canvas-col { min-width: 0; }
+.editor-avatar-canvas {
+    width: 100%;
+    max-width: 512px;
+    aspect-ratio: 1;
+    display: block;
+    margin: 0 auto;
+    border: 2px solid #6b5320 !important;
+    background-color: transparent !important;
+    background-image:
+        linear-gradient(45deg, #2a2a2a 25%, transparent 25%),
+        linear-gradient(-45deg, #2a2a2a 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #2a2a2a 75%),
+        linear-gradient(-45deg, transparent 75%, #2a2a2a 75%);
+    background-size: 24px 24px;
+    background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+    image-rendering: pixelated;
+    box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.7) !important;
+    cursor: crosshair;
+    touch-action: none;
+}
+.editor-avatar-preview-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 10px;
+}
+.editor-avatar-preview {
+    width: 64px;
+    height: 64px;
+    border: 2px solid #6b5320 !important;
+    background: #000 !important;
+    image-rendering: pixelated;
+    flex: none;
+}
+.editor-avatar-meta { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #9a8a6a; }
+.editor-avatar-peso.excedido { color: #ff6b6b; font-weight: bold; }
+.editor-avatar-aviso { color: #ffb347; min-height: 1em; }
+.editor-avatar-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.editor-avatar-bloque { border-top: 1px solid #3a2a12; padding-top: 8px; }
+.editor-avatar-label { display: block; font-size: 10px; letter-spacing: 2px; color: #9a8a6a; margin-bottom: 6px; }
+.editor-avatar-estados, .editor-avatar-frames, .editor-avatar-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.editor-avatar-estados button,
+.editor-avatar-frames button,
+.editor-avatar-tools button {
+    background: #1b1710;
+    border: 1px solid #6b5320;
+    color: #e9d8a6;
+    font-family: 'Courier New', monospace;
+    font-size: 11px;
+    padding: 5px 8px;
+    border-radius: 3px;
+    cursor: pointer;
+}
+.editor-avatar-estados button.selected,
+.editor-avatar-frames button.selected,
+.editor-avatar-tools button.selected {
+    background: #6e1423;
+    border-color: var(--oro-brillo);
+    color: #fff;
+}
+.editor-avatar-tools button:hover { border-color: var(--oro-brillo); }
+.editor-avatar-paleta { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
+.editor-avatar-swatch {
+    width: 100%;
+    aspect-ratio: 1;
+    border: 2px solid #000;
+    border-radius: 3px;
+    cursor: pointer;
+    padding: 0;
+}
+.editor-avatar-swatch.selected { border-color: var(--oro-brillo); box-shadow: 0 0 0 1px #fff; }
+.editor-avatar-footer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+.editor-avatar-btn {
+    background: #1b1710;
+    border: 1px solid #6b5320;
+    color: #e9d8a6;
+    padding: 8px 12px;
+    font-family: 'Courier New', monospace;
+    font-size: 12px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.editor-avatar-btn.primary { background: #6e1423; border-color: var(--oro-brillo); color: #fff; }
+.editor-avatar-btn:hover { border-color: var(--oro-brillo); }
+
+@media (max-width: 720px) {
+    .editor-avatar-body { grid-template-columns: 1fr; padding: 12px; }
+    .editor-avatar-panel { max-height: 96dvh; }
+    .editor-avatar-canvas { max-width: 320px; }
+    .editor-avatar-side { gap: 10px; }
+    .editor-avatar-footer { position: sticky; bottom: 0; background: #171208; padding: 8px 0; }
+}
+
+/* ===== Avatares personalizados: panel de conexiones ===== */
+#avatarJugadores { display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+#avatarJugadores:empty { display: none; }
+.avatar-jugador {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border: 1px solid #3a2a12;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.35);
+    font-size: 12px;
+    color: #e9d8a6;
+}
+.avatar-jugador span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avatar-jugador button {
+    background: #1b1710;
+    border: 1px solid #6b5320;
+    color: #e9d8a6;
+    font-family: 'Courier New', monospace;
+    font-size: 10px;
+    padding: 3px 6px;
+    border-radius: 3px;
+    cursor: pointer;
+}
+.avatar-jugador button:hover { border-color: var(--oro-brillo); }
+.avatar-jugador.oculto { opacity: 0.55; border-style: dashed; }

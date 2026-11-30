@@ -36,6 +36,7 @@
                     <button id="btnDebug" class="menu-btn">DEBUG (F9)</button>
                     <button id="btnWorldMap" class="menu-btn">MAPA (M)</button>
                     <button id="btnInvitarCoop" class="menu-btn" style="display: none;">INVITAR (WebRTC)</button>
+                    <button id="btnAvataresCustom" class="menu-btn">AVATARES: CLASE</button>
                     <button id="btnLogPanel" class="menu-btn">VER CONEXIONES</button>
                     <button id="btnKeybindsPanel" class="menu-btn">ASIGNAR TECLAS</button>
                     <button id="btnComerciar" class="menu-btn">COMERCIAR</button>
@@ -81,6 +82,7 @@
             </div>
         </div>
         <div id="logPanel">
+            <div id="avatarJugadores"></div>
             <textarea id="logTextArea" readonly placeholder="Esperando logs de conexión..."></textarea>
         </div>
     </div>
@@ -282,6 +284,14 @@
             <div class="form-group">
                 <label class="form-label">PIEZAS:</label>
                 <div id="avatarPiezas"></div>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">SPRITE:</label>
+                <div class="avatar-sprite-row">
+                    <button type="button" id="btnEditAvatar" class="btn-edit-avatar">EDITAR SPRITE</button>
+                    <span id="avatarSpriteEstado" class="avatar-sprite-estado">clase</span>
+                </div>
             </div>
 
             <div class="form-group">

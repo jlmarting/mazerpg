@@ -2,6 +2,7 @@ import { dividirEnPartes } from '../core/qrPartes';
 export type LobbyMode = 'solo' | 'firebase' | 'http' | 'cooperativo';
 
 import type { AparienciaAvatar, ZonaAvatar, RanuraPieza } from '../core/avatarTintes';
+import type { SpriteAvatar } from '../core/avatarSprite';
 import { PALETAS, ORIGEN_ZONA, APARIENCIA_DEFECTO } from '../config/apariencia';
 import { TABLA_PIEZAS, RANURAS } from '../core/avatarTintes';
 import { aparienciaEfectiva, conservarCoincidencias, sanearPiezas } from '../core/avatarTintes';
@@ -22,6 +23,7 @@ export interface CharacterData {
 export interface LobbyDelegate {
   onSaveCharacter(nombre: string, color: string, clase: string, apariencia: AparienciaAvatar): void;
   pintarPreviewAvatar(canvas: HTMLCanvasElement, clase: string, apariencia: AparienciaAvatar): void;
+  abrirEditorAvatar(clase: string, genero: 'm' | 'f', apariencia: AparienciaAvatar, alGuardar: (sprite: SpriteAvatar | undefined) => void): void;
   onRerollStats(clase: string): void;
   onStartSolo(dificultad: string): void;
   onHostGame(modo: 'firebase' | 'http' | 'manual', dificultad: string): void;
@@ -92,6 +94,8 @@ export class LobbyManager {
   private avatarGenero: 'm' | 'f' = 'm';
   /** Piezas elegidas en el modal (se confirman en saveCharacter). */
   private avatarPiezas: Record<RanuraPieza, string | null> = { pelo: null, torso: null, piernas: null, casco: null };
+  /** Retoque del sprite (formato v2); se edita en el editor in-game. */
+  private avatarSprite: SpriteAvatar | undefined = undefined;
   /** QR manual en 3 partes (el base64 es demasiado denso para un solo QR). */
   private qrPartes: string[] = [];
   private qrIndice = 0;
@@ -264,6 +268,8 @@ export class LobbyManager {
     this.avatarZonas = { ...ef.zonas };
     this.avatarGenero = ef.genero;
     this.avatarPiezas = { ...ef.piezas };
+    this.avatarSprite = ef.sprite;
+    this.actualizarEstadoSprite();
     this.selectGenderButton(ef.genero);
     this.renderAvatarRows();
     this.renderPiezaRows();
@@ -446,10 +452,31 @@ export class LobbyManager {
     const name = (document.getElementById('charNameInput') as HTMLInputElement).value.trim() || "Héroe";
     const color = (document.getElementById('charColorInput') as HTMLInputElement).value;
     const selectedClass = document.querySelector('.class-btn[data-class].selected')?.getAttribute('data-class') || 'guerrero';
-    const apariencia: AparienciaAvatar = { formato: 1, zonas: { ...this.avatarZonas }, genero: this.avatarGenero, piezas: { ...this.avatarPiezas } };
-    this.delegate.onSaveCharacter(name, color, selectedClass, apariencia);
+    this.delegate.onSaveCharacter(name, color, selectedClass, this.aparienciaModal());
     this.closeCharacterModal();
     this.showAccion();
+  }
+
+  /** Apariencia del modal en v1 (sin sprite) o v2 (con retoque). */
+  private aparienciaModal(): AparienciaAvatar {
+    const base = { zonas: { ...this.avatarZonas }, genero: this.avatarGenero, piezas: { ...this.avatarPiezas } };
+    return this.avatarSprite
+      ? { formato: 2, ...base, sprite: this.avatarSprite }
+      : { formato: 1, ...base };
+  }
+
+  /** Abre el editor in-game con el estado actual del modal. */
+  private editarAvatar(): void {
+    this.delegate.abrirEditorAvatar(this.claseActualModal(), this.avatarGenero, this.aparienciaModal(), (sprite) => {
+      this.avatarSprite = sprite;
+      this.actualizarEstadoSprite();
+      this.repaintPreview();
+    });
+  }
+
+  private actualizarEstadoSprite(): void {
+    const el = document.getElementById('avatarSpriteEstado');
+    if (el) el.textContent = this.avatarSprite ? 'personalizado' : 'clase';
   }
 
   /** Clase seleccionada ahora mismo en el modal (para tintes y preview). */
@@ -498,14 +525,14 @@ export class LobbyManager {
   private repaintPreview(): void {
     const canvas = document.getElementById('avatarPreview') as HTMLCanvasElement | null;
     if (!canvas) return;
-    this.delegate.pintarPreviewAvatar(canvas, this.claseActualModal(), { formato: 1, zonas: { ...this.avatarZonas }, genero: this.avatarGenero, piezas: { ...this.avatarPiezas } });
+    this.delegate.pintarPreviewAvatar(canvas, this.claseActualModal(), this.aparienciaModal());
   }
 
   /** Cambio de clase: lo no personalizado sigue al defecto nuevo; el resto se conserva. */
   private rebaseAvatarAClase(prevClase: string, nuevaClase: string): void {
     const prevDef = APARIENCIA_DEFECTO[prevClase] ?? APARIENCIA_DEFECTO.guerrero;
     const nextDef = APARIENCIA_DEFECTO[nuevaClase] ?? APARIENCIA_DEFECTO.guerrero;
-    const actual: AparienciaAvatar = { formato: 1, zonas: { ...this.avatarZonas }, genero: this.avatarGenero, piezas: { ...this.avatarPiezas } };
+    const actual: AparienciaAvatar = this.aparienciaModal();
     this.avatarZonas = { ...conservarCoincidencias(prevDef, nextDef, actual).zonas };
     this.renderAvatarRows();
     this.renderPiezaRows();
@@ -858,6 +885,7 @@ export class LobbyManager {
     document.getElementById('btnRandomName')?.addEventListener('click', () => this.generateRandomName());
     document.getElementById('btnCharReroll')?.addEventListener('click', () => this.recalculateStats());
     document.getElementById('btnSaveCharacter')?.addEventListener('click', () => this.saveCharacter());
+    document.getElementById('btnEditAvatar')?.addEventListener('click', () => this.editarAvatar());
     document.getElementById('btnReanudar')?.addEventListener('click', () => this.delegate.onResumeSession());
 
     document.getElementById('btnSolo')?.addEventListener('click', () => {

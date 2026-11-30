@@ -44,6 +44,10 @@ export class Renderer {
   private ctx: CanvasRenderingContext2D;
   public spriteManager: SpriteManager;
   public avatarCompositor: AvatarCompositor;
+  /** Opt-in del observador: pintar sprites custom ajenos. */
+  public mostrarAvataresCustom = false;
+  /** PlayerIds con avatar oculto (local). */
+  public avataresOcultos: Set<string> = new Set();
   private cacheNodos: Map<string, CacheNodo> = new Map();
   private portalesHousingInactivos: Set<string> = new Set();
   /** Portales de housing (todos: ida y vuelta) para dibujarlos como casita con pulso. */
@@ -463,8 +467,12 @@ export class Renderer {
         // Avatar personalizado: variante tineada si la apariencia no es el defecto
         // (local y remoto por igual; null = ruta actual).
         if (!esNPC) {
+            const idRemoto = (entidad as { id?: string }).id;
+            const custom = idRemoto
+                ? this.mostrarAvataresCustom && !this.avataresOcultos.has(idRemoto)
+                : true;
             const variante = this.avatarCompositor.obtenerVariante(
-                keyADibujar, clase, entidad.estadoActual, aparienciaEfectiva(clase, entidad.apariencia));
+                keyADibujar, clase, entidad.estadoActual, aparienciaEfectiva(clase, entidad.apariencia), { custom });
             if (variante) keyADibujar = variante;
         }
         dibujado = this.spriteManager.dibujarSprite(this.ctx, keyADibujar, x - tamEntidad / 2, y - tamEntidad / 2, tamEntidad, tamEntidad);

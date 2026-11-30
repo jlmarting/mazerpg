@@ -35,11 +35,13 @@ import { adyacenteAlCuerpo, calcularVidaResurreccion, debeTerminarPartida, elegi
 import { reensamblarPartes as reensamblarPartesQr } from './core/qrPartes';
 import { calcularPuntuacion, type ResultadoPartida } from './core/puntuacion';
 import { sanearEquipoGuardado } from './core/inventario';
+import { verCustom, setVerCustom, ocultos, ocultar, reportar } from './core/preferenciasAvatar';
 import { GestorTrueques, clavePar } from './core/gestorTrueques';
 import { aplicarIntercambio, sanearCesta, type EstadoParte } from './core/intercambio';
 import type { CestaTrade } from './core/intercambio';
 import type { InventarioGuardado } from './core/inventario';
 import { TruequeUI } from './ui/TruequeUI';
+import { EditorAvatar } from './ui/EditorAvatar';
 import { anadirLinea } from './ui/truequeModelo';
 import { ITEMS } from './config/items';
 import { elegirBotin, sortearOro } from './config/botin';
@@ -255,6 +257,8 @@ class Game implements IGame {
     this.capturandoTecla = false;
     const canvas = document.getElementById('mazeCanvas') as HTMLCanvasElement;
     this.renderer = new Renderer(canvas);
+    this.renderer.mostrarAvataresCustom = verCustom();
+    this.renderer.avataresOcultos = ocultos();
     const worldMapCanvas = document.getElementById('worldMapCanvas') as HTMLCanvasElement | null;
     if (worldMapCanvas) this.mapamundi = new MapamundiUI(worldMapCanvas);
     this.housing = new HousingLocal(this.idLocalActivo);
@@ -611,6 +615,14 @@ class Game implements IGame {
 
     document.getElementById('btnLogPanel')?.addEventListener('click', () => {
       document.getElementById('logPanel')?.classList.toggle('visible');
+    });
+    this.actualizarBotonAvatares();
+    document.getElementById('btnAvataresCustom')?.addEventListener('click', () => {
+      const nuevo = !verCustom();
+      setVerCustom(nuevo);
+      this.renderer.mostrarAvataresCustom = nuevo;
+      this.actualizarBotonAvatares();
+      this.registrarEventoLog(`Avatares personalizados: ${nuevo ? 'ON' : 'OFF'}`);
     });
 
 
@@ -1156,6 +1168,77 @@ class Game implements IGame {
       { ...fichaJugador(this.protagonista.nombre, this.protagonista.clase, ef), inventario: this.protagonista.exportarInventario() });
   }
 
+  /** Abre el editor in-game de sprite (retoque de clase) sobre el modal actual. */
+  abrirEditorAvatar(
+    clase: string,
+    genero: 'm' | 'f',
+    apariencia: import('./core/avatarTintes').AparienciaAvatar,
+    alGuardar: (sprite: import('./core/avatarSprite').SpriteAvatar | undefined) => void,
+  ): void {
+    new EditorAvatar({
+      clase,
+      genero,
+      apariencia,
+      spriteManager: this.renderer.spriteManager,
+      compositor: this.renderer.avatarCompositor,
+      alGuardar,
+    }).abrir();
+  }
+
+  actualizarBotonAvatares(): void {
+    const b = document.getElementById('btnAvataresCustom');
+    if (b) b.textContent = this.renderer.mostrarAvataresCustom ? 'AVATARES: PERSONALIZADOS' : 'AVATARES: CLASE';
+  }
+
+  ocultarAvatar(id: string): void {
+    if (!id) return;
+    ocultar(id);
+    this.renderer.avataresOcultos.add(id);
+    this.marcarFilaAvatar(id);
+    this.registrarEventoLog(`Avatar oculto: ${id}`);
+  }
+
+  reportarAvatar(id: string): void {
+    if (!id) return;
+    reportar(id, this.network.idPartidaActual ?? null);
+    this.renderer.avataresOcultos.add(id);
+    this.marcarFilaAvatar(id);
+    this.registrarEventoLog(`Avatar reportado localmente: ${id}`);
+  }
+
+  private marcarFilaAvatar(id: string): void {
+    const fila = document.querySelector(`#avatarJugadores [data-avatar-id="${CSS.escape(id)}"]`) as HTMLElement | null;
+    if (fila) {
+      fila.classList.add('oculto');
+      const b = fila.querySelector('[data-ocultar]') as HTMLButtonElement | null;
+      if (b) b.textContent = 'OCULTO';
+    }
+  }
+
+  /** Añade a un jugador remoto a la lista de avatares del panel de conexiones. */
+  registrarAvatarJugador(id: string, nick: string): void {
+    if (!id || id === this.idLocalActivo) return;
+    const cont = document.getElementById('avatarJugadores');
+    if (!cont || cont.querySelector(`[data-avatar-id="${CSS.escape(id)}"]`)) return;
+    const fila = document.createElement('div');
+    fila.className = 'avatar-jugador';
+    fila.dataset.avatarId = id;
+    const nombre = document.createElement('span');
+    nombre.textContent = nick || id;
+    const ocultarBtn = document.createElement('button');
+    ocultarBtn.type = 'button';
+    ocultarBtn.dataset.ocultar = '1';
+    ocultarBtn.textContent = 'OCULTAR';
+    ocultarBtn.addEventListener('click', () => this.ocultarAvatar(id));
+    const reportarBtn = document.createElement('button');
+    reportarBtn.type = 'button';
+    reportarBtn.textContent = 'REPORTAR';
+    reportarBtn.addEventListener('click', () => this.reportarAvatar(id));
+    fila.append(nombre, ocultarBtn, reportarBtn);
+    cont.appendChild(fila);
+    if (this.renderer.avataresOcultos.has(id)) this.marcarFilaAvatar(id);
+  }
+
   /** Pinta el sprite tineado (frame idle) en el canvas del modal: lo que ves es lo que viaja. */
   pintarPreviewAvatar(canvas: HTMLCanvasElement, clase: string, apariencia: import('./core/avatarTintes').AparienciaAvatar): void {
     const ctx = canvas.getContext('2d');
@@ -1167,7 +1250,7 @@ class Game implements IGame {
     const base = `${pref}_${clase}_idle`;
     const nombreBase = sm.obtenerSprite(base) ? base : `${base}_0`;
     if (!sm.obtenerSprite(nombreBase)) return;
-    const variante = this.renderer.avatarCompositor.obtenerVariante(nombreBase, clase, 'idle', ef) || nombreBase;
+    const variante = this.renderer.avatarCompositor.obtenerVariante(nombreBase, clase, 'idle', ef, { custom: true }) || nombreBase;
     const info = sm.obtenerSprite(variante);
     if (!info || !info.image) return;
     ctx.imageSmoothingEnabled = false;
@@ -6047,6 +6130,7 @@ class Game implements IGame {
                 jInfo.entidad = new JugadorRemoto(0, 0, msg.nick, idSujeto);
                 if (msg.clase) jInfo.entidad.clase = msg.clase;
                 jInfo.entidad.apariencia = aplicarAparienciaRemota(jInfo.entidad.apariencia, msg.apariencia, jInfo.entidad.clase);
+                if (jInfo.entidad.apariencia?.sprite) this.registrarAvatarJugador(realId, msg.nick || realId);
                 if (msg.stats) {
                     jInfo.entidad.fuerza = msg.stats.fue;
                     jInfo.entidad.agilidad = msg.stats.agi;
@@ -6109,6 +6193,7 @@ class Game implements IGame {
             const avInfo = this.remotosActivos.get(idSujeto);
             if (avInfo && avInfo.entidad) {
                 avInfo.entidad.apariencia = aplicarAparienciaRemota(avInfo.entidad.apariencia, msg.apariencia, avInfo.entidad.clase || 'guerrero');
+                if (avInfo.entidad.apariencia?.sprite) this.registrarAvatarJugador(idSujeto, avInfo.entidad.nombre || idSujeto);
                 const inv = sanearEquipoGuardado(msg.inventario);
                 if (inv) avInfo.entidad.inventario = inv;
             } else {

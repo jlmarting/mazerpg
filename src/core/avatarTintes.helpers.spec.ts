@@ -12,6 +12,7 @@ import {
   conservarCoincidencias,
 } from './avatarTintes';
 import { PALETAS, APARIENCIA_DEFECTO, bandasPara } from '../config/apariencia';
+import { codificarRLE } from './avatarSprite';
 
 let ok = 0;
 let total = 0;
@@ -28,8 +29,23 @@ function assert(condicion: boolean, mensaje: string): void {
 // formato futuro → defecto de la clase
 {
   const a = sanearApariencia({ formato: 2, zonas: { piel: '#000000', pelo: '#000000', torso: '#000000', piernas: '#000000' } }, 'explorador');
-  assert(a.formato === 1, 'formato desconocido se sanea a formato 1');
-  assert(a.zonas.pelo === APARIENCIA_DEFECTO.explorador.zonas.pelo, 'formato desconocido cae al defecto de la clase');
+  assert(a.formato === 1, 'formato 2 sin sprite se sanea a formato 1');
+  assert(a.zonas.pelo === APARIENCIA_DEFECTO.explorador.zonas.pelo, 'formato 2 sin sprite cae al defecto de la clase');
+}
+
+// formato 2 con sprite válido → se conserva
+{
+  const rle = codificarRLE(new Uint8Array(1024).fill(3));
+  const sprite = { version: 1 as const, ancho: 32 as const, alto: 32 as const, frames: { 'guerrero_m_idle_0': { rle } } };
+  const base = { formato: 2 as const, zonas: { ...APARIENCIA_DEFECTO.guerrero.zonas }, genero: 'm' as const, piezas: { pelo: null, torso: null, piernas: null, casco: null } };
+  const v2 = sanearApariencia({ ...base, sprite }, 'guerrero');
+  assert(v2.formato === 2 && v2.sprite !== undefined, 'formato 2 con sprite válido se conserva');
+  const v2Malo = sanearApariencia({ ...base, sprite: { version: 9 } }, 'guerrero');
+  assert(v2Malo.formato === 1 && v2Malo.sprite === undefined, 'sprite inválido cae a formato 1');
+  const v1 = { formato: 1 as const, zonas: { ...base.zonas }, genero: 'm' as const, piezas: { ...base.piezas } };
+  assert(claveVariante('guerrero', 'idle', v1) !== claveVariante('guerrero', 'idle', v2), 'la clave de variante incluye el sprite');
+  const conservada = conservarCoincidencias(APARIENCIA_DEFECTO.guerrero, APARIENCIA_DEFECTO.guerrero, v2);
+  assert(conservada.formato === 2 && conservada.sprite !== undefined, 'conservarCoincidencias conserva el sprite');
 }
 
 // color fuera de paleta → defecto en esa zona

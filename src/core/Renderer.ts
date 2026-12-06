@@ -3,6 +3,7 @@ import { CameraOffset, GameConfig, IEntidadRPG } from '../types';
 import { SpriteManager } from './SpriteManager';
 import { AvatarCompositor } from './AvatarCompositor';
 import { aparienciaEfectiva } from './avatarTintes';
+import { esEntidadVisible, resolverClaveSprite } from '../render/entidadVisual';
 import { carasHaciaSuelo, hashCelda, varianteSuelo } from '../world/autotile';
 import { pintarCeldaMar, rangoCeldasMar } from './mar.helpers';
 import type { NivelNodo } from '../world/streaming';
@@ -20,7 +21,7 @@ interface CacheNodo {
   tamanoCelda: number;
 }
 
-interface NodoRender {
+export interface NodoRender {
   id: string;
   celdas: Celda[][];
   filas: number;
@@ -29,7 +30,7 @@ interface NodoRender {
   gen?: { nombre: string };
 }
 
-interface NodoRenderEntry {
+export interface NodoRenderEntry {
   nodo: NodoRender;
   transform: { df: number; dc: number };
   nivel?: NivelNodo;
@@ -40,6 +41,7 @@ interface NodoRenderEntry {
  * Centraliza el dibujo del laberinto, entidades, efectos y UI.
  */
 export class Renderer {
+  readonly modo = '2d' as const;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   public spriteManager: SpriteManager;
@@ -390,24 +392,9 @@ export class Renderer {
    */
   dibujarEntidad(entidad: IEntidadRPG, offset: CameraOffset, config: GameConfig, mapaLaberinto?: Celda[][]) {
     const { colOffset, filaOffset } = offset;
-    const { TAMANO_CELDA, ALTO_UI_TOP, CELDAS_VISIBLES_X, CELDAS_VISIBLES_Y, TIEMPO_DESVANECIMIENTO_NIEBLA, vistaDebugActivada } = config;
+    const { TAMANO_CELDA, ALTO_UI_TOP } = config;
 
-    // Culling: No dibujar si está fuera de la vista
-    if (entidad.visualFila < filaOffset - 1 || entidad.visualFila >= filaOffset + CELDAS_VISIBLES_Y + 1 ||
-        entidad.visualColumna < colOffset - 1 || entidad.visualColumna >= colOffset + CELDAS_VISIBLES_X + 1) return;
-
-    // Niebla de guerra: Verificar si la casilla es visible
-    if (!vistaDebugActivada && mapaLaberinto) {
-        const gridF = Math.round(entidad.visualFila);
-        const gridC = Math.round(entidad.visualColumna);
-        const celdaActual = mapaLaberinto[gridF]?.[gridC];
-        if (celdaActual) {
-            const tiempoDesdeVisto = Date.now() - celdaActual.ultimoAvistamiento;
-            if (celdaActual.ultimoAvistamiento === 0 || tiempoDesdeVisto > TIEMPO_DESVANECIMIENTO_NIEBLA) {
-                return;
-            }
-        }
-    }
+    if (!esEntidadVisible(entidad, offset, config, mapaLaberinto)) return;
 
     const x = (entidad.visualColumna - colOffset) * TAMANO_CELDA + TAMANO_CELDA / 2;
     const y = (entidad.visualFila - filaOffset) * TAMANO_CELDA + ALTO_UI_TOP + TAMANO_CELDA / 2;
@@ -415,47 +402,10 @@ export class Renderer {
 
     this.ctx.save();
 
-    const esNPC = entidad.tipo !== undefined;
-    const esFantasma = !esNPC && (entidad as any).estadoVida === 'fantasma';
-    const clase = entidad.clase || entidad.tipo?.toLowerCase() || 'guerrero';
-    const genero = !esNPC && aparienciaEfectiva(clase, entidad.apariencia).genero === 'f' ? 'player_f' : 'player';
-    const prefix = esNPC ? 'npc' : genero;
-    const keyBase = `${prefix}_${clase}_${entidad.estadoActual}`;
-    const spriteKey = `${keyBase}_${entidad.frameActual}`;
-
-    // Cadena de fallback visual: preferir siempre un sprite real sobre figuras geométricas
-    let keyADibujar: string | null = null;
-
-    if (esFantasma) {
-        const idleKey = `${prefix}_${clase}_idle`;
-        if (this.spriteManager.obtenerSprite(idleKey)) keyADibujar = idleKey;
-        else if (this.spriteManager.obtenerSprite(`${idleKey}_0`)) keyADibujar = `${idleKey}_0`;
-        else if (this.spriteManager.obtenerSprite(`${prefix}_${clase}`)) keyADibujar = `${prefix}_${clase}`;
-    } else if (entidad.estaVivo) {
-        if (this.spriteManager.obtenerSprite(spriteKey)) {
-            keyADibujar = spriteKey;
-        } else if (this.spriteManager.obtenerSprite(keyBase)) {
-            keyADibujar = keyBase;
-        } else {
-            // Si el estado actual carece de sprite, caer a idle (o idle_0 o alias simplificado)
-            const idleKey = `${prefix}_${clase}_idle`;
-            if (this.spriteManager.obtenerSprite(idleKey)) {
-                keyADibujar = idleKey;
-            } else if (this.spriteManager.obtenerSprite(`${idleKey}_0`)) {
-                keyADibujar = `${idleKey}_0`;
-            } else if (this.spriteManager.obtenerSprite(`${prefix}_${clase}`)) {
-                keyADibujar = `${prefix}_${clase}`;
-            }
-        }
-    } else {
-        // Entidad muerta: intentar sprite fallen antes de la tumba geométrica
-        const fallenKey = `${prefix}_${clase}_fallen`;
-        if (this.spriteManager.obtenerSprite(fallenKey)) {
-            keyADibujar = fallenKey;
-        } else if (this.spriteManager.obtenerSprite(`${fallenKey}_0`)) {
-            keyADibujar = `${fallenKey}_0`;
-        }
-    }
+    const visual = resolverClaveSprite(entidad, (clave) => !!this.spriteManager.obtenerSprite(clave));
+    const { esNPC, esFantasma, prefijo: prefix } = visual;
+    const clase = visual.clase;
+    let keyADibujar: string | null = visual.clave;
 
     if (esFantasma) {
         this.ctx.globalAlpha = 0.45;
@@ -1714,6 +1664,27 @@ export class Renderer {
       this.ambiente = ambiente;
       this.invalidarCacheLaberinto();
     }
+  }
+
+  /**
+   * Pinta solo el cache de suelo/muros del nodo en esta superficie (sin
+   * entidades, tesoros, niebla ni UI). Lo usa el renderer 3D para generar la
+   * textura del suelo reutilizando exactamente el arte del 2D.
+   */
+  pintarSoloCache(nodo: NodoRender, config: GameConfig): void {
+    this.cacheNodoDibujar(nodo, { colOffset: 0, filaOffset: 0 }, config, 'hot');
+  }
+
+  /**
+   * Pinta el nodo completo para la textura 3D: suelo, muros y los elementos
+   * que en 2D se dibujan como capa dinámica (tesoros y salida) quedan como
+   * calcomanías sobre el suelo. La niebla y las entidades van aparte en 3D.
+   */
+  pintarNodoPara3D(nodo: NodoRender, config: GameConfig): void {
+    this.pintarSoloCache(nodo, config);
+    const offset = { colOffset: 0, filaOffset: 0 };
+    this.dibujarTesoros(nodo.celdas, offset, config);
+    this.dibujarSalida(nodo.celdas, offset, config);
   }
 
   private cacheNodoDibujar(

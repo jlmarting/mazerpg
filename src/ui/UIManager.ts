@@ -1,4 +1,5 @@
 import { IGame } from '../types';
+import { mostrarCanvasJuego } from '../render/canvasJuego';
 
 export class UIManager {
   private logTextArea: HTMLTextAreaElement | null = null;
@@ -13,8 +14,7 @@ export class UIManager {
   ocultarLobby() {
     const lobby = document.getElementById('lobby');
     if (lobby) lobby.style.display = 'none';
-    const canvas = document.getElementById('mazeCanvas');
-    if (canvas) canvas.style.display = 'block';
+    mostrarCanvasJuego(true);
   }
 
   registrarLogConexion(msg: string) {

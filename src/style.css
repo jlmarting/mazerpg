@@ -17,6 +17,17 @@ canvas {
     touch-action: none; /* Crucial para evitar gestos del navegador */
 }
 
+/* Overlay 2D del HUD en modo 3D: transparente, sin borde y sin capturar taps. */
+#hudCanvas {
+    position: fixed;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    pointer-events: none;
+    image-rendering: pixelated;
+    z-index: 5;
+}
+
 /* Menú superior colapsable */
 #topMenu {
     position: fixed;

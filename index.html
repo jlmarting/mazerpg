@@ -33,6 +33,7 @@
             <div class="menu-dropdown">
                 <button class="menu-btn">OPCIONES ▾</button>
                 <div class="dropdown-content">
+                    <button id="btnVista" class="menu-btn">VISTA: 2D</button>
                     <button id="btnDebug" class="menu-btn">DEBUG (F9)</button>
                     <button id="btnWorldMap" class="menu-btn">MAPA (M)</button>
                     <button id="btnInvitarCoop" class="menu-btn" style="display: none;">INVITAR (WebRTC)</button>
@@ -460,6 +461,7 @@
     </div>
 
     <canvas id="mazeCanvas" style="display: none;"></canvas>
+    <canvas id="hudCanvas" style="display: none;"></canvas>
 
     <div id="actionDock">
         <div id="dockToggle" title="Plegar/desplegar acciones">▲</div>

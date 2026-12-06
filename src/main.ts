@@ -4,6 +4,8 @@ import { Jugador } from './entities/Jugador';
 import { JugadorRemoto } from './entities/JugadorRemoto';
 import { EnemigoNPC } from './entities/EnemigoNPC';
 import { Renderer } from './core/Renderer';
+import type { RenderBackend } from './render/RenderBackend';
+import { detectarWebGL2, guardarModoRender, resolverModoRender, type ModoRender } from './render/seleccion';
 import { UIManager } from './ui/UIManager';
 import { LobbyManager, type LobbyMode } from './ui/LobbyManager';
 import { MapamundiUI, type EntradaMapaUI } from './ui/MapamundiUI';
@@ -84,7 +86,9 @@ class Game implements IGame {
   public registroAgente: RegistroAgente = new RegistroAgente();
   public listaDeEnemigos: EnemigoNPC[] = [];
   public jugadoresRemotos: Map<string, any> = new Map();
-  public renderer: Renderer;
+  public renderer: RenderBackend;
+  /** Modo de vista efectivo en este arranque (2d | 3d). */
+  public modoRender: ModoRender = '2d';
   public ui: UIManager = new UIManager();
   public firebase: FirebaseManager = new FirebaseManager();
   public network: NetworkManager;
@@ -256,13 +260,39 @@ class Game implements IGame {
     this.keybinds = cargarKeybinds(() => localStorage.getItem('mazerpg.ui.keybinds'));
     this.capturandoTecla = false;
     const canvas = document.getElementById('mazeCanvas') as HTMLCanvasElement;
-    this.renderer = new Renderer(canvas);
+    const hudCanvas = document.getElementById('hudCanvas') as HTMLCanvasElement;
+    const seleccion = resolverModoRender(window.localStorage, window.location.search, detectarWebGL2);
+    this.modoRender = seleccion.modo;
+    // En modo 3D el renderer 2D sigue existiendo, pero atado al overlay del HUD:
+    // así el HUD y los recursos (sprites, avatar) se comparten sin duplicar.
+    const base = seleccion.modo === '3d' ? new Renderer(hudCanvas) : new Renderer(canvas);
+    this.renderer = base;
+    if (seleccion.modo === '3d') {
+      void import('./render/Renderer3D')
+        .then(({ Renderer3D }) => {
+          const render3d = new Renderer3D(canvas, hudCanvas, base);
+          render3d.mostrarAvataresCustom = base.mostrarAvataresCustom;
+          render3d.avataresOcultos = base.avataresOcultos;
+          render3d.redimensionar();
+          this.renderer = render3d;
+          this.registrarEventoLog?.('[render] modo 3D cenital activo');
+        })
+        .catch((error) => {
+          console.error('[render] no se pudo cargar el modo 3D; se mantiene el 2D', error);
+        });
+    } else if (seleccion.motivo === 'sin-webgl2') {
+      console.warn('[render] WebGL2 no disponible: se usa el modo 2D');
+    }
     this.renderer.mostrarAvataresCustom = verCustom();
     this.renderer.avataresOcultos = ocultos();
     const worldMapCanvas = document.getElementById('worldMapCanvas') as HTMLCanvasElement | null;
     if (worldMapCanvas) this.mapamundi = new MapamundiUI(worldMapCanvas);
     this.housing = new HousingLocal(this.idLocalActivo);
-    this.inicializarAssets();
+    void this.inicializarAssets().then(() => {
+      // Los sprites acaban de cargar: cualquier textura/caché pintada antes
+      // (suelo 3D incluido) se rehace con el arte real.
+      this.renderer.invalidarCacheLaberinto();
+    });
     this.setupEntity(this.protagonista);
     this.initMap();
     this.ajustarDimensiones();
@@ -519,6 +549,7 @@ class Game implements IGame {
 
     this.config.CELDAS_VISIBLES_X = Math.ceil(canvas.width / this.config.TAMANO_CELDA) + 4;
     this.config.CELDAS_VISIBLES_Y = Math.ceil((canvas.height - this.config.ALTO_UI_TOP - this.config.ALTO_UI_BOTTOM) / this.config.TAMANO_CELDA) + 4;
+    this.renderer?.redimensionar?.();
     this.medirBandaInferior();
   }
 
@@ -585,6 +616,19 @@ class Game implements IGame {
             toggle.textContent = menu.classList.contains('visible') ? 'ACCIONES ▼' : 'ACCIONES ▲';
         }
     });
+
+    const btnVista = document.getElementById('btnVista');
+    if (btnVista) {
+      btnVista.textContent = `VISTA: ${this.modoRender === '3d' ? '3D' : '2D'}`;
+      btnVista.addEventListener('click', () => {
+        const nuevo: ModoRender = this.modoRender === '3d' ? '2d' : '3d';
+        guardarModoRender(window.localStorage, nuevo);
+        if (!confirm(`Vista ${nuevo.toUpperCase()} guardada. ¿Recargar ahora?`)) return;
+        const destino = new URL(window.location.href);
+        destino.searchParams.delete('render');
+        window.location.href = destino.toString();
+      });
+    }
 
     document.getElementById('btnDebug')?.addEventListener('click', () => {
       this.config.vistaDebugActivada = !this.config.vistaDebugActivada;
@@ -3422,6 +3466,7 @@ class Game implements IGame {
       this.mapamundi.actualizar(this.entradaMapa());
     }
     this.renderer.limpiar();
+    this.renderer.entidadLocal = this.protagonista;
     const worldVisual = this.worldDesdeCeldaActiva(
       this.protagonista.visualFila,
       this.protagonista.visualColumna,

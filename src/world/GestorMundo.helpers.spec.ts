@@ -212,20 +212,20 @@ function main(): void {
     'no queda nodo huérfano materializado tras rechazar la aparición',
   );
 
-  // registrarConector avisa si el nodo origen no existe (en vez de no-op silencioso)
+  // registrarConector conserva sin ruido los conectores cuyo origen aún no
+  // está en el mundo (el invitado los recibe antes que las casas).
   const gestorWarn = new GestorMundo();
   const warns: string[] = [];
   const originalWarn = console.warn;
   console.warn = (...args: any[]) => {
     warns.push(args.map((a) => String(a)).join(' '));
   };
-  gestorWarn.registrarConector(
-    conectorBase({ id: 'con-sin-origen', nodoOrigenId: 'ausente', nodoDestinoId: 'x' }),
-  );
+  const conectorSinOrigen = conectorBase({ id: 'con-sin-origen', nodoOrigenId: 'ausente', nodoDestinoId: 'x' });
+  gestorWarn.registrarConector(conectorSinOrigen);
   console.warn = originalWarn;
   assert(
-    warns.length === 1 && warns[0].includes('ausente'),
-    'registrarConector avisa si el nodo origen no existe',
+    warns.length === 0 && gestorWarn.conectores.get('con-sin-origen') === conectorSinOrigen,
+    'registrarConector conserva el conector sin origen y no ensucia la consola',
   );
 
   // Materialización perezosa: destino ausente => generarNodo determinista
@@ -377,7 +377,47 @@ function main(): void {
     'un delta quitar elimina el conector de la memoria del gestor',
   );
 
+  // Fix housing: el invitado (origen espejo 'remoto') cruza a su casa con el
+  // nodo provisto por el llamador; sin él, el generador remoto se rechaza sin
+  // dejar nodos huérfanos.
+  const gestorEspejo = new GestorMundo();
+  const espejo = crearNodoTest('raiz', null, 8, 8, true);
+  espejo.gen = { nombre: 'remoto', version: 1, seed: 11, params: {} };
+  gestorEspejo.mundo.set(espejo.id, espejo);
+  gestorEspejo.activarNodo('raiz');
+  gestorEspejo.registrarConector(conectorBase({
+    id: 'portal-casa',
+    nodoOrigenId: 'raiz',
+    nodoDestinoId: 'casa-1',
+    filaO: 1,
+    columnaO: 1,
+    filaD: 1,
+    columnaD: 2,
+    lado: null,
+  }));
+  const casaPropia = crearNodoTest('casa-1', 'raiz', 4, 3, true);
+  casaPropia.tipo = 'personal';
+  casaPropia.ownerId = 'L1';
+
+  const tamanoAntes = gestorEspejo.mundo.size;
+  assertLanza(
+    () => gestorEspejo.atravesar('portal-casa'),
+    'cruzar sin nodo provisto no inventa la casa con el generador remoto',
+  );
+  assert(gestorEspejo.mundo.size === tamanoAntes, 'el fallo del generador no deja nodos huérfanos');
+  const cruceCasa = gestorEspejo.atravesar('portal-casa', casaPropia);
+  assert(cruceCasa.nodo === casaPropia, 'atravesar usa el nodo provisto por el llamador');
+  assert(gestorEspejo.nodoActivoId === 'casa-1', 'el nodo provisto queda como activo');
+  assert(gestorEspejo.mundo.get('casa-1') === casaPropia, 'el nodo provisto se registra sin regenerarlo');
+
+  const gestorPendiente = new GestorMundo();
+  const conectorPendiente = conectorBase({ id: 'con-pendiente', nodoOrigenId: 'sin-nodo', nodoDestinoId: 'casa-x', lado: null });
+  gestorPendiente.registrarConector(conectorPendiente);
+  assert(
+    gestorPendiente.conectores.get('con-pendiente') === conectorPendiente,
+    'un conector sin origen se conserva hasta que llegue el nodo (sin ruido en consola)',
+  );
+
   console.log(`${ok}/${total} ok`);
 }
-
 main();

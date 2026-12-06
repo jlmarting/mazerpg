@@ -63,15 +63,19 @@ class Cdp {
     this.ws = ws;
     this.id = 0;
     this.pending = new Map();
+    this.listeners = [];
     ws.on('message', (e) => {
       const msg = JSON.parse(e.data);
       if (msg.id !== undefined && this.pending.has(msg.id)) {
         const { ok, fallo } = this.pending.get(msg.id);
         this.pending.delete(msg.id);
         if (msg.error) fallo(new Error(msg.error.message)); else ok(msg.result);
+        return;
       }
+      for (const l of this.listeners) l(msg);
     });
   }
+  on(escucha) { this.listeners.push(escucha); }
   comando(metodo, params = {}, sesion = null) {
     const id = ++this.id;
     return new Promise((ok, fallo) => {
@@ -165,15 +169,28 @@ async function main() {
     });
     const cdp = new Cdp(await conectarWs(wsUrl));
 
-    async function abrirPagina() {
+    // Consola del navegador: los fallos de housing se tragan en console.warn,
+    // así que se imprimen para poder diagnosticar el porqué del rojo.
+    const sesiones = new Map();
+    cdp.on((msg) => {
+      if (msg.method === 'Runtime.consoleAPICalled' && (msg.params.type === 'warning' || msg.params.type === 'error')) {
+        const texto = (msg.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
+        if (/conector|Aparici|Nodo|housing|portal/i.test(texto)) {
+          console.log(`  [consola ${sesiones.get(msg.sessionId) || msg.sessionId.slice(0, 6)}] ${texto}`);
+        }
+      }
+    });
+
+    async function abrirPagina(nombre) {
       const { targetId } = await cdp.comando('Target.createTarget', { url: URL_JUEGO });
       const { sessionId } = await cdp.comando('Target.attachToTarget', { targetId, flatten: true });
+      sesiones.set(sessionId, nombre);
       await cdp.comando('Runtime.enable', {}, sessionId);
       await esperar(cdp, sessionId, '!!window.game', 15000, 'window.game');
       return sessionId;
     }
 
-    const host = await abrirPagina();
+    const host = await abrirPagina('host');
     await evaluar(cdp, host, `document.getElementById('btnModoHttp')?.click()`);
     await evaluar(cdp, host, `document.getElementById('btnCrearPartida')?.click()`);
     await evaluar(cdp, host, `document.querySelector('.diff-btn[data-diff="facil"]')?.click()`);
@@ -183,7 +200,7 @@ async function main() {
     const sala = await evaluar(cdp, host, `window.game.networkHttp?.idPartidaActual ?? null`);
     if (!sala) throw new Error('host sin sala');
 
-    const invitado = await abrirPagina();
+    const invitado = await abrirPagina('invitado');
     await evaluar(cdp, invitado, `document.getElementById('btnModoHttp')?.click()`);
     await evaluar(cdp, invitado, `window.game.onJoinGame(${JSON.stringify(sala)}, 'http')`);
     await esperar(cdp, invitado, 'window.game.motorIniciado === true', 25000, 'invitado motor');

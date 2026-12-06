@@ -91,17 +91,6 @@
       }
      ]
     },
-    "defending": {
-     "puntos": [
-      {
-       "x": 0,
-       "y": 96,
-       "w": 32,
-       "h": 32
-      }
-     ],
-     "imagen": "sheet_players"
-    },
     "fallen": {
      "puntos": [
       {
@@ -184,17 +173,6 @@
      ],
      "imagen": "sheet_players"
     },
-    "defending": {
-     "puntos": [
-      {
-       "x": 0,
-       "y": 256,
-       "w": 32,
-       "h": 32
-      }
-     ],
-     "imagen": "sheet_players"
-    },
     "fallen": {
      "puntos": [
       {
@@ -271,17 +249,6 @@
       {
        "x": 64,
        "y": 384,
-       "w": 32,
-       "h": 32
-      }
-     ],
-     "imagen": "sheet_players"
-    },
-    "defending": {
-     "puntos": [
-      {
-       "x": 0,
-       "y": 416,
        "w": 32,
        "h": 32
       }
@@ -1068,17 +1035,6 @@
       }
      ]
     },
-    "defending": {
-     "imagen": "sheet_players_f",
-     "puntos": [
-      {
-       "x": 0,
-       "y": 256,
-       "w": 32,
-       "h": 32
-      }
-     ]
-    },
     "fallen": {
      "imagen": "sheet_players_f",
      "puntos": [
@@ -1156,17 +1112,6 @@
       {
        "x": 64,
        "y": 384,
-       "w": 32,
-       "h": 32
-      }
-     ]
-    },
-    "defending": {
-     "imagen": "sheet_players_f",
-     "puntos": [
-      {
-       "x": 0,
-       "y": 416,
        "w": 32,
        "h": 32
       }
@@ -1268,17 +1213,6 @@
        "x": 110,
        "y": 105,
        "w": 45,
-       "h": 32
-      }
-     ]
-    },
-    "defending": {
-     "imagen": "sheet_players_f",
-     "puntos": [
-      {
-       "x": 0,
-       "y": 96,
-       "w": 32,
        "h": 32
       }
      ]

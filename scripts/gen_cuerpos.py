@@ -48,6 +48,17 @@ CLASES = ('explorador', 'mago', 'guerrero')
 ESTADOS = ('idle', 'walking', 'attacking', 'defending', 'fallen')
 
 
+def estados_de(cfg, clase):
+    """Estados con arte propio en el mapeo, en orden canónico.
+
+    No todo estado canónico tiene frames: hoy `defending` no los tiene (el
+    renderer lo resuelve a `idle` por su cadena de fallback), así que se itera
+    lo que el mapeo declara y no la lista teórica.
+    """
+    declarados = cfg['mapeo']['jugadores'][clase]
+    return [e for e in ESTADOS if e in declarados]
+
+
 def cerca(px, tonos, umbral=UMBRAL):
     return any((px[0] - t[0]) ** 2 + (px[1] - t[1]) ** 2 + (px[2] - t[2]) ** 2 <= umbral * umbral for t in tonos)
 
@@ -154,7 +165,7 @@ def main():
 
     cajas_por_hoja = {h: 0 for h in hojas}
     for clase in CLASES:
-        for est in ESTADOS:
+        for est in estados_de(cfg, clase):
             info = cfg['mapeo']['jugadores'][clase][est]
             hoja = info['imagen']
             for p in info['puntos']:
@@ -174,7 +185,7 @@ def main():
     jugadoras = {}
     for clase in CLASES:
         jugadoras[clase] = {}
-        for est in ESTADOS:
+        for est in estados_de(cfg, clase):
             info = cfg['mapeo']['jugadores'][clase][est]
             hoja_f = 'sheet_players_f' if info['imagen'] == 'sheet_players' else 'hero_custom_f'
             jugadoras[clase][est] = {'imagen': hoja_f, 'puntos': info['puntos']}

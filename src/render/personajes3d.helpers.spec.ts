@@ -1,0 +1,73 @@
+/**
+ * Reglas de los personajes 3D que no necesitan WebGL: alturas por clase,
+ * traducción de estado y reparto de piezas a articulaciones.
+ */
+import { ALTO_POR_CLASE, MODELOS, altoDeClase, estadoDeEntidad, grupoDeNodo } from './personajes3d';
+import type { IEntidadRPG } from '../types';
+
+let ok = 0;
+let total = 0;
+
+function assert(condicion: boolean, mensaje: string): void {
+  total++;
+  if (!condicion) {
+    throw new Error(`FALLO: ${mensaje}`);
+  }
+  ok++;
+  console.log(`ok ${total} - ${mensaje}`);
+}
+
+function entidad(extra: Partial<IEntidadRPG> = {}): IEntidadRPG {
+  return {
+    fila: 1, columna: 1, visualFila: 1, visualColumna: 1,
+    nombre: 'x', fuerza: 1, agilidad: 1, inteligencia: 1,
+    vidaActual: 10, vidaMaxima: 10, estaVivo: true,
+    estaCaminando: false, enCombateCon: null,
+    estadoActual: 'idle',
+    ...extra,
+  } as IEntidadRPG;
+}
+
+// --- alturas ---------------------------------------------------------------
+assert(altoDeClase('guerrero') === 0.58, 'el jugador mide lo que su figura del sprite');
+assert(altoDeClase('goblin') === 0.26, 'el goblin se queda al tamaño de su sprite');
+assert((altoDeClase('minotauro') ?? 0) > 0.4, 'el minotauro es jefe: crece');
+assert((altoDeClase('balrog') ?? 0) * 1.5 > 0.45, 'el balrog ya trae escalaVisual 1,5 y llega a jefe');
+assert(altoDeClase('troll') === null, 'una clase sin modelo declarado devuelve null (queda en sprite)');
+assert(MODELOS.guerrero !== undefined && MODELOS.goblin !== undefined,
+  'la rebanada trae GLB para el jugador y para el goblin');
+assert(Object.keys(MODELOS).every((c) => ALTO_POR_CLASE[c] !== undefined),
+  'todo modelo cargado tiene altura declarada');
+
+// --- estado ----------------------------------------------------------------
+assert(estadoDeEntidad(entidad()) === 'idle', 'quieta por defecto');
+assert(estadoDeEntidad(entidad({ estaCaminando: true })) === 'walking', 'caminando sin estado explícito');
+assert(estadoDeEntidad(entidad({ estadoActual: 'attacking' })) === 'attacking', 'atacando se respeta');
+assert(estadoDeEntidad(entidad({ estadoActual: 'defending' })) === 'defending', 'defendiendo se respeta');
+assert(estadoDeEntidad(entidad({ estadoActual: 'attacking', estaVivo: false })) === 'fallen',
+  'muerto manda sobre cualquier estado');
+const raro = { estadoActual: 'corriendo' } as unknown as Partial<IEntidadRPG>;
+assert(estadoDeEntidad(entidad(raro)) === 'idle', 'un estado desconocido no rompe: idle');
+
+// --- reparto de piezas -----------------------------------------------------
+assert(grupoDeNodo('torso') === 'torso', 'el torso va al torso');
+assert(grupoDeNodo('thigh_l') === 'cadL', 'el muslo izquierdo a su cadera');
+assert(grupoDeNodo('hand_r') === 'munR', 'la mano derecha a su muñeca');
+assert(grupoDeNodo('casco_visera') === 'casco', 'la visera es pieza de casco');
+assert(grupoDeNodo('escudo_campo') === 'escL', 'el campo del escudo va al brazo del escudo');
+assert(grupoDeNodo('arma_hoja') === 'armaR', 'el arma va a la mano del arma');
+assert(grupoDeNodo('cuerno_l_a') === 'cuello', 'los cuernos giran con la cabeza');
+assert(grupoDeNodo('ala_l') === 'torso', 'las alas cuelgan del torso');
+assert(grupoDeNodo('pezuna_r') === 'tobR', 'la pezuña derecha al tobillo derecho');
+assert(grupoDeNodo('pieza_inventada') === null, 'una pieza desconocida no se dibuja');
+
+// --- variantes de rostro ---------------------------------------------------
+const variantes = { pelo: 'corto', nariz: 'recta', boca: 'neutra' };
+assert(grupoDeNodo('pelo_corto__pelo', variantes) === 'cuello', 'se queda el pelo elegido');
+assert(grupoDeNodo('pelo_largo__melena', variantes) === null, 'los peinados no elegidos se tiran');
+assert(grupoDeNodo('nariz_ancha', variantes) === null, 'las narices no elegidas se tiran');
+assert(grupoDeNodo('nariz_recta', variantes) === 'cuello', 'la nariz elegida se queda');
+assert(grupoDeNodo('boca_neutra', variantes) === 'cuello', 'la boca elegida se queda');
+assert(grupoDeNodo('boca_fina', variantes) === null, 'las bocas no elegidas se tiran');
+
+console.log(`personajes3d.helpers: ${ok}/${total} comprobaciones`);

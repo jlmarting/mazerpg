@@ -24,6 +24,7 @@ import { alturaDeCelda } from './desniveles';
 import { construirProps } from './props3d';
 import { construirArquitectura, detectarArquitectura } from './arquitectura';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
+import { Personajes3D, estadoDeEntidad, altoDeClase, personajes3dActivos } from './personajes3d';
 import { construirMuros, esCeldaMuro } from './escenaNodo';
 import { estimarMemoriaTextura, estiloDeMuros, planDeNodo, type EstiloMuros, type PlanNodo3d } from './nivelNodo3d';
 import { debeRotular } from './rotulos3d';
@@ -115,6 +116,10 @@ export class Renderer3D implements RenderBackend {
   private nodos = new Map<string, Nodo3D>();
   private texturasEntidad = new Map<string, THREE.Texture>();
   private materialesEntidad = new Map<string, THREE.SpriteMaterial>();
+
+  /** Personajes articulados (rama experimental, bandera `?p3d=1`). */
+  private personajes3d = new Personajes3D();
+  private personajes3dListos = personajes3dActivos();
 
   private entidades = new Map<IEntidadRPG, Entidad3D>();
   private entidadesVistas = new Set<IEntidadRPG>();
@@ -1018,7 +1023,40 @@ export class Renderer3D implements RenderBackend {
     registro.sombra.position.set(posicion.x, ySuelo + 0.012, posicion.z);
     registro.sombra.scale.setScalar(escala);
 
+    this.sincronizarPersonaje3D(entidad, visual.clase, posicion, ySuelo, escala, registro);
+
     this.entidadesVistas.add(entidad);
+  }
+
+  /**
+   * Si hay modelo 3D para la clase, lo coloca y oculta el sprite. Si no, deja
+   * el sprite tal cual: el fallback siempre está.
+   */
+  private sincronizarPersonaje3D(
+    entidad: IEntidadRPG,
+    clase: string,
+    posicion: { x: number; z: number },
+    ySuelo: number,
+    escalaVisual: number,
+    registro: Entidad3D,
+  ): void {
+    if (!this.personajes3dListos) return;
+    const altoBase = altoDeClase(clase);
+    if (altoBase === null) return;
+
+    this.personajes3d.preparar([clase]);
+    const rig = this.personajes3d.rigPara(entidad, clase, altoBase * escalaVisual);
+    if (!rig) return; // aún cargando: seguimos con el sprite
+
+    if (rig.raiz.parent !== this.escena) this.escena.add(rig.raiz);
+    rig.raiz.position.set(posicion.x, ySuelo, posicion.z);
+    rig.setEstado(estadoDeEntidad(entidad));
+    rig.orientar(posicion.x, posicion.z);
+    const esNPC = entidad.tipo !== undefined;
+    rig.aplicarEquipo({ casco: true, peto: true, escudo: !esNPC, arma: true });
+
+    registro.sprite.visible = false;
+    registro.sombra.scale.setScalar(escalaVisual * (altoBase / ANCHO_ENTIDAD) * 0.75);
   }
 
   dibujarCuerpoFantasma(
@@ -1227,6 +1265,7 @@ export class Renderer3D implements RenderBackend {
         this.escena.remove(registro.sprite, registro.sombra);
         (registro.sombra.material as THREE.Material).dispose();
         registro.sombra.geometry.dispose();
+        this.personajes3d.liberar(entidad);
         this.entidades.delete(entidad);
         continue;
       }
@@ -1244,6 +1283,7 @@ export class Renderer3D implements RenderBackend {
 
     this.dibujarBrujula(config);
     this.hud.dibujarUI(game);
+    if (this.personajes3dListos) this.personajes3d.actualizar(performance.now());
     this.webgl.render(this.escena, this.camara);
     this.hudCanvas.style.display = this.canvas.style.display === 'none' ? 'none' : 'block';
   }

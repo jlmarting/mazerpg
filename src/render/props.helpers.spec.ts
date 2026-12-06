@@ -54,19 +54,34 @@ function main(): void {
   assert(tipos(propsDeCelda(conCofreYAgua, 0, 0, 'campo')).join(',') === 'cofre', 'una celda con cofre no se convierte en árbol');
 
   const muelles = celda({ esTransitable: false, mueble: 'mesa' });
-  assert(propsDeCelda(muelles, 0, 0, 'casa').length === 0, 'un mueble no se convierte en árbol ni en muro');
+  const propMueble = propsDeCelda(muelles, 0, 0, 'casa');
+  assert(propMueble.length === 1 && propMueble[0].tipo === 'mueble', 'un mueble se emite como prop propio');
+  assert(propMueble[0].clase === 'mesa', 'el prop del mueble lleva su clase');
+  assert(!propMueble.some((p) => p.tipo === 'arbol' || p.tipo === 'roca'), 'un mueble no se convierte en árbol');
+  assert(
+    propsDeCelda(celda({ esTransitable: false, mueble: 'cama' }), 0, 0, 'dungeon').some((p) => p.tipo === 'mueble'),
+    'el mueble se emite en cualquier tema',
+  );
 
   const mapa: Celda[][] = [
     [celda({ esTransitable: false }), celda({ esSalida: true }), celda()],
     [celda({ cofre: 'hierro' }), celda(), celda({ esTransitable: false })],
-  ];
-  const props = propsDeNodo(mapa, 2, 3, 'campo');
+  ];  const props = propsDeNodo(mapa, 2, 3, 'campo');
   const conteo = tipos(props);
   assert(conteo.filter((t) => t === 'arbol').length === 2, 'propsDeNodo recorre todo el nodo (2 árboles)');
   assert(conteo.includes('cofre') && conteo.includes('salida'), 'propsDeNodo conserva cofre y salida');
 
   const variantes = props.filter((p) => p.tipo === 'arbol').map((p) => p.variante);
   assert(variantes.every((v) => v >= 0 && v <= 1), 'la variante es determinista en [0,1]');
+
+  const propTejado = propsDeCelda(celda({ esTransitable: false, fachada: 'tejado' }), 1, 1, 'exterior');
+  assert(propTejado.some((p) => p.tipo === 'fachada' && p.clase === 'tejado'), 'el tejado emite prop fachada');
+  const propPuerta = propsDeCelda(celda({ esTransitable: false, fachada: 'puerta' }), 1, 1, 'exterior');
+  assert(propPuerta.some((p) => p.tipo === 'fachada' && p.clase === 'puerta'), 'la puerta emite prop fachada');
+  assert(
+    !propsDeCelda(celda({ esTransitable: false, fachada: 'muro' }), 1, 1, 'exterior').some((p) => p.tipo === 'arbol'),
+    'la fachada no se convierte en árbol',
+  );
 
   console.log(`${ok}/${total} ok`);
 }

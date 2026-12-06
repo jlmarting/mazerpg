@@ -68,14 +68,14 @@ type GrupoRig =
  * El juego multiplica además por `entidad.escalaVisual`.
  */
 export const ALTO_POR_CLASE: Readonly<Record<string, number>> = {
-  guerrero: 0.58,
-  explorador: 0.58,
-  mago: 0.58,
-  goblin: 0.26,
-  esqueleto: 0.28,
-  orco: 0.32,
-  minotauro: 0.46,
-  balrog: 0.34,
+  guerrero: 0.92,
+  explorador: 0.92,
+  mago: 0.92,
+  goblin: 0.50,
+  esqueleto: 0.55,
+  orco: 0.62,
+  minotauro: 0.74,
+  balrog: 0.78,
 };
 
 /** Alturas de las articulaciones, en unidades de forja (comunes a todos los tipos). */
@@ -176,7 +176,9 @@ interface Proto {
 
 /** Origen del pivote en mm: la X la pone el esqueleto, la Y la altura del grupo. */
 function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'caderaMm'>): [number, number, number] {
-  const y = (n: number): number => n * 1000;
+  // Unidades de forja: la geometría ya viene ×1000 desde metros, así que aquí
+  // no se vuelve a escalar (si se hace, las piezas se van a 19.000 unidades).
+  const y = (n: number): number => n;
   switch (grupo) {
     case 'cuello': case 'casco': return [0, y(Z.cuello), 0];
     case 'cadL': case 'rodL': case 'tobL': return [-proto.caderaMm, y(Z.cadera), 0];

@@ -29,10 +29,11 @@ function entidad(extra: Partial<IEntidadRPG> = {}): IEntidadRPG {
 }
 
 // --- alturas ---------------------------------------------------------------
-assert(altoDeClase('guerrero') === 0.58, 'el jugador mide lo que su figura del sprite');
-assert(altoDeClase('goblin') === 0.26, 'el goblin se queda al tamaño de su sprite');
-assert((altoDeClase('minotauro') ?? 0) > 0.4, 'el minotauro es jefe: crece');
-assert((altoDeClase('balrog') ?? 0) * 1.5 > 0.45, 'el balrog ya trae escalaVisual 1,5 y llega a jefe');
+assert(altoDeClase('guerrero') === 0.92, 'el jugador se ve por encima de la altura del sprite');
+assert(altoDeClase('goblin') === 0.5, 'el goblin sube con el resto: media celda');
+assert((altoDeClase('minotauro') ?? 0) > 0.7, 'el minotauro es jefe: crece');
+assert((altoDeClase('balrog') ?? 0) * 1.5 > 0.9, 'el balrog ya trae escalaVisual 1,5 y remata por encima del muro');
+assert((altoDeClase('goblin') ?? 0) > 1.25 * 0.6 * 0.5, 'el goblin ya no es un punto de 13 px');
 assert(altoDeClase('troll') === null, 'una clase sin modelo declarado devuelve null (queda en sprite)');
 assert(MODELOS.guerrero !== undefined && MODELOS.goblin !== undefined,
   'la rebanada trae GLB para el jugador y para el goblin');

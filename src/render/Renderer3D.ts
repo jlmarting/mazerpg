@@ -119,6 +119,8 @@ export class Renderer3D implements RenderBackend {
 
   /** Personajes articulados (rama experimental, bandera `?p3d=1`). */
   private personajes3d = new Personajes3D();
+  /** Altura final de cada rig, para colgar la barra de vida de la coronilla. */
+  private alturasRig = new Map<IEntidadRPG, number>();
   private personajes3dListos = personajes3dActivos();
 
   private entidades = new Map<IEntidadRPG, Entidad3D>();
@@ -1052,11 +1054,20 @@ export class Renderer3D implements RenderBackend {
     rig.raiz.position.set(posicion.x, ySuelo, posicion.z);
     rig.setEstado(estadoDeEntidad(entidad));
     rig.orientar(posicion.x, posicion.z);
-    const esNPC = entidad.tipo !== undefined;
-    rig.aplicarEquipo({ casco: true, peto: true, escudo: !esNPC, arma: true });
+    // El equipo sale de lo que lleve puesto la entidad, no de un criterio fijo:
+    // el creador de personajes ya guarda las ranuras en `apariencia.piezas`.
+    const piezas = entidad.apariencia?.piezas;
+    rig.aplicarEquipo({
+      casco: Boolean(piezas?.casco),
+      peto: Boolean(piezas?.torso),
+      escudo: false,
+      arma: true,
+    });
 
     registro.sprite.visible = false;
-    registro.sombra.scale.setScalar(escalaVisual * (altoBase / ANCHO_ENTIDAD) * 0.75);
+    const altoFinal = altoBase * escalaVisual;
+    this.alturasRig.set(entidad, altoFinal);
+    registro.sombra.scale.setScalar((altoFinal / ANCHO_ENTIDAD) * 0.78);
   }
 
   dibujarCuerpoFantasma(
@@ -1266,6 +1277,7 @@ export class Renderer3D implements RenderBackend {
         (registro.sombra.material as THREE.Material).dispose();
         registro.sombra.geometry.dispose();
         this.personajes3d.liberar(entidad);
+        this.alturasRig.delete(entidad);
         this.entidades.delete(entidad);
         continue;
       }
@@ -1293,7 +1305,7 @@ export class Renderer3D implements RenderBackend {
     const registro = this.entidades.get(entidad);
     if (!registro) return;
     const punto = registro.sprite.position.clone();
-    punto.y += 1.25 * ANCHO_ENTIDAD * (entidad.escalaVisual ?? 1);
+    punto.y += this.alturasRig.get(entidad) ?? 1.25 * ANCHO_ENTIDAD * (entidad.escalaVisual ?? 1);
     punto.project(this.camara);
     if (punto.z > 1) return;
     const x = (punto.x * 0.5 + 0.5) * this.canvas.width;

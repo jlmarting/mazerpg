@@ -263,7 +263,10 @@ class Game implements IGame {
     this.capturandoTecla = false;
     const canvas = document.getElementById('mazeCanvas') as HTMLCanvasElement;
     const hudCanvas = document.getElementById('hudCanvas') as HTMLCanvasElement;
-    const seleccion = resolverModoRender(window.localStorage, window.location.search, detectarWebGL2);
+    // `?p3d=1` implica modo 3D: una sola bandera para probar los personajes.
+    const pidePersonajes3D = new URLSearchParams(window.location.search).get('p3d') === '1';
+    const busqueda = pidePersonajes3D ? '?render=3d' : window.location.search;
+    const seleccion = resolverModoRender(window.localStorage, busqueda, detectarWebGL2);
     this.modoRender = seleccion.modo;
     // En modo 3D el renderer 2D sigue existiendo, pero atado al overlay del HUD:
     // así el HUD y los recursos (sprites, avatar) se comparten sin duplicar.

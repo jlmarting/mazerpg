@@ -37,6 +37,12 @@ import {
 const FOV = 45;
 const INTERVALO_NIEBLA_MS = 300;
 const ALTURA_MURO = 0.85;
+/**
+ * Ancho del billboard de una entidad, en celdas. El pasillo mide una celda y
+ * el sprite es un quad de 32×32 con aire transparente. A 1,0 llenaba el hueco;
+ * el mando pidió un 25 % menos sobre 0,8 → 0,6.
+ */
+const ANCHO_ENTIDAD = 0.6;
 
 interface MallaFogable {
   mesh: THREE.Mesh;
@@ -912,7 +918,7 @@ export class Renderer3D implements RenderBackend {
       this.escena.add(sprite);
 
       const sombra = new THREE.Mesh(
-        new THREE.CircleGeometry(0.36, 16),
+        new THREE.CircleGeometry(0.36 * ANCHO_ENTIDAD, 16),
         new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }),
       );
       sombra.rotation.x = -Math.PI / 2;
@@ -929,7 +935,7 @@ export class Renderer3D implements RenderBackend {
 
     const ySuelo = this.alturaEnCelda(entidad.visualFila, entidad.visualColumna);
     registro.sprite.position.set(posicion.x, ySuelo + 0.02, posicion.z);
-    registro.sprite.scale.set(1.0 * escala, 1.25 * escala, 1);
+    registro.sprite.scale.set(ANCHO_ENTIDAD * escala, ANCHO_ENTIDAD * 1.25 * escala, 1);
     registro.sombra.position.set(posicion.x, ySuelo + 0.012, posicion.z);
     registro.sombra.scale.setScalar(escala);
 
@@ -1168,7 +1174,7 @@ export class Renderer3D implements RenderBackend {
     const registro = this.entidades.get(entidad);
     if (!registro) return;
     const punto = registro.sprite.position.clone();
-    punto.y += 1.25 * (entidad.escalaVisual ?? 1);
+    punto.y += 1.25 * ANCHO_ENTIDAD * (entidad.escalaVisual ?? 1);
     punto.project(this.camara);
     if (punto.z > 1) return;
     const x = (punto.x * 0.5 + 0.5) * this.canvas.width;

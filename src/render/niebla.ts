@@ -26,7 +26,7 @@ export const CLAVE_NIEBLA = 'mazerpg.niebla';
 
 export const NIEBLA_DEFECTO: AjustesNiebla = {
   noVisto: 1,
-  recordado: 0.55,
+  recordado: 0.42,
   suave: true,
 };
 

@@ -144,11 +144,11 @@ export class Renderer3D implements RenderBackend {
 
     this.camara = new THREE.PerspectiveCamera(FOV, 1, 0.1, 400);
 
-    this.ambiental = new THREE.AmbientLight(0xffffff, 1.05);
-    this.direccional = new THREE.DirectionalLight(0xfff0d0, 0.6);
+    this.ambiental = new THREE.AmbientLight(0xffffff, 1.35);
+    this.direccional = new THREE.DirectionalLight(0xfff0d0, 0.45);
     // Linterna del jugador: da calidez y profundidad cerca, y se integra con
     // la penumbra de la niebla.
-    this.linterna = new THREE.PointLight(0xffb066, 9, 11, 1.8);
+    this.linterna = new THREE.PointLight(0xffc27a, 45, 15, 1.5);
     this.escena.add(this.linterna);
     this.direccional.position.set(-6, 14, 8);
     this.escena.add(this.ambiental, this.direccional);

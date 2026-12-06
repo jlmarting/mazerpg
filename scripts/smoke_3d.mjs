@@ -185,14 +185,31 @@ async function main() {
       }
       const calls = r.webgl ? r.webgl.info.render.calls : -1;
       const entidades = r.entidades ? r.entidades.size : -1;
+      let cerca = null;
+      if (r.nodoActivo && r.nodoActivo.suelo) {
+        const n = r.nodoActivo; const p = window.game.protagonista;
+        const pos = n.suelo.geometry.attributes.position.array;
+        const col = n.suelo.geometry.attributes.color.array;
+        const px = p.visualColumna + 0.5, pz = p.visualFila + 0.5;
+        let best = 0, bd = 1e9;
+        for (let i = 0; i < pos.length; i += 3) { const d = (pos[i]-px)**2 + (pos[i+2]-pz)**2; if (d < bd) { bd = d; best = i; } }
+        const celda = n.celdas[Math.round(p.visualFila)]?.[Math.round(p.visualColumna)];
+        cerca = { f: p.fila, c: p.columna, ultimo: celda?.ultimoAvistamiento, visitada: celda?.visitada, color: [col[best], col[best+1], col[best+2]], dist: Math.sqrt(bd) };
+      }
       const detalle = r.nodos ? [...r.nodos].map(([id, n]) => {
         const ps = n.propsSolidos;
         const colores = ps ? Array.from(ps.geometry.getAttribute('color').array.slice(0, 6)) : null;
-        return { id, ambiente: n.ambiente, nivel: n.nivel, filas: n.filas, columnas: n.columnas, niebla: !!n.niebla, muros: !!n.muros, props: ps ? ps.geometry.getAttribute('position').count : 0, colores, pos: n.grupo.position.toArray() };
+        let sueloMax = -1; let sueloMedia = -1;
+        if (n.suelo) {
+          const arr = n.suelo.geometry.getAttribute('color')?.array;
+          if (arr) { let suma = 0; sueloMax = 0; for (let i = 0; i < arr.length; i++) { suma += arr[i]; if (arr[i] > sueloMax) sueloMax = arr[i]; } sueloMedia = suma / arr.length; }
+        }
+        return { id, ambiente: n.ambiente, nivel: n.nivel, filas: n.filas, columnas: n.columnas, niebla: !!n.niebla, muros: !!n.muros, props: ps ? ps.geometry.getAttribute('position').count : 0, colores, sueloMax, sueloMedia, pos: n.grupo.position.toArray() };
       }) : [];
-      return { nodos, muros, suelos, tris, calls, entidades, detalle };
+      return { nodos, muros, suelos, tris, calls, entidades, detalle, cerca };
     })()`);
     if (process.argv.includes('--dump')) console.log('  DUMP ' + JSON.stringify(escena.detalle));
+    if (process.argv.includes('--dump')) console.log('  CERCA ' + JSON.stringify(escena.cerca));
     if (escena.nodos >= 1) pase(`escena con ${escena.nodos} nodo(s)`); else pana('escena con nodos', JSON.stringify(escena));
     if (escena.suelos >= 1) pase('suelo texturizado presente'); else pana('suelo texturizado presente');
     if (escena.muros >= 1 && escena.tris > 100) pase(`muros extruidos (${escena.tris} triángulos)`); else pana('muros extruidos', JSON.stringify(escena));
@@ -225,6 +242,10 @@ async function main() {
     if (process.argv.includes('--shot')) {
       await cdp.comando('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }, sessionId);
       await SLEEP(900);
+      if (process.argv.includes('--nofog')) {
+        await evaluar(cdp, sessionId, `window.game.renderer.ajustarNiebla({ noVisto: 0, recordado: 0 })`);
+        await SLEEP(500);
+      }
       const yawArg = process.argv.find((a) => a.startsWith('--yaw='));
       if (yawArg) {
         await evaluar(cdp, sessionId, `window.game.renderer.yaw = ${Number(yawArg.split('=')[1]) || 0}`);

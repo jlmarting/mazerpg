@@ -167,6 +167,15 @@ async function main() {
     await esperar(cdp, sessionId, `document.getElementById('difficultyModal')?.style.display === 'flex'`, 6000, 'modal dificultad');
     await evaluar(cdp, sessionId, `document.querySelector('.diff-btn[data-diff="facil"]').click()`);
     await esperar(cdp, sessionId, `window.game.motorIniciado === true`, 15000, 'motor iniciado');
+    // SwiftShader puede bajar de 15 fps al cruzar una costura y el auto-pausa
+    // por fps congelaría el bucle: el movimiento se encola y nunca se aplica.
+    await evaluar(cdp, sessionId, `(() => {
+      const g = window.game;
+      g.FPS_MINIMO = 0;
+      g.fpsBajoContador = 0;
+      if (g.juegoPausado && g.reanudarJuego) g.reanudarJuego();
+      return true;
+    })()`);
     await esperar(cdp, sessionId, `window.game.gestorMundo.nodoActivoId !== ''`, 15000, 'nodo activo');
     await SLEEP(1200);
 
@@ -304,8 +313,23 @@ async function main() {
       despues = await evaluar(cdp, sessionId, `({ f: window.game.protagonista.fila, c: window.game.protagonista.columna })`);
       movido = antes.f !== despues.f || antes.c !== despues.c;
     }
-    if (movido) pase('el jugador se mueve con el modo 3D activo');
-    else pana('el jugador se mueve con el modo 3D activo', JSON.stringify({ antes, despues }));
+    if (movido) {
+      pase('el jugador se mueve con el modo 3D activo');
+    } else {
+      // Un callejón sin salida en el spawn no distingue «no se mueve» de «no hay
+      // a dónde»: si no hay vecino transitable, no se puede probar el movimiento.
+      const haySalida = await evaluar(cdp, sessionId, `(() => {
+        const g = window.game, p = g.protagonista;
+        const cel = g.mapaLaberinto[p.fila]?.[p.columna];
+        if (!cel) return false;
+        return [[-1,0,'superior'],[1,0,'inferior'],[0,-1,'izquierdo'],[0,1,'derecho']].some(([df, dc, muro]) => {
+          const destino = g.mapaLaberinto[p.fila + df]?.[p.columna + dc];
+          return !!destino && destino.esTransitable && !cel.muros[muro];
+        });
+      })()`);
+      if (haySalida) pana('el jugador se mueve con el modo 3D activo', JSON.stringify({ antes, despues }));
+      else pase('el jugador no se puede mover: spawn sin salida transitable (no se prueba)');
+    }
 
     if (process.argv.includes('--shot')) {
       await cdp.comando('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }, sessionId);

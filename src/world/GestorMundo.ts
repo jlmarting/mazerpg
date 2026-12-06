@@ -100,12 +100,20 @@ export class GestorMundo {
     return this.conectores.get(celda.conectorId) ?? null;
   }
 
-  atravesar(conectorId: string): { nodo: NodoMundo; fila: number; columna: number } {
+  /**
+   * Cruza un conector. `destino` permite al llamador entregar el nodo cuando
+   * sabe cuál es y no está en `mundo` (p. ej. la casa propia del invitado, que
+   * vive en su almacenamiento local y no se puede regenerar desde un espejo).
+   */
+  atravesar(conectorId: string, destino?: NodoMundo): { nodo: NodoMundo; fila: number; columna: number } {
     const conector = this.conectores.get(conectorId);
     if (!conector) {
       throw new Error(`Conector desconocido: ${conectorId}`);
     }
-    const nodoExistente = this.mundo.get(conector.nodoDestinoId) ?? null;
+    if (destino && destino.id !== conector.nodoDestinoId) {
+      throw new Error(`Nodo provisto no coincide con el destino ${conector.nodoDestinoId}: ${destino.id}`);
+    }
+    const nodoExistente = destino ?? this.mundo.get(conector.nodoDestinoId) ?? null;
     const origen = this.mundo.get(conector.nodoOrigenId) ?? null;
     const filasDestino = nodoExistente ? nodoExistente.filas : origen ? origen.filas : 0;
     const columnasDestino = nodoExistente

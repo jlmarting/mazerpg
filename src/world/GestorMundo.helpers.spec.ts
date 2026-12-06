@@ -377,7 +377,39 @@ function main(): void {
     'un delta quitar elimina el conector de la memoria del gestor',
   );
 
+  // Fix housing: el invitado (origen espejo 'remoto') cruza a su casa con el
+  // nodo provisto por el llamador; sin él, el generador remoto se rechaza sin
+  // dejar nodos huérfanos.
+  const gestorEspejo = new GestorMundo();
+  const espejo = crearNodoTest('raiz', null, 8, 8, true);
+  espejo.gen = { nombre: 'remoto', version: 1, seed: 11, params: {} };
+  gestorEspejo.mundo.set(espejo.id, espejo);
+  gestorEspejo.activarNodo('raiz');
+  gestorEspejo.registrarConector(conectorBase({
+    id: 'portal-casa',
+    nodoOrigenId: 'raiz',
+    nodoDestinoId: 'casa-1',
+    filaO: 1,
+    columnaO: 1,
+    filaD: 1,
+    columnaD: 2,
+    lado: null,
+  }));
+  const casaPropia = crearNodoTest('casa-1', 'raiz', 4, 3, true);
+  casaPropia.tipo = 'personal';
+  casaPropia.ownerId = 'L1';
+
+  const tamanoAntes = gestorEspejo.mundo.size;
+  assertLanza(
+    () => gestorEspejo.atravesar('portal-casa'),
+    'cruzar sin nodo provisto no inventa la casa con el generador remoto',
+  );
+  assert(gestorEspejo.mundo.size === tamanoAntes, 'el fallo del generador no deja nodos huérfanos');
+  const cruceCasa = gestorEspejo.atravesar('portal-casa', casaPropia);
+  assert(cruceCasa.nodo === casaPropia, 'atravesar usa el nodo provisto por el llamador');
+  assert(gestorEspejo.nodoActivoId === 'casa-1', 'el nodo provisto queda como activo');
+  assert(gestorEspejo.mundo.get('casa-1') === casaPropia, 'el nodo provisto se registra sin regenerarlo');
+
   console.log(`${ok}/${total} ok`);
 }
-
 main();

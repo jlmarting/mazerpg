@@ -109,6 +109,110 @@ function puerta(acc: Acumulador, x: number, z: number, celda: number): void {
   acc.agregar(hoja, COLOR.puerta, trasladar(x, 0.48, z), celda);
 }
 
+const COLOR_MUEBLE = {
+  tela: 0xd8d2c4,
+  telaOscura: 0xb8b0a0,
+  ladrillo: 0x8d5b4c,
+  fuego: 0xff9a3c,
+  metal: 0x5a5f66,
+};
+
+/** Volumen de un mueble de casa; la celda ya es no transitable. */
+function mueble(acc: Acumulador, x: number, z: number, clase: string, celda: number): void {
+  switch (clase) {
+    case 'cama': {
+      const colchon = new THREE.BoxGeometry(0.72, 0.26, 0.92);
+      acc.agregar(colchon, COLOR_MUEBLE.tela, trasladar(x, 0.2, z), celda);
+      const sabanas = new THREE.BoxGeometry(0.74, 0.06, 0.5);
+      acc.agregar(sabanas, COLOR_MUEBLE.telaOscura, trasladar(x, 0.36, z + 0.18), celda);
+      const cabecero = new THREE.BoxGeometry(0.74, 0.42, 0.1);
+      acc.agregar(cabecero, COLOR.madera, trasladar(x, 0.36, z - 0.46), celda);
+      break;
+    }
+    case 'mesa': {
+      const tablero = new THREE.BoxGeometry(0.78, 0.08, 0.58);
+      acc.agregar(tablero, COLOR.maderaClara, trasladar(x, 0.63, z), celda);
+      for (const [dx, dz] of [[-0.32, -0.22], [0.32, -0.22], [-0.32, 0.22], [0.32, 0.22]] as const) {
+        const pata = new THREE.BoxGeometry(0.07, 0.6, 0.07);
+        acc.agregar(pata, COLOR.madera, trasladar(x + dx, 0.3, z + dz), celda);
+      }
+      break;
+    }
+    case 'silla': {
+      const asiento = new THREE.BoxGeometry(0.4, 0.07, 0.4);
+      acc.agregar(asiento, COLOR.maderaClara, trasladar(x, 0.44, z), celda);
+      const respaldo = new THREE.BoxGeometry(0.4, 0.42, 0.07);
+      acc.agregar(respaldo, COLOR.maderaClara, trasladar(x, 0.66, z - 0.17), celda);
+      for (const [dx, dz] of [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]] as const) {
+        const pata = new THREE.BoxGeometry(0.06, 0.44, 0.06);
+        acc.agregar(pata, COLOR.madera, trasladar(x + dx, 0.22, z + dz), celda);
+      }
+      break;
+    }
+    case 'estante': {
+      const cuerpo = new THREE.BoxGeometry(0.72, 1.1, 0.32);
+      acc.agregar(cuerpo, COLOR.madera, trasladar(x, 0.55, z), celda);
+      for (const y of [0.32, 0.66, 0.98]) {
+        const balda = new THREE.BoxGeometry(0.74, 0.05, 0.34);
+        acc.agregar(balda, COLOR.maderaClara, trasladar(x, y, z), celda);
+      }
+      break;
+    }
+    case 'chimenea': {
+      const cuerpo = new THREE.BoxGeometry(0.76, 0.95, 0.42);
+      acc.agregar(cuerpo, COLOR_MUEBLE.ladrillo, trasladar(x, 0.47, z), celda);
+      const hueco = new THREE.BoxGeometry(0.4, 0.36, 0.06);
+      acc.agregar(hueco, 0x1a1410, trasladar(x, 0.3, z + 0.2), celda);
+      const llama = new THREE.BoxGeometry(0.16, 0.16, 0.05);
+      acc.agregar(llama, COLOR_MUEBLE.fuego, trasladar(x, 0.26, z + 0.23), celda);
+      const repisa = new THREE.BoxGeometry(0.86, 0.08, 0.5);
+      acc.agregar(repisa, COLOR.madera, trasladar(x, 0.99, z), celda);
+      break;
+    }
+    default: {
+      const generico = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+      acc.agregar(generico, COLOR.madera, trasladar(x, 0.25, z), celda);
+    }
+  }
+}
+
+/** Fachada de la casa vista desde la parcela: muro, tejado o puerta. */
+function fachada(acc: Acumulador, x: number, z: number, clase: string, variante: number, celda: number): void {
+  const yeso = 0xcbb894;
+  const zocalo = 0xa08a68;
+  if (clase === 'tejado') {
+    const losa = new THREE.BoxGeometry(1.0, 0.1, 1.0);
+    acc.agregar(losa, 0x7a5a44, trasladar(x, 0.9, z), celda);
+    const aguas = new THREE.ConeGeometry(0.78, 0.42, 4, 1);
+    const m = new THREE.Matrix4()
+      .makeTranslation(x, 1.16, z)
+      .multiply(new THREE.Matrix4().makeRotationY(Math.PI / 4));
+    acc.agregar(aguas, 0x8d4b3a, m, celda);
+    const cumbrera = new THREE.BoxGeometry(0.1, 0.06, 1.05);
+    acc.agregar(cumbrera, 0x6f3a2d, trasladar(x, 1.38, z), celda);
+    return;
+  }
+  if (clase === 'puerta') {
+    const marco = new THREE.BoxGeometry(0.98, 1.05, 0.98);
+    acc.agregar(marco, yeso, trasladar(x, 0.52, z), celda);
+    const hueco = new THREE.BoxGeometry(0.56, 0.78, 0.12);
+    acc.agregar(hueco, 0x2b1d10, trasladar(x, 0.4, z + 0.5), celda);
+    const hoja = new THREE.BoxGeometry(0.52, 0.74, 0.08);
+    acc.agregar(hoja, 0x6b4423, trasladar(x, 0.38, z + 0.54), celda);
+    const tirador = new THREE.BoxGeometry(0.05, 0.05, 0.05);
+    acc.agregar(tirador, COLOR.oro, trasladar(x + 0.18, 0.38, z + 0.6), celda);
+    const dintel = new THREE.BoxGeometry(0.98, 0.14, 0.3);
+    acc.agregar(dintel, zocalo, trasladar(x, 1.0, z + 0.4), celda);
+    return;
+  }
+  // Muro de fachada: caja de yeso con zócalo y leve variación por celda.
+  const alto = 0.88 + variante * 0.06;
+  const cuerpo = new THREE.BoxGeometry(1.0, alto, 1.0);
+  acc.agregar(cuerpo, yeso, trasladar(x, alto / 2, z), celda);
+  const base = new THREE.BoxGeometry(1.02, 0.14, 1.02);
+  acc.agregar(base, zocalo, trasladar(x, 0.07, z), celda);
+}
+
 export interface MallaProps {
   solidos: THREE.BufferGeometry | null;
   brillos: THREE.BufferGeometry | null;
@@ -137,6 +241,12 @@ export function construirProps(props: Prop[], columnas: number): MallaProps {
         break;
       case 'puerta':
         puerta(solidos, x, z, celda);
+        break;
+      case 'mueble':
+        mueble(solidos, x, z, prop.clase ?? '', celda);
+        break;
+      case 'fachada':
+        fachada(solidos, x, z, prop.clase ?? 'muro', prop.variante, celda);
         break;
       case 'salida': {
         const anillo = new THREE.TorusGeometry(0.34, 0.06, 6, 16);

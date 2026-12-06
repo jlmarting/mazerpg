@@ -74,6 +74,8 @@ interface Nodo3D {
   niebla: PlanNodo3d['niebla'];
   propsSolidos: THREE.Mesh | null;
   propsBrillos: THREE.Mesh | null;
+  /** Conteo de props por tipo (lo lee el smoke de la casa). */
+  propsPorTipo: Record<string, number>;
   luces: THREE.Vector3[];
   valido: boolean;
 }
@@ -365,6 +367,7 @@ export class Renderer3D implements RenderBackend {
       niebla: plan.niebla,
       propsSolidos: null,
       propsBrillos: null,
+      propsPorTipo: {},
       luces: [],
       valido: true,
     };
@@ -523,6 +526,9 @@ export class Renderer3D implements RenderBackend {
     if (plan.props) {
       // Props del escenario: cofres, salida, portales, puertas, árboles y rocas.
       const props = propsDeNodo(entry.nodo.celdas, entry.nodo.filas, entry.nodo.columnas, ambiente);
+      for (const prop of props) {
+        nodo.propsPorTipo[prop.tipo] = (nodo.propsPorTipo[prop.tipo] ?? 0) + 1;
+      }
       if (props.length > 0) {
         const mallaProps = construirProps(props, entry.nodo.columnas);
         const alturaDe = (f: number, c: number): number => {

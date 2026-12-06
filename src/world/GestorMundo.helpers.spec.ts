@@ -212,20 +212,20 @@ function main(): void {
     'no queda nodo huérfano materializado tras rechazar la aparición',
   );
 
-  // registrarConector avisa si el nodo origen no existe (en vez de no-op silencioso)
+  // registrarConector conserva sin ruido los conectores cuyo origen aún no
+  // está en el mundo (el invitado los recibe antes que las casas).
   const gestorWarn = new GestorMundo();
   const warns: string[] = [];
   const originalWarn = console.warn;
   console.warn = (...args: any[]) => {
     warns.push(args.map((a) => String(a)).join(' '));
   };
-  gestorWarn.registrarConector(
-    conectorBase({ id: 'con-sin-origen', nodoOrigenId: 'ausente', nodoDestinoId: 'x' }),
-  );
+  const conectorSinOrigen = conectorBase({ id: 'con-sin-origen', nodoOrigenId: 'ausente', nodoDestinoId: 'x' });
+  gestorWarn.registrarConector(conectorSinOrigen);
   console.warn = originalWarn;
   assert(
-    warns.length === 1 && warns[0].includes('ausente'),
-    'registrarConector avisa si el nodo origen no existe',
+    warns.length === 0 && gestorWarn.conectores.get('con-sin-origen') === conectorSinOrigen,
+    'registrarConector conserva el conector sin origen y no ensucia la consola',
   );
 
   // Materialización perezosa: destino ausente => generarNodo determinista
@@ -409,6 +409,14 @@ function main(): void {
   assert(cruceCasa.nodo === casaPropia, 'atravesar usa el nodo provisto por el llamador');
   assert(gestorEspejo.nodoActivoId === 'casa-1', 'el nodo provisto queda como activo');
   assert(gestorEspejo.mundo.get('casa-1') === casaPropia, 'el nodo provisto se registra sin regenerarlo');
+
+  const gestorPendiente = new GestorMundo();
+  const conectorPendiente = conectorBase({ id: 'con-pendiente', nodoOrigenId: 'sin-nodo', nodoDestinoId: 'casa-x', lado: null });
+  gestorPendiente.registrarConector(conectorPendiente);
+  assert(
+    gestorPendiente.conectores.get('con-pendiente') === conectorPendiente,
+    'un conector sin origen se conserva hasta que llegue el nodo (sin ruido en consola)',
+  );
 
   console.log(`${ok}/${total} ok`);
 }

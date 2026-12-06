@@ -3981,6 +3981,9 @@ class Game implements IGame {
             nodoActivoId: this.gestorMundo.nodoActivoId,
             transformActivo,
             tipoActivo: activo?.tipo ?? 'mazmorra',
+            // El invitado necesita saber de quién es el nodo personal: sin
+            // esto su copia queda con ownerId null y puede «editar» casas ajenas.
+            ownerId: activo?.ownerId ?? null,
             continuo: activo?.tipo !== 'personal' && vecinos.length > 0,
             vecinos,
             conectores: Array.from(this.gestorMundo.conectores.values()).filter((c) => c.housingOwnerId !== null),
@@ -4131,7 +4134,7 @@ class Game implements IGame {
       tipo: (msg.tipoActivo as NodoMundo['tipo']) ?? (msg.ambiente === 'casa' ? 'personal' : 'mazmorra'),
       gen: { nombre: 'remoto', version: 1, seed: 0, params: {} },
       celdas: celdasActivas,
-      ownerId: null,
+      ownerId: (msg.ownerId as string | null) ?? null,
     };
 
     const mundo = new Map<string, NodoMundo>();
@@ -5724,11 +5727,30 @@ class Game implements IGame {
     this.registrarEventoLog(`${queEs} de ${nodo.ownerId ?? 'otro jugador'}: solo visita (no puedes editar).`);
   }
 
+  /**
+   * Nodo que el invitado puede aportar al cruzar sin que el gestor lo genere:
+   * su propia casa, que vive en su almacenamiento local. Las casas ajenas
+   * siguen llegando por los mensajes del host (LEARN 79).
+   */
+  private nodoPropioParaConector(conector: ConectorMundo): NodoMundo | null {
+    if (conector.housingOwnerId === null || conector.housingOwnerId !== this.idLocalActivo) return null;
+    if (this.gestorMundo.mundo.has(conector.nodoDestinoId)) return null;
+    if (!conector.nodoDestinoId.startsWith('casa-')) return null;
+    const casa = this.housing.cargarCasa();
+    if (!casa) return null;
+    // La casa local puede haberse guardado con otro id (el idLocal cambia al
+    // azar entre sesiones): se reetiqueta al id que espera el conector.
+    casa.id = conector.nodoDestinoId;
+    casa.padreId = 'raiz';
+    casa.ownerId = conector.housingOwnerId;
+    return casa;
+  }
+
   private atravesarConector(entidad: any, conector: ConectorMundo): void {
     const nodoSalienteId = this.gestorMundo.nodoActivoId;
     let aparicion: { fila: number; columna: number };
     try {
-        aparicion = this.gestorMundo.atravesar(conector.id);
+        aparicion = this.gestorMundo.atravesar(conector.id, this.nodoPropioParaConector(conector) ?? undefined);
     } catch (e) {
         console.warn(`No se pudo atravesar el conector ${conector.id}; se usa el portal clásico.`, e);
         this.teleportarPortalClasico(entidad);

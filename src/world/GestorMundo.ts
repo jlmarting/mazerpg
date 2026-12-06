@@ -163,10 +163,9 @@ export class GestorMundo {
   registrarConector(conector: ConectorMundo): void {
     const nodoOrigen = this.mundo.get(conector.nodoOrigenId);
     if (!nodoOrigen) {
+      // El invitado recibe conectores de casas que aún no están en su mundo:
+      // se conservan y se colocan cuando el origen se materialice (sin ruido).
       this.conectores.set(conector.id, conector);
-      console.warn(
-        `registrarConector: nodo origen ausente ${conector.nodoOrigenId}; el conector ${conector.id} queda sin celda.`,
-      );
       return;
     }
 

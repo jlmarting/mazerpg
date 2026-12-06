@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **El mundo compacto cabía mal en 64 KB (MP)**: con dos casas y dos parcelas el mensaje `mundo` pesaba 86 KB (las parcelas 50×50 eran el 66 %) y el host caía al mensaje `mapa`, dejando al invitado sin nodos vecinos al cruzar costuras. El compacto ya no envía los nodos personales que no son el activo (el invitado los recibe al pisarlos; su propia casa la aporta desde su almacenamiento local) y baja a **25,5 KB**. `smoke_costura_mp` vuelve a verde y el smoke ahora afirma `bytes ≤ 64 KB` y «como máximo un personal».
 - **El invitado no podía entrar en su casa (MP HTTP)** (ronda `20261206g`): al cruzar su portal, `GestorMundo.materializarDestino` intentaba generar la casa con el generador del espejo del invitado (`remoto`) y lanzaba `Generador desconocido: remoto`; el `catch` caía al portal clásico y el invitado se quedaba en la raíz. `atravesar` acepta ahora el nodo que entrega el llamador (su casa local, reetiquetada al id del conector) y no inventa destinos con generadores espejo. El mensaje `mapa` viaja con `ownerId`, así el invitado sabe que una casa ajena es de solo lectura. `registrarConector` deja de ensuciar la consola con conectores cuyo origen aún no existe. `smoke_housing_mp` en verde (entra en la suya, edita, visita la del host sin editar y vuelve).
 
 ### Changed
@@ -23,7 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **`smoke_3d.mjs`** exige ahora presupuesto (`drawCalls`/triángulos/texturas) y niveles: nodos vivos = `hot+lod`, niebla `viva` en el activo, `bake` en `hot`, `ninguna` en `lod` y suelo plano en `lod`; cruza una costura antes de medir para ejercitar niveles reales.
 
-### Fixed
 - **Arranque en HTTP sin sala**: `admitirCandidatos()` pedía `GET /partidas/null/guests` antes de crear la partida (404 en consola). Ahora sale sin petición si no hay `idPartidaActual`.
 
 ## [1.9.0] - 2026-11-30
@@ -52,7 +52,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.7.1] - 2026-11-29
 
-### Fixed
 - **Rects del guerrero en `sprites.json`**: el redibujo de `players.png`/`hero_custom.png` en `c167f7d` dejó el mapeo apuntando a coordenadas viejas y cortaba pies y borde derecho de `idle`/`walking` (m y f). Recalculados por bbox del sprite, 32×32, sin invadir al vecino; diff mínimo (8 rects).
 
 ## [1.7.0] - 2026-11-29
@@ -64,7 +63,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Bump `1.6.0 → 1.7.0`** (menor): editor de arte con modo pieza (`pieces_v2`) y reconexión robusta en los tres modos.
 
-### Fixed
 - **REANUDAR CANAL en los tres modos**: el botón solo actuaba sobre el canal Firebase (en HTTP/manual terminaba en «Reconexión fallida»). Ahora resuelve el canal del modo (`networkHttp`/`network`), tiene candado `reconectando` y re-negocia por el camino de cada modo; en manual pide NUEVA OFERTA al host y el invitado vuelve solo a la partida al conectar.
 - **ICE restart sin ruta de señalización**: con el canal abierto ya no queda signaling (y en Firebase `restartIce` tumbaba el canal vivo). Solo se intentan los 3 `restartIce()` con transporte roto y ruta disponible; si el transporte está sano o no hay ruta, se re-negocia directamente.
 - **Aviso de canal silencioso**: el watcher pisaba `_ultimoSnapshotMs`, así que el botón se auto-ocultaba 2 s después de aparecer. El aviso usa ahora su propio anti-spam y el botón solo se oculta cuando vuelven snapshots reales.
@@ -91,7 +89,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Bump `1.5.0 → 1.6.0`** (menor): casa por jugador A2–A4, mundo contiguo (costura continua, pico en el borde, tema `campo`), población determinista por nodo, identidad por pestaña, reconexión robusta y jugador agéntico v1 por MCP.
 
-### Fixed
 - **`posicion` en invitados**: el handler escribía `_ultimoPingGuest` también en el invitado (undefined) y abortaba la actualización de la posición remota; ahora el bloque `if (esHost)` engloba ambas líneas.
 - **`smoke_headless`**: la densidad esperada usa `Math.round` (53) como la población determinista, no `floor` (52).
 - **Estabilidad del host MP (G1)**: la elección/democión ignora fotos de caché de Firestore (`EstadoSala.desdeCache`), un `hostId` vacío ya no degrada al host y este repara el lease con `reclamarHost` (CAS); eventos `leer-estado-sin-host`, `estado-sin-host`, `host-reparado` y contador `vigilanciaCache`. Pendiente de confirmación en Firebase real
@@ -132,7 +129,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Arte del laberinto: autotile, muros con cuerpo y viñeta; sprites de 41 a 0 errores (`54e43e0`)
 - Firebase unificado al proyecto `mazerpg-b2aa4` (`.firebaserc`, `projectId` y service account) (`0a354b4`)
 
-### Fixed
 - **Mapamundi del mundo persistente** (`M` / OPCIONES → MAPA): overlay con layout puro de la cadena (`src/world/mapamundi.ts` + specs), terreno downsampled LOD solo de nodos descubiertos, costuras, casa como icono y jugador; descubrimiento por jugador (host/solo cadena visitada; invitado solo activo+vecinos de F4b.3); bloquea el input sin pausar la simulación; `M` reservada en keybinds; smoke `smoke_mapamundi` y verificación MP en `smoke_costura_mp`
 - **F4b.3 — MP compacto**: HTTP/manual recibe el nodo activo completo y los vecinos como `gen + deltas + costuras` (log de deltas del host con LWW); la casa personal va como `datos`; fallback al mapa completo F3 con Firebase o payload >64 KiB; specs `mundoRemoto` y smokes de coop/housing/cofres/balrog/salida/trueque
 - **F4b.1 — streaming de nodos**: cadena de 5 zonas (`raiz` + `zona-abierto-1` 80×80 + `zona-abierto-2..4` 40×40), clasificación `activo/hot/lod/cold` por viewport (hot +8, cap 3; lod +40), LOD de miniatura 1/4 atenuada y evicción de caches de cold; specs `streaming.helpers` y smoke de cadena; host/solo (MP con metadatos/deltas en F4b.3)

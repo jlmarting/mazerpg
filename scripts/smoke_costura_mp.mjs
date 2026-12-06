@@ -198,6 +198,27 @@ async function main() {
     await evaluar(cdp, invitado, `window.game.onJoinGame(${JSON.stringify(sala)}, 'http')`);
     await esperar(cdp, invitado, 'window.game.motorIniciado === true', 25000, 'invitado motor');
     await esperar(cdp, host, 'window.game.remotosActivos.size >= 1', 15000, 'host ve invitado');
+    const bytesCompacto = await evaluar(cdp, host, `(() => {
+      const m = window.game.construirMundoCompacto?.();
+      if (!m) return -1;
+      return {
+        bytes: JSON.stringify(m).length,
+        nodos: m.nodos.length,
+        personales: m.nodos.filter((n) => n.tipo === 'personal').length,
+        detalle: m.nodos.map((n) => ({ id: n.id, tipo: n.tipo, datos: (n.datos ?? '').length, gen: n.gen?.nombre ?? null })),
+      };
+    })()`);
+    console.log(`  [diag] mundo compacto: ${JSON.stringify(bytesCompacto)}`);
+    if (bytesCompacto.bytes > 0 && bytesCompacto.bytes <= 64 * 1024) {
+      console.log(`  PASS el mundo compacto cabe en 64 KB (${bytesCompacto.bytes} B)`);
+    } else {
+      throw new Error(`el mundo compacto supera el límite: ${JSON.stringify(bytesCompacto)}`);
+    }
+    if (bytesCompacto.personales <= 1) {
+      console.log(`  PASS sin personales ajenos en el compacto (${bytesCompacto.personales})`);
+    } else {
+      throw new Error(`el compacto arrastra ${bytesCompacto.personales} nodos personales`);
+    }
     await esperar(cdp, invitado, 'window.game.mapaLaberinto.length > 0', 10000, 'invitado con mapa inicial');
 
     const inicio = await evaluar(cdp, invitado, contarDecor);

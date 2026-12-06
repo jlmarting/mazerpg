@@ -64,6 +64,7 @@ import { HousingLocal, puedeEditarNodo } from './world/housing';
 import { EspejoLocal, type DocNodoLocal } from './world/espejoLocal';
 import { GestorMundo } from './world/GestorMundo';
 import { arrancarMundoGestor, aplicarDeltaConPersistencia, celdasCompatibilidad, rehidratarNodoTrasCruce, sembrarCadenaZonas, sembrarMundoBase, sembrarCasaJugador, materializarNodo, esLadoAutoritativo } from './world/integracion';
+import { nodosParaMundoCompacto } from './world/mundoCompacto';
 import { ArbitroDeltas } from './world/ArbitroDeltas';
 import { abrirCeldaCostura, celdaDestinoEnCostura } from './world/costura';
 import { consolidarDeltasNodo, costurasDeNodo, type NodoRemoto } from './world/mundoRemoto';
@@ -4464,7 +4465,9 @@ class Game implements IGame {
   private construirMundoCompacto(): any {
     const activo = this.nodoActivo;
     if (!activo) return null;
-    const nodos = Array.from(this.gestorMundo.mundo.values());
+    // Los personales no activos (casas y parcelas) no viajan: el invitado los
+    // recibe cuando los pisa y su propia casa sale de su almacenamiento local.
+    const nodos = nodosParaMundoCompacto(this.gestorMundo.mundo.values(), activo.id);
     const vistos = new Set<string>();
     const remotos: NodoRemoto[] = [];
     for (const nodo of nodos) {

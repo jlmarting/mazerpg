@@ -34,6 +34,18 @@
                 <button class="menu-btn">OPCIONES ▾</button>
                 <div class="dropdown-content">
                     <button id="btnVista" class="menu-btn">VISTA: 2D</button>
+                    <div id="nieblaAjustes" style="display: none; padding: 6px 12px 10px; color: #fff; font-family: monospace; font-size: 11px; border-top: 1px solid #333;">
+                        <div style="margin-bottom: 4px; color: #9ad;">NIEBLA (3D)</div>
+                        <label style="display: block; margin-bottom: 2px;">NO VISTO <span id="nieblaNoVistoVal">100</span>%
+                            <input type="range" id="nieblaNoVisto" min="0" max="100" step="1" style="width: 100%;">
+                        </label>
+                        <label style="display: block; margin-bottom: 2px;">RECORDADO <span id="nieblaRecordadoVal">55</span>%
+                            <input type="range" id="nieblaRecordado" min="0" max="100" step="1" style="width: 100%;">
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 6px;">
+                            <input type="checkbox" id="nieblaSuave" checked> BORDES SUAVES
+                        </label>
+                    </div>
                     <button id="btnDebug" class="menu-btn">DEBUG (F9)</button>
                     <button id="btnWorldMap" class="menu-btn">MAPA (M)</button>
                     <button id="btnInvitarCoop" class="menu-btn" style="display: none;">INVITAR (WebRTC)</button>

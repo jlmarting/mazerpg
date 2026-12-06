@@ -6,6 +6,7 @@ import { EnemigoNPC } from './entities/EnemigoNPC';
 import { Renderer } from './core/Renderer';
 import type { RenderBackend } from './render/RenderBackend';
 import { detectarWebGL2, guardarModoRender, resolverModoRender, type ModoRender } from './render/seleccion';
+import { leerAjustesNiebla, type AjustesNiebla } from './render/niebla';
 import { UIManager } from './ui/UIManager';
 import { LobbyManager, type LobbyMode } from './ui/LobbyManager';
 import { MapamundiUI, type EntradaMapaUI } from './ui/MapamundiUI';
@@ -628,6 +629,38 @@ class Game implements IGame {
         destino.searchParams.delete('render');
         window.location.href = destino.toString();
       });
+    }
+
+    const panelNiebla = document.getElementById('nieblaAjustes');
+    if (panelNiebla) {
+      panelNiebla.style.display = this.modoRender === '3d' ? 'block' : 'none';
+      const rangoNoVisto = document.getElementById('nieblaNoVisto') as HTMLInputElement | null;
+      const rangoRecordado = document.getElementById('nieblaRecordado') as HTMLInputElement | null;
+      const chkSuave = document.getElementById('nieblaSuave') as HTMLInputElement | null;
+      const etiquetaNoVisto = document.getElementById('nieblaNoVistoVal');
+      const etiquetaRecordado = document.getElementById('nieblaRecordadoVal');
+      if (rangoNoVisto && rangoRecordado && chkSuave) {
+        const pintar = (ajustes: AjustesNiebla) => {
+          rangoNoVisto.value = String(Math.round(ajustes.noVisto * 100));
+          rangoRecordado.value = String(Math.round(ajustes.recordado * 100));
+          chkSuave.checked = ajustes.suave;
+          if (etiquetaNoVisto) etiquetaNoVisto.textContent = rangoNoVisto.value;
+          if (etiquetaRecordado) etiquetaRecordado.textContent = rangoRecordado.value;
+        };
+        pintar(leerAjustesNiebla(window.localStorage));
+        const aplicar = () => {
+          const ajustes: AjustesNiebla = {
+            noVisto: Number(rangoNoVisto.value) / 100,
+            recordado: Number(rangoRecordado.value) / 100,
+            suave: chkSuave.checked,
+          };
+          pintar(ajustes);
+          this.renderer.ajustarNiebla?.(ajustes);
+        };
+        rangoNoVisto.addEventListener('input', aplicar);
+        rangoRecordado.addEventListener('input', aplicar);
+        chkSuave.addEventListener('change', aplicar);
+      }
     }
 
     document.getElementById('btnDebug')?.addEventListener('click', () => {
@@ -3854,6 +3887,7 @@ class Game implements IGame {
         for (let c = Math.max(0, this.protagonista.columna - Math.ceil(radio)); c <= Math.min(dims.columnas - 1, this.protagonista.columna + Math.ceil(radio)); c++) {
           if (Math.hypot(f - this.protagonista.fila, c - this.protagonista.columna) <= radio) {
             this.mapaLaberinto[f][c].ultimoAvistamiento = ahora;
+            this.mapaLaberinto[f][c].visitada = true;
           }
         }
       }
@@ -3874,7 +3908,10 @@ class Game implements IGame {
           const wc = t.dc + c;
           if (Math.hypot(wf - world.fila, wc - world.columna) <= radio) {
             const celda = fila[c];
-            if (celda) celda.ultimoAvistamiento = ahora;
+            if (celda) {
+              celda.ultimoAvistamiento = ahora;
+              celda.visitada = true;
+            }
           }
         }
       }

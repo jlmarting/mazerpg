@@ -7,7 +7,6 @@
  * sombrear caras y aplicar la niebla sin shaders propios.
  */
 import type { Celda } from '../world/Celda';
-import type { Ambiente } from '../world/ambiente';
 
 export const ALTO_MURO = 0.85;
 
@@ -40,22 +39,6 @@ export interface MallaMuros {
   celdas: Int32Array;
   /** Número de cajas (celdas de muro) incluidas. */
   cajas: number;
-}
-
-/** Opacidad de niebla 0 (visible) … 1 (oculto) para una celda. */
-export function opacidadNiebla(
-  celda: Celda,
-  ahora: number,
-  fadeMs: number,
-  ambiente: Ambiente,
-): number {
-  if (ambiente === 'exterior') return 0;
-  if (celda.ultimoAvistamiento > 0) {
-    const desde = ahora - celda.ultimoAvistamiento;
-    if (desde < 50) return 0;
-    return Math.min(1, desde / Math.max(1, fadeMs));
-  }
-  return 1;
 }
 
 interface Acumulador {

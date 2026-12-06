@@ -18,7 +18,15 @@ import type { Celda } from '../world/Celda';
 import { celdaAPosicion, centroDeVista, posicionCamara } from './camara3d';
 import { crearTexturaNodo, texelAjustado, texelPorCelda } from './suelo3d';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
-import { construirMuros, opacidadNiebla, type MallaMuros } from './escenaNodo';
+import { construirMuros, type MallaMuros } from './escenaNodo';
+import {
+  NIEBLA_DEFECTO,
+  guardarAjustesNiebla,
+  leerAjustesNiebla,
+  normalizarAjustesNiebla,
+  opacidadNiebla3D,
+  type AjustesNiebla,
+} from './niebla';
 
 const FOV = 45;
 const INTERVALO_NIEBLA_MS = 300;
@@ -67,10 +75,12 @@ export class Renderer3D implements RenderBackend {
 
   entidadLocal: IEntidadRPG | null = null;
 
+  /** Ajustes del modelo de niebla (mapa mental + bordes suaves). */
+  private ajustesNiebla: AjustesNiebla = { ...NIEBLA_DEFECTO };
+
   private ambiente: Ambiente = 'dungeon';
   private offsetMundo: CameraOffset = { colOffset: 0, filaOffset: 0 };
   private niveles: ReadonlyMap<string, NivelNodo> = new Map();
-  private nodoActivoId: string | null = null;
   private persistenciaNiebla: number | undefined;
 
   private nodos = new Map<string, Nodo3D>();
@@ -87,7 +97,6 @@ export class Renderer3D implements RenderBackend {
   private materialMurosBase: THREE.MeshLambertMaterial | null = null;
 
   private ultimaNieblaMs = 0;
-  private ultimaCeldaNiebla = '';
 
   constructor(canvas: HTMLCanvasElement, hudCanvas: HTMLCanvasElement, hud?: Renderer) {
     this.canvas = canvas;
@@ -114,6 +123,7 @@ export class Renderer3D implements RenderBackend {
     direccional.position.set(-0.4, 1, 0.6);
     this.escena.add(ambiental, direccional);
 
+    this.ajustesNiebla = leerAjustesNiebla(typeof localStorage !== 'undefined' ? localStorage : null);
     this.hud = hud ?? new Renderer(hudCanvas);
     this.spriteManager = this.hud.spriteManager;
     this.avatarCompositor = this.hud.avatarCompositor;
@@ -193,6 +203,20 @@ export class Renderer3D implements RenderBackend {
     for (const nodo of this.nodos.values()) nodo.valido = false;
   }
 
+  /** Ajusta el modelo de niebla en vivo (sliders de OPCIONES) y lo persiste. */
+  ajustarNiebla(parcial: Partial<AjustesNiebla>): void {
+    this.ajustesNiebla = normalizarAjustesNiebla({ ...this.ajustesNiebla, ...parcial });
+    guardarAjustesNiebla(typeof localStorage !== 'undefined' ? localStorage : null, this.ajustesNiebla);
+    const filtro = this.ajustesNiebla.suave ? THREE.LinearFilter : THREE.NearestFilter;
+    for (const nodo of this.nodos.values()) {
+      if (!nodo.texturaNiebla) continue;
+      nodo.texturaNiebla.magFilter = filtro;
+      nodo.texturaNiebla.minFilter = filtro;
+      nodo.texturaNiebla.needsUpdate = true;
+    }
+    this.ultimaNieblaMs = 0;
+  }
+
   redimensionar(): void {
     const ancho = this.canvas.width;
     const alto = this.canvas.height;
@@ -224,11 +248,10 @@ export class Renderer3D implements RenderBackend {
     offsetMundo: CameraOffset,
     config: GameConfig,
     _drops?: DropsSuelo[],
-    nodoActivoId?: string,
+    _nodoActivoId?: string,
     persistenceOverride?: number,
   ): void {
     this.offsetMundo = offsetMundo;
-    this.nodoActivoId = nodoActivoId ?? null;
     this.persistenciaNiebla = persistenceOverride;
 
     const presentes = new Set<string>();
@@ -334,9 +357,14 @@ export class Renderer3D implements RenderBackend {
       lienzoNiebla.width = entry.nodo.columnas;
       lienzoNiebla.height = entry.nodo.filas;
       const texturaNiebla = new THREE.CanvasTexture(lienzoNiebla);
-      texturaNiebla.magFilter = THREE.NearestFilter;
-      texturaNiebla.minFilter = THREE.NearestFilter;
+      texturaNiebla.magFilter = this.ajustesNiebla.suave ? THREE.LinearFilter : THREE.NearestFilter;
+      texturaNiebla.minFilter = this.ajustesNiebla.suave ? THREE.LinearFilter : THREE.NearestFilter;
       texturaNiebla.generateMipmaps = false;
+      texturaNiebla.wrapS = THREE.ClampToEdgeWrapping;
+      texturaNiebla.wrapT = THREE.ClampToEdgeWrapping;
+      // Sin marcar sRGB, el gris casi negro de la niebla se interpreta como
+      // lineal y sale azul claro al convertir a pantalla.
+      texturaNiebla.colorSpace = THREE.SRGBColorSpace;
       const niebla = new THREE.Mesh(
         new THREE.PlaneGeometry(entry.nodo.columnas, entry.nodo.filas),
         new THREE.MeshBasicMaterial({
@@ -428,13 +456,10 @@ export class Renderer3D implements RenderBackend {
 
   private actualizarNiebla(config: GameConfig): void {
     const ahora = Date.now();
-    const activo = this.nodoActivoId ?? '';
-    const celdaClave = `${Math.round(this.offsetMundo.filaOffset)}:${Math.round(this.offsetMundo.colOffset)}`;
-    if (ahora - this.ultimaNieblaMs < INTERVALO_NIEBLA_MS && celdaClave === this.ultimaCeldaNiebla && activo === this.nodoActivoId) {
-      return;
-    }
+    // La penumbra evoluciona con el tiempo también si el jugador no se mueve:
+    // hay que refrescar siempre (a 3–4 Hz basta y sobra para 80×80 celdas).
+    if (ahora - this.ultimaNieblaMs < INTERVALO_NIEBLA_MS) return;
     this.ultimaNieblaMs = ahora;
-    this.ultimaCeldaNiebla = celdaClave;
     const fadeMs = this.persistenciaNiebla ?? config.TIEMPO_DESVANECIMIENTO_NIEBLA;
 
     for (const nodo of this.nodos.values()) {
@@ -448,7 +473,7 @@ export class Renderer3D implements RenderBackend {
         for (let c = 0; c < nodo.columnas; c++) {
           const celda = fila[c];
           if (!celda) continue;
-          const opacidad = opacidadNiebla(celda, ahora, fadeMs, nodo.ambiente);
+          const opacidad = opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla);
           const i = (f * nodo.columnas + c) * 4;
           datos[i] = 3;
           datos[i + 1] = 5;
@@ -471,8 +496,8 @@ export class Renderer3D implements RenderBackend {
           const f = Math.floor(idx / nodo.columnas);
           const c = idx % nodo.columnas;
           const celda = nodo.celdas[f]?.[c];
-          const opacidad = celda ? opacidadNiebla(celda, ahora, fadeMs, nodo.ambiente) : 0;
-          const factor = coloresBase[v * 3] * (1 - 0.92 * opacidad);
+          const opacidad = celda ? opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla) : 0;
+          const factor = coloresBase[v * 3] * (1 - opacidad);
           colores[v * 3] = factor;
           colores[v * 3 + 1] = factor;
           colores[v * 3 + 2] = factor;

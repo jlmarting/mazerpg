@@ -1,4 +1,4 @@
-import { esCeldaMuro, construirMuros, opacidadNiebla, ALTO_MURO } from './escenaNodo';
+import { esCeldaMuro, construirMuros, ALTO_MURO } from './escenaNodo';
 import { Celda } from '../world/Celda';
 
 let ok = 0;
@@ -81,14 +81,6 @@ function main(): void {
 
   const vacia = construirMuros(mapaDe(2, 2), 2, 2);
   assert(vacia.cajas === 0 && vacia.posiciones.length === 0, 'sin muros → malla vacía');
-
-  const celda = suelo();
-  assert(opacidadNiebla(celda, 1000, 1000, 'dungeon') === 1, 'celda nunca vista → niebla total');
-  celda.ultimoAvistamiento = 1000;
-  assert(opacidadNiebla(celda, 1020, 1000, 'dungeon') === 0, 'vista hace <50 ms → sin niebla');
-  assert(opacidadNiebla(celda, 1500, 1000, 'dungeon') === 0.5, 'a mitad del desvanecimiento → 50 %');
-  assert(opacidadNiebla(celda, 3000, 1000, 'dungeon') === 1, 'pasado el desvanecimiento → niebla total');
-  assert(opacidadNiebla(celda, 1500, 1000, 'exterior') === 0, 'el exterior no tiene niebla');
 
   console.log(`${ok}/${total} ok`);
 }

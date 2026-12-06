@@ -185,8 +185,10 @@ async function main() {
       }
       const calls = r.webgl ? r.webgl.info.render.calls : -1;
       const entidades = r.entidades ? r.entidades.size : -1;
-      return { nodos, muros, suelos, tris, calls, entidades };
+      const detalle = r.nodos ? [...r.nodos].map(([id, n]) => ({ id, ambiente: n.ambiente, nivel: n.nivel, filas: n.filas, columnas: n.columnas, niebla: !!n.niebla, muros: !!n.muros, pos: n.grupo.position.toArray() })) : [];
+      return { nodos, muros, suelos, tris, calls, entidades, detalle };
     })()`);
+    if (process.argv.includes('--dump')) console.log('  DUMP ' + JSON.stringify(escena.detalle));
     if (escena.nodos >= 1) pase(`escena con ${escena.nodos} nodo(s)`); else pana('escena con nodos', JSON.stringify(escena));
     if (escena.suelos >= 1) pase('suelo texturizado presente'); else pana('suelo texturizado presente');
     if (escena.muros >= 1 && escena.tris > 100) pase(`muros extruidos (${escena.tris} triángulos)`); else pana('muros extruidos', JSON.stringify(escena));

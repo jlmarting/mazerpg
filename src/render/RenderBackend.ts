@@ -10,6 +10,7 @@ import type { NivelNodo } from '../world/streaming';
 import type { Ambiente } from '../world/ambiente';
 import type { CameraOffset, GameConfig, IEntidadRPG } from '../types';
 import type { Celda } from '../world/Celda';
+import type { AjustesNiebla } from './niebla';
 
 export interface DropsSuelo {
   f: number;
@@ -104,6 +105,9 @@ export interface RenderBackend {
 
   /** Redimensiona/reajusta la superficie de dibujo (opcional). */
   redimensionar?(): void;
+
+  /** Ajusta la niebla en vivo (solo el backend 3D la implementa). */
+  ajustarNiebla?(ajustes: Partial<AjustesNiebla>): void;
 
   /** Entidad del jugador local (el 3D la dibuja siempre por encima de los muros). */
   entidadLocal?: IEntidadRPG | null;

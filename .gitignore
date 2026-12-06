@@ -80,3 +80,6 @@ __pycache__/
 
 # symlink accidental (no ignorar solo con /)
 node_modules
+
+# Artefactos generados por smokes (capturas, dumps)
+test-results/

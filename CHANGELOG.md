@@ -5,7 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **3D L1+L2: escenario volumétrico y cámara libre** (rama `feature/3d-l1-l2`): suelo con **geometría por celda** (UVs de la textura del nodo, recibe luz y sombra), **props 3D** (cofres, salida, portales, puertas y árboles/rocas en campo/exterior), luces (ambiental + direccional + linterna del jugador) y **sombras reales** (`PCFSoftShadowMap`, escritorio; móvil blob). Cámara **orbital** (botón derecho/dos dedos, rueda/pinza, Q/E/R, pitch 32–72°), brújula en el HUD y tap corregido por el giro. La niebla oscurece también los props. Suite 66/66 y `smoke_3d` 11 PASS.
+- **Modo de vista 3D cenital (experimental, F0+F1)**: capa de render alternativa en three.js conmutable con el 2D (`?render=3d`, ajuste `mazerpg.render` o menú OPCIONES → VISTA). El suelo reutiliza el cache 2D del nodo como textura (8–16 px/celda), los muros se extruyen de las celdas no transitables en una sola malla por nodo, las entidades son billboards con los sprites actuales, la niebla se reutiliza como plano por celda y el HUD se dibuja en un canvas 2D superpuesto. Cámara fija norte-arriba con zoom; el jugador local se dibuja por encima de los muros. El modo 2D sigue siendo el de por defecto y no cambia. `smoke_3d.mjs` (11 asserts) y suite 63/63.
+
 ## [1.9.0] - 2026-11-30
+
 
 ### Added
 - **Editor in-game de avatar v2** (propuesta `20261011c`, ronda `20261130a`): retoque por clase sobre el frame base en los 5 estados, paleta fija de 16 colores + RLE, límite 16 KB, propagación de frames, undo/redo, preview animado, persistencia sesión/Firestore y MP con opt-in, ocultar y reporte local. Guía en `docs/editor-avatar.md`.

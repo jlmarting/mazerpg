@@ -1,4 +1,5 @@
 import { dividirEnPartes } from '../core/qrPartes';
+import { mostrarCanvasJuego } from '../render/canvasJuego';
 export type LobbyMode = 'solo' | 'firebase' | 'http' | 'cooperativo';
 
 import type { AparienciaAvatar, ZonaAvatar, RanuraPieza } from '../core/avatarTintes';
@@ -209,8 +210,7 @@ export class LobbyManager {
   cerrarPanelManual(): void {
     const lobby = document.getElementById('lobby');
     if (lobby) lobby.style.display = 'none';
-    const canvas = document.getElementById('mazeCanvas');
-    if (canvas) canvas.style.display = 'block';
+    mostrarCanvasJuego(true);
     const topMenu = document.getElementById('topMenu');
     if (topMenu) topMenu.style.display = 'block';
     const actionsMenu = document.getElementById('actionsMenu');
@@ -836,8 +836,7 @@ export class LobbyManager {
   }
 
   private hideCanvas(): void {
-    const canvas = document.getElementById('mazeCanvas');
-    if (canvas) canvas.style.display = 'none';
+    mostrarCanvasJuego(false);
     const topMenu = document.getElementById('topMenu');
     if (topMenu) topMenu.style.display = 'none';
     const actionsMenu = document.getElementById('actionsMenu');

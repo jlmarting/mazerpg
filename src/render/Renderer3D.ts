@@ -25,6 +25,8 @@ import { construirProps } from './props3d';
 import { construirArquitectura, detectarArquitectura } from './arquitectura';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
 import { construirMuros, esCeldaMuro } from './escenaNodo';
+import { estimarMemoriaTextura, planDeNodo, type PlanNodo3d } from './nivelNodo3d';
+import { debeRotular } from './rotulos3d';
 import {
   NIEBLA_DEFECTO,
   guardarAjustesNiebla,
@@ -60,6 +62,8 @@ interface Nodo3D {
   texturaSuelo: THREE.CanvasTexture | null;
   tapas: THREE.Mesh | null;
   fogables: MallaFogable[];
+  /** Política de niebla decidida por `planDeNodo` (el smoke la verifica). */
+  niebla: PlanNodo3d['niebla'];
   propsSolidos: THREE.Mesh | null;
   propsBrillos: THREE.Mesh | null;
   luces: THREE.Vector3[];
@@ -309,6 +313,8 @@ export class Renderer3D implements RenderBackend {
       { id, tipo: entry.nodo.tipo, gen: entry.nodo.gen ?? { nombre: '' } },
       this.ambiente,
     );
+    const plan = planDeNodo(nivel, ambiente);
+    if (plan.suelo === 'ninguno') return;
     const previo = this.nodos.get(id);
 
     const reutilizable =
@@ -345,6 +351,7 @@ export class Renderer3D implements RenderBackend {
       texturaSuelo: null,
       tapas: null,
       fogables: [],
+      niebla: plan.niebla,
       propsSolidos: null,
       propsBrillos: null,
       luces: [],
@@ -356,8 +363,10 @@ export class Renderer3D implements RenderBackend {
     const texel = texelAjustado(entry.nodo.filas, entry.nodo.columnas, texelBase);
     // En lod el suelo es un plano con la miniatura; en hot/activo, geometría
     // por celda (recibe luz y sombra y se ve bien desde cualquier ángulo).
-    const esLod = nivel === 'lod';
-    const lienzo = crearTexturaNodo(entry.nodo, config, texel, ambiente, this.spriteManager, esLod);
+    const esPlano = plan.suelo === 'plano';
+    // El plano LOD pinta suelo y muros dentro de la textura (no hay geometría
+    // de muro); la malla pinta solo el suelo porque los muros son 3D.
+    const lienzo = crearTexturaNodo(entry.nodo, config, texel, ambiente, this.spriteManager, esPlano);
     const textura = new THREE.CanvasTexture(lienzo);
     textura.magFilter = THREE.NearestFilter;
     textura.minFilter = THREE.NearestFilter;
@@ -365,7 +374,7 @@ export class Renderer3D implements RenderBackend {
     textura.colorSpace = THREE.SRGBColorSpace;
 
     let suelo: THREE.Mesh;
-    if (esLod) {
+    if (esPlano) {
       suelo = new THREE.Mesh(
         new THREE.PlaneGeometry(entry.nodo.columnas, entry.nodo.filas),
         new THREE.MeshBasicMaterial({ map: textura }),
@@ -409,13 +418,10 @@ export class Renderer3D implements RenderBackend {
     nodo.suelo = suelo;
     nodo.texturaSuelo = textura;
 
-    // Muros de piedra solo en mazmorra/casa; en campo/exterior los bloques
-    // son árboles o rocas (props), no cajas de piedra.
-    if (nivel !== 'lod') {
-      const temaConMuros = ambiente === 'dungeon' || ambiente === 'casa';
-
-      if (temaConMuros) {
-        const esPiso = (f: number, c: number): boolean => {
+    // Muros de piedra solo donde el plan los pide (mazmorra/casa); en
+    // campo/exterior los bloques son árboles o rocas (props), no cajas.
+    if (plan.muros) {
+      const esPiso = (f: number, c: number): boolean => {
           const celda = entry.nodo.celdas[f]?.[c];
           return !!celda && !esCeldaMuro(celda);
         };
@@ -466,15 +472,20 @@ export class Renderer3D implements RenderBackend {
         }
 
         // Arquitectura: pilares en esquinas, arcos en pasillos y antorchas.
-        const arq = detectarArquitectura(
-          entry.nodo.celdas,
-          entry.nodo.filas,
-          entry.nodo.columnas,
-          esPiso,
-          nodo.semilla,
-        );
-        const mallaArq = construirArquitectura(arq, entry.nodo.filas, entry.nodo.columnas);
-        if (mallaArq.solidos) {
+        const mallaArq = plan.arquitectura
+          ? construirArquitectura(
+              detectarArquitectura(
+                entry.nodo.celdas,
+                entry.nodo.filas,
+                entry.nodo.columnas,
+                esPiso,
+                nodo.semilla,
+              ),
+              entry.nodo.filas,
+              entry.nodo.columnas,
+            )
+          : null;
+        if (mallaArq?.solidos) {
           const solidos = new THREE.Mesh(mallaArq.solidos, this.materialDeTapas());
           solidos.castShadow = true;
           solidos.receiveShadow = true;
@@ -485,7 +496,7 @@ export class Renderer3D implements RenderBackend {
             base: new Float32Array(solidos.geometry.getAttribute('color').array as Float32Array),
           });
         }
-        if (mallaArq.brillos) {
+        if (mallaArq?.brillos) {
           const brillos = new THREE.Mesh(mallaArq.brillos, this.materialBrillos());
           grupo.add(brillos);
           nodo.fogables.push({
@@ -494,9 +505,10 @@ export class Renderer3D implements RenderBackend {
             base: new Float32Array(brillos.geometry.getAttribute('color').array as Float32Array),
           });
         }
-        nodo.luces = mallaArq.luces;
+        nodo.luces = mallaArq?.luces ?? [];
       }
 
+    if (plan.props) {
       // Props del escenario: cofres, salida, portales, puertas, árboles y rocas.
       const props = propsDeNodo(entry.nodo.celdas, entry.nodo.filas, entry.nodo.columnas, ambiente);
       if (props.length > 0) {
@@ -542,6 +554,13 @@ export class Renderer3D implements RenderBackend {
     }
 
     this.nodos.set(id, nodo);
+
+    // `hot` no recalcula niebla cada tick: se hornea una vez para no enseñar
+    // celdas no exploradas en el borde de pantalla ni gastar CPU sin retorno.
+    if (plan.niebla === 'bake') {
+      const fadeMs = this.persistenciaNiebla ?? config.TIEMPO_DESVANECIMIENTO_NIEBLA;
+      this.aplicarNieblaNodo(nodo, Date.now(), fadeMs);
+    }
   }
 
   private materialTapasBase: THREE.MeshStandardMaterial | null = null;
@@ -839,29 +858,63 @@ export class Renderer3D implements RenderBackend {
     const fadeMs = this.persistenciaNiebla ?? config.TIEMPO_DESVANECIMIENTO_NIEBLA;
 
     for (const nodo of this.nodos.values()) {
-      // Muros y props de celdas ocultas se oscurecen (color por vértice).
-      for (const fogable of nodo.fogables) {
-        const atributo = fogable.mesh.geometry.getAttribute('color') as THREE.BufferAttribute;
-        const colores = atributo.array as Float32Array;
-        for (let v = 0; v < fogable.celdas.length; v++) {
-          let opacidad: number;
-          if (fogable.esquinas && this.ajustesNiebla.suave) {
-            opacidad = this.opacidadEsquina(nodo, fogable.esquinas[v], ahora, fadeMs);
-          } else {
-            const idx: number = fogable.celdas[v];
-            const f = Math.floor(idx / nodo.columnas);
-            const c = idx % nodo.columnas;
-            const celda = nodo.celdas[f]?.[c];
-            opacidad = celda ? opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla) : 0;
-          }
-          const factor = 1 - opacidad;
-          colores[v * 3] = fogable.base[v * 3] * factor;
-          colores[v * 3 + 1] = fogable.base[v * 3 + 1] * factor;
-          colores[v * 3 + 2] = fogable.base[v * 3 + 2] * factor;
+      if (nodo.niebla !== 'viva') continue;
+      this.aplicarNieblaNodo(nodo, ahora, fadeMs);
+    }
+  }
+
+  /** Una pasada de niebla: cada tick si es `viva`, una sola vez si es `bake`. */
+  private aplicarNieblaNodo(nodo: Nodo3D, ahora: number, fadeMs: number): void {
+    // Muros y props de celdas ocultas se oscurecen (color por vértice).
+    for (const fogable of nodo.fogables) {
+      const atributo = fogable.mesh.geometry.getAttribute('color') as THREE.BufferAttribute;
+      const colores = atributo.array as Float32Array;
+      for (let v = 0; v < fogable.celdas.length; v++) {
+        let opacidad: number;
+        if (fogable.esquinas && this.ajustesNiebla.suave) {
+          opacidad = this.opacidadEsquina(nodo, fogable.esquinas[v], ahora, fadeMs);
+        } else {
+          const idx: number = fogable.celdas[v];
+          const f = Math.floor(idx / nodo.columnas);
+          const c = idx % nodo.columnas;
+          const celda = nodo.celdas[f]?.[c];
+          opacidad = celda ? opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla) : 0;
         }
-        atributo.needsUpdate = true;
+        const factor = 1 - opacidad;
+        colores[v * 3] = fogable.base[v * 3] * factor;
+        colores[v * 3 + 1] = fogable.base[v * 3 + 1] * factor;
+        colores[v * 3 + 2] = fogable.base[v * 3 + 2] * factor;
+      }
+      atributo.needsUpdate = true;
+    }
+  }
+
+  /** Presupuesto vivo: lo que el smoke de F4 compara contra spec §8. */
+  estadisticas(): { nodos: number; texturasMB: number; triangulos: number; drawCalls: number; entidades: number } {
+    let bytes = 0;
+    let triangulos = 0;
+    const sumarTextura = (imagen: { width?: number; height?: number } | undefined): void => {
+      if (imagen?.width && imagen?.height) bytes += estimarMemoriaTextura(imagen.width, imagen.height);
+    };
+    for (const nodo of this.nodos.values()) {
+      sumarTextura(nodo.texturaSuelo?.image as { width?: number; height?: number } | undefined);
+      for (const hijo of nodo.grupo.children) {
+        const malla = hijo as THREE.Mesh;
+        if (!malla.isMesh || !malla.geometry) continue;
+        const indice = malla.geometry.index;
+        triangulos += indice ? indice.count / 3 : (malla.geometry.getAttribute('position')?.count ?? 0) / 3;
       }
     }
+    for (const textura of this.texturasEntidad.values()) {
+      sumarTextura(textura.image as { width?: number; height?: number } | undefined);
+    }
+    return {
+      nodos: this.nodos.size,
+      texturasMB: Math.round((bytes / (1024 * 1024)) * 10) / 10,
+      triangulos: Math.round(triangulos),
+      drawCalls: this.webgl.info.render.calls,
+      entidades: this.entidades.size,
+    };
   }
 
   // --- Entidades ----------------------------------------------------------
@@ -1184,5 +1237,8 @@ export class Renderer3D implements RenderBackend {
       config.TAMANO_CELDA,
     );
     this.hud.dibujarBubbleChat(entidad, offset, config, x, y);
+    if (debeRotular(entidad, entidad === this.entidadLocal)) {
+      this.hud.dibujarEtiquetaNombre(entidad, x, y, config.TAMANO_CELDA);
+    }
   }
 }

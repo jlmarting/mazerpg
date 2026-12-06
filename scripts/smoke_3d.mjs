@@ -216,6 +216,74 @@ async function main() {
     if (escena.calls > 0 && escena.calls <= 120) pase(`draw calls dentro de presupuesto (${escena.calls})`); else pana('draw calls', String(escena.calls));
     if (escena.entidades >= 1) pase(`entidades en escena (${escena.entidades})`); else pana('entidades en escena', JSON.stringify(escena));
 
+    // F4: cruzar una costura deja un vecino real en `hot` y nodos en `lod`,
+    // que es donde el plan de niveles (y la niebla horneada) se ejercita.
+    const costura = await evaluar(cdp, sessionId, `JSON.stringify((() => {
+      const g = window.game;
+      const c = [...g.gestorMundo.conectores.values()].find((x) => x.id === 'conector-zona-abierto-1');
+      if (!c) return null;
+      g.protagonista.fila = c.filaO;
+      g.protagonista.columna = c.columnaO;
+      g.protagonista.visualFila = c.filaO;
+      g.protagonista.visualColumna = c.columnaO;
+      return { lado: c.lado, filaO: c.filaO, columnaO: c.columnaO };
+    })())`);
+    if (costura) {
+      const info = JSON.parse(costura);
+      const tecla = info.lado === 'oeste' ? 'ArrowLeft'
+        : info.lado === 'sur' ? 'ArrowDown'
+          : info.lado === 'norte' ? 'ArrowUp'
+            : 'ArrowRight';
+      for (let intento = 0; intento < 8; intento++) {
+        await evaluar(cdp, sessionId, `window.dispatchEvent(new KeyboardEvent('keydown', { key: '${tecla}' }))`);
+        await SLEEP(450);
+        if (await evaluar(cdp, sessionId, `window.game.nodoActivo?.id === 'zona-abierto-1'`)) break;
+      }
+    }
+    await SLEEP(1400);
+
+    // F4: presupuesto medible y niveles de streaming en la escena 3D.
+    const presupuesto = await evaluar(cdp, sessionId, `(() => {
+      const r = window.game.renderer;
+      const s = window.game.streamingActual;
+      const nodos = r.nodos ? [...r.nodos].map(([id, n]) => ({
+        id, nivel: n.nivel, niebla: n.niebla, fogables: n.fogables.length,
+        sueloPlano: n.suelo?.geometry?.type === 'PlaneGeometry',
+      })) : [];
+      return {
+        stats: typeof r.estadisticas === 'function' ? r.estadisticas() : null,
+        nodos,
+        seleccion: s ? { hot: s.hot.length, lod: s.lod.length, cold: s.cold.length } : null,
+      };
+    })()`);
+    if (process.argv.includes('--dump')) console.log('  NIVELES ' + JSON.stringify(presupuesto.nodos));
+    const st = presupuesto.stats;
+    if (st) pase('estadisticas de presupuesto disponibles');
+    else pana('estadisticas de presupuesto disponibles', 'renderer.estadisticas() no existe');
+    if (st && st.drawCalls > 0 && st.drawCalls <= 120) pase(`presupuesto draw calls (${st.drawCalls})`);
+    else pana('presupuesto draw calls', String(st?.drawCalls));
+    if (st && st.triangulos > 0 && st.triangulos <= 200000) pase(`presupuesto triángulos (${st.triangulos})`);
+    else pana('presupuesto triángulos', String(st?.triangulos));
+    if (st && st.texturasMB >= 0 && st.texturasMB <= 96) pase(`presupuesto texturas (${st.texturasMB} MB)`);
+    else pana('presupuesto texturas', String(st?.texturasMB));
+
+    const sel = presupuesto.seleccion;
+    if (sel && presupuesto.nodos.length === sel.hot + sel.lod) {
+      pase(`nodos vivos = hot+lod (${sel.hot}+${sel.lod}, cold ${sel.cold})`);
+    } else {
+      pana('nodos vivos = hot+lod', JSON.stringify({ nodos: presupuesto.nodos.length, sel }));
+    }
+    const nieblaMal = presupuesto.nodos.filter((n) => (
+      (n.nivel === 'activo' && (n.niebla !== 'viva' || n.fogables === 0))
+      || (n.nivel === 'hot' && n.niebla !== 'bake')
+      || (n.nivel === 'lod' && n.niebla !== 'ninguna')
+    ));
+    if (nieblaMal.length === 0) pase('niebla viva en activo, horneada en hot y ninguna en lod');
+    else pana('niebla por nivel', JSON.stringify(nieblaMal));
+    const lodMal = presupuesto.nodos.filter((n) => n.nivel === 'lod' && !n.sueloPlano);
+    if (lodMal.length === 0) pase('lod con suelo plano (sin geometría por celda)');
+    else pana('lod con suelo plano', JSON.stringify(lodMal));
+
     const antes = await evaluar(cdp, sessionId, `({ f: window.game.protagonista.fila, c: window.game.protagonista.columna })`);
     let movido = false;
     let despues = antes;

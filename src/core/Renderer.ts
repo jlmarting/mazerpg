@@ -466,8 +466,9 @@ export class Renderer {
 
   /**
    * Dibuja una etiqueta con el nombre de la entidad (principalmente para jugadores remotos).
+   * Público: el renderer 3D lo proyecta desde el billboard.
    */
-  private dibujarEtiquetaNombre(entidad: IEntidadRPG, x: number, y: number, tamanoCelda: number) {
+  dibujarEtiquetaNombre(entidad: IEntidadRPG, x: number, y: number, tamanoCelda: number) {
       const escala = tamanoCelda * 0.6;
       this.ctx.save();
       const esFantasma = (entidad as any).estadoVida === 'fantasma';

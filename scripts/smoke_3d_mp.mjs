@@ -195,9 +195,13 @@ async function main() {
     await esperar(cdp, host, `[...window.game.remotosActivos.values()].some((r) => !!r.entidad)`, 10000, 'host con entidad remota');
     await esperar(cdp, invitado, `[...window.game.remotosActivos.values()].some((r) => !!r.entidad)`, 10000, 'invitado con entidad remota');
 
-    // Se ven cuando están juntos: la niebla de guerra culea entidades lejanas
-    // (correcto en 2D y en 3D), así que el host —lado autoritativo— se coloca
-    // en la celda del invitado.
+    // Se ven cuando están juntos. La niebla de guerra culea entidades lejanas
+    // (correcto en 2D y en 3D), así que para el assert del billboard se apaga
+    // el culling por niebla y el host —lado autoritativo— se coloca en la
+    // celda del invitado. El resto del smoke corre con la niebla real.
+    for (const sesion of [host, invitado]) {
+      await evaluar(cdp, sesion, `window.game.config.vistaDebugActivada = true`);
+    }
     const posInvitado = JSON.parse(await evaluar(cdp, invitado, `JSON.stringify({ f: window.game.protagonista.fila, c: window.game.protagonista.columna })`));
     await evaluar(cdp, host, `(() => {
       const p = window.game.protagonista;
@@ -229,6 +233,34 @@ async function main() {
       }
     }
 
+    // Volver a la niebla real: el resto del smoke no la desactiva.
+    for (const sesion of [host, invitado]) {
+      await evaluar(cdp, sesion, `window.game.config.vistaDebugActivada = false`);
+    }
+
+    // --- Posición coherente ---------------------------------------------
+    try {
+      await esperar(cdp, host, `(() => {
+        const rem = [...window.game.remotosActivos.values()].find((r) => !!r.entidad)?.entidad;
+        const g = window.game.protagonista;
+        return !!rem && Math.abs(rem.fila - g.fila) <= 2 && Math.abs(rem.columna - g.columna) <= 2;
+      })()`, 12000, 'host sincroniza la posición del invitado');
+      const posiciones = JSON.parse(await evaluar(cdp, host, `JSON.stringify((() => {
+        const rem = [...window.game.remotosActivos.values()].find((r) => !!r.entidad)?.entidad;
+        return rem ? { f: rem.fila, c: rem.columna } : null;
+      })())`));
+      const guestPropia = JSON.parse(await evaluar(cdp, invitado, `JSON.stringify({ f: window.game.protagonista.fila, c: window.game.protagonista.columna })`));
+      // El invitado se mueve por interpolación; se comparan contra su celda
+      // redondeada con tolerancia de 2 para no depender del frame exacto.
+      if (posiciones && Math.abs(posiciones.f - Math.round(guestPropia.f)) <= 2 && Math.abs(posiciones.c - Math.round(guestPropia.c)) <= 2) {
+        pase(`posición coherente (host ve ${posiciones.f},${posiciones.c}; invitado en ${guestPropia.f},${guestPropia.c})`);
+      } else {
+        pana('posición coherente', JSON.stringify({ hostVe: posiciones, invitado: guestPropia }));
+      }
+    } catch (e) {
+      pana('posición coherente', e.message);
+    }
+
     if (process.argv.includes('--shot')) {
       const dir = join(RAIZ, 'test-results');
       mkdirSync(dir, { recursive: true });
@@ -242,18 +274,6 @@ async function main() {
         writeFileSync(destino, Buffer.from(shot.data, 'base64'));
         console.log(`  SHOT ${destino}`);
       }
-    }
-
-    // --- Posición coherente ---------------------------------------------
-    await SLEEP(1200);    const posiciones = JSON.parse(await evaluar(cdp, host, `JSON.stringify((() => {
-      const rem = [...window.game.remotosActivos.values()].find((r) => !!r.entidad)?.entidad;
-      return rem ? { f: rem.fila, c: rem.columna } : null;
-    })())`));
-    const guestPropia = JSON.parse(await evaluar(cdp, invitado, `JSON.stringify({ f: window.game.protagonista.fila, c: window.game.protagonista.columna })`));
-    if (posiciones && Math.abs(posiciones.f - guestPropia.f) <= 2 && Math.abs(posiciones.c - guestPropia.c) <= 2) {
-      pase(`posición coherente (host ve ${posiciones.f},${posiciones.c}; invitado en ${guestPropia.f},${guestPropia.c})`);
-    } else {
-      pana('posición coherente', JSON.stringify({ hostVe: posiciones, invitado: guestPropia }));
     }
 
     // --- Tema casa del host (LEARN 79) en 3D ----------------------------

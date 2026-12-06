@@ -20,6 +20,7 @@ import { crearTexturaNodo, texelAjustado, texelPorCelda } from './suelo3d';
 import { construirSuelo } from './sueloMalla';
 import { propsDeNodo } from './props';
 import { aoDeBase, crearAlbedoLadrillo, crearNormalLadrillo, semillaDeTexto, tinteDeZona } from './materiales';
+import { alturaDeCelda } from './desniveles';
 import { construirProps } from './props3d';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
 import { construirMuros, esCeldaMuro, type MallaMuros } from './escenaNodo';
@@ -40,6 +41,8 @@ interface MallaFogable {
   mesh: THREE.Mesh;
   celdas: Int32Array;
   base: Float32Array;
+  /** Si existe, la niebla se suaviza por esquina (suelo). */
+  esquinas?: Int32Array;
 }
 
 interface Nodo3D {
@@ -50,12 +53,10 @@ interface Nodo3D {
   columnas: number;
   celdas: Celda[][];
   ambiente: Ambiente;
+  semilla: number;
   suelo: THREE.Mesh | null;
   muros: THREE.Mesh | null;
-  niebla: THREE.Mesh | null;
   texturaSuelo: THREE.CanvasTexture | null;
-  nieblaCanvas: HTMLCanvasElement | null;
-  texturaNiebla: THREE.CanvasTexture | null;
   malla: MallaMuros | null;
   coloresBase: Float32Array | null;
   fogables: MallaFogable[];
@@ -112,6 +113,8 @@ export class Renderer3D implements RenderBackend {
   private materialMurosBase: THREE.MeshStandardMaterial | null = null;
 
   private ultimaNieblaMs = 0;
+  private nodoActivo: Nodo3D | null = null;
+  private alturaCamara = 0;
 
   // Órbita: yaw libre, pitch acotado y zoom propio.
   private yaw = 0;
@@ -236,13 +239,6 @@ export class Renderer3D implements RenderBackend {
   ajustarNiebla(parcial: Partial<AjustesNiebla>): void {
     this.ajustesNiebla = normalizarAjustesNiebla({ ...this.ajustesNiebla, ...parcial });
     guardarAjustesNiebla(typeof localStorage !== 'undefined' ? localStorage : null, this.ajustesNiebla);
-    const filtro = this.ajustesNiebla.suave ? THREE.LinearFilter : THREE.NearestFilter;
-    for (const nodo of this.nodos.values()) {
-      if (!nodo.texturaNiebla) continue;
-      nodo.texturaNiebla.magFilter = filtro;
-      nodo.texturaNiebla.minFilter = filtro;
-      nodo.texturaNiebla.needsUpdate = true;
-    }
     this.ultimaNieblaMs = 0;
   }
 
@@ -277,7 +273,7 @@ export class Renderer3D implements RenderBackend {
     offsetMundo: CameraOffset,
     config: GameConfig,
     _drops?: DropsSuelo[],
-    _nodoActivoId?: string,
+    nodoActivoId?: string,
     persistenceOverride?: number,
   ): void {
     this.offsetMundo = offsetMundo;
@@ -292,6 +288,9 @@ export class Renderer3D implements RenderBackend {
       if (!presentes.has(id)) this.liberarNodo(id);
     }
 
+    this.nodoActivo = (nodoActivoId ? this.nodos.get(nodoActivoId) : undefined)
+      ?? this.nodos.values().next().value
+      ?? null;
     this.actualizarCamara(config);
     this.actualizarNiebla(config);
   }
@@ -333,12 +332,10 @@ export class Renderer3D implements RenderBackend {
       columnas: entry.nodo.columnas,
       celdas: entry.nodo.celdas,
       ambiente,
+      semilla: semillaDeTexto(id),
       suelo: null,
       muros: null,
-      niebla: null,
       texturaSuelo: null,
-      nieblaCanvas: null,
-      texturaNiebla: null,
       malla: null,
       coloresBase: null,
       fogables: [],
@@ -369,18 +366,37 @@ export class Renderer3D implements RenderBackend {
       suelo.rotation.x = -Math.PI / 2;
       suelo.position.set(entry.nodo.columnas / 2, 0, entry.nodo.filas / 2);
     } else {
-      const mallaSuelo = construirSuelo(entry.nodo.filas, entry.nodo.columnas, (f, c) => {
-        const celda = entry.nodo.celdas[f]?.[c];
-        return !!celda && !esCeldaMuro(celda);
-      });
+      const semillaSuelo = semillaDeTexto(entry.nodo.id);
+      const mallaSuelo = construirSuelo(
+        entry.nodo.filas,
+        entry.nodo.columnas,
+        (f, c) => {
+          const celda = entry.nodo.celdas[f]?.[c];
+          return !!celda && !esCeldaMuro(celda);
+        },
+        (f, c) => {
+          const celda = entry.nodo.celdas[f]?.[c];
+          return celda ? alturaDeCelda(celda, f, c, semillaSuelo) : 0;
+        },
+      );
       const geometriaSuelo = new THREE.BufferGeometry();
       geometriaSuelo.setAttribute('position', new THREE.BufferAttribute(mallaSuelo.posiciones, 3));
       geometriaSuelo.setAttribute('normal', new THREE.BufferAttribute(mallaSuelo.normales, 3));
       geometriaSuelo.setAttribute('uv', new THREE.BufferAttribute(mallaSuelo.uvs, 2));
+      geometriaSuelo.setAttribute('color', new THREE.BufferAttribute(mallaSuelo.base, 3));
       geometriaSuelo.setIndex(new THREE.BufferAttribute(mallaSuelo.indices, 1));
       geometriaSuelo.computeBoundingSphere();
-      suelo = new THREE.Mesh(geometriaSuelo, new THREE.MeshLambertMaterial({ map: textura }));
+      suelo = new THREE.Mesh(
+        geometriaSuelo,
+        new THREE.MeshLambertMaterial({ map: textura, vertexColors: true }),
+      );
       suelo.receiveShadow = true;
+      nodo.fogables.push({
+        mesh: suelo,
+        celdas: mallaSuelo.celdasVertice,
+        base: mallaSuelo.base,
+        esquinas: mallaSuelo.esquinas,
+      });
     }
     grupo.add(suelo);
     nodo.suelo = suelo;
@@ -431,7 +447,23 @@ export class Renderer3D implements RenderBackend {
       const props = propsDeNodo(entry.nodo.celdas, entry.nodo.filas, entry.nodo.columnas, ambiente);
       if (props.length > 0) {
         const mallaProps = construirProps(props, entry.nodo.columnas);
+        const alturaDe = (f: number, c: number): number => {
+          const celda = entry.nodo.celdas[f]?.[c];
+          return celda ? alturaDeCelda(celda, f, c, nodo.semilla) : 0;
+        };
+        const subirAlSuelo = (geometria: THREE.BufferGeometry, celdas: Int32Array): void => {
+          const atributo = geometria.getAttribute('position') as THREE.BufferAttribute;
+          for (let v = 0; v < celdas.length; v++) {
+            const idx = celdas[v];
+            const f = Math.floor(idx / entry.nodo.columnas);
+            const c = idx % entry.nodo.columnas;
+            atributo.setY(v, atributo.getY(v) + alturaDe(f, c));
+          }
+          atributo.needsUpdate = true;
+          geometria.computeBoundingSphere();
+        };
         if (mallaProps.solidos) {
+          subirAlSuelo(mallaProps.solidos, mallaProps.celdasSolidos);
           const solidos = new THREE.Mesh(mallaProps.solidos, this.materialProps());
           solidos.castShadow = true;
           solidos.receiveShadow = true;
@@ -441,6 +473,7 @@ export class Renderer3D implements RenderBackend {
           nodo.fogables.push({ mesh: solidos, celdas: mallaProps.celdasSolidos, base: Float32Array.from(colores) });
         }
         if (mallaProps.brillos) {
+          subirAlSuelo(mallaProps.brillos, mallaProps.celdasBrillos);
           const brillos = new THREE.Mesh(mallaProps.brillos, this.materialBrillos());
           grupo.add(brillos);
           nodo.propsBrillos = brillos;
@@ -452,33 +485,6 @@ export class Renderer3D implements RenderBackend {
         }
       }
 
-      // Niebla por celda: 1 px por celda, se sube solo cuando cambia.
-      const lienzoNiebla = document.createElement('canvas');
-      lienzoNiebla.width = entry.nodo.columnas;
-      lienzoNiebla.height = entry.nodo.filas;
-      const texturaNiebla = new THREE.CanvasTexture(lienzoNiebla);
-      texturaNiebla.magFilter = this.ajustesNiebla.suave ? THREE.LinearFilter : THREE.NearestFilter;
-      texturaNiebla.minFilter = this.ajustesNiebla.suave ? THREE.LinearFilter : THREE.NearestFilter;
-      texturaNiebla.generateMipmaps = false;
-      texturaNiebla.wrapS = THREE.ClampToEdgeWrapping;
-      texturaNiebla.wrapT = THREE.ClampToEdgeWrapping;
-      // Sin marcar sRGB, el gris casi negro de la niebla se interpreta como
-      // lineal y sale azul claro al convertir a pantalla.
-      texturaNiebla.colorSpace = THREE.SRGBColorSpace;
-      const niebla = new THREE.Mesh(
-        new THREE.PlaneGeometry(entry.nodo.columnas, entry.nodo.filas),
-        new THREE.MeshBasicMaterial({
-          map: texturaNiebla,
-          transparent: true,
-          depthWrite: false,
-        }),
-      );
-      niebla.rotation.x = -Math.PI / 2;
-      niebla.position.set(entry.nodo.columnas / 2, 0.03, entry.nodo.filas / 2);
-      grupo.add(niebla);
-      nodo.niebla = niebla;
-      nodo.nieblaCanvas = lienzoNiebla;
-      nodo.texturaNiebla = texturaNiebla;
     }
 
     this.nodos.set(id, nodo);
@@ -534,10 +540,17 @@ export class Renderer3D implements RenderBackend {
     nodo.muros?.geometry.dispose();
     nodo.propsSolidos?.geometry.dispose();
     nodo.propsBrillos?.geometry.dispose();
-    nodo.niebla?.geometry.dispose();
-    (nodo.niebla?.material as THREE.Material | undefined)?.dispose();
-    nodo.texturaNiebla?.dispose();
     this.nodos.delete(id);
+  }
+
+  /** Altura visual del suelo de una celda del nodo activo. */
+  private alturaEnCelda(fila: number, columna: number): number {
+    const nodo = this.nodoActivo;
+    if (!nodo) return 0;
+    const f = Math.round(fila);
+    const c = Math.round(columna);
+    const celda = nodo.celdas[f]?.[c];
+    return celda ? alturaDeCelda(celda, f, c, nodo.semilla) : 0;
   }
 
   private actualizarCamara(config: GameConfig): void {
@@ -549,13 +562,25 @@ export class Renderer3D implements RenderBackend {
       config.ALTO_UI_BOTTOM,
       config.TAMANO_CELDA,
     );
+    // Altura del suelo bajo el centro de la vista, con suavizado para que los
+    // escalones no den un salto seco a la cámara.
+    let alturaObjetivo = 0;
+    const nodo = this.nodoActivo;
+    if (nodo) {
+      const f = Math.round(centro.z - nodo.transform.df);
+      const c = Math.round(centro.x - nodo.transform.dc);
+      const celda = nodo.celdas[f]?.[c];
+      if (celda) alturaObjetivo = alturaDeCelda(celda, f, c, nodo.semilla);
+    }
+    this.alturaCamara += (alturaObjetivo - this.alturaCamara) * 0.12;
+
     const posicion = posicionCamara(centro, config.zoom * this.zoomCamara, this.yaw, this.pitch);
-    this.camara.position.set(posicion.x, posicion.y, posicion.z);
-    this.camara.lookAt(centro.x, 0, centro.z);
-    this.linterna.position.set(centro.x, 1.6, centro.z);
+    this.camara.position.set(posicion.x, posicion.y + this.alturaCamara, posicion.z);
+    this.camara.lookAt(centro.x, this.alturaCamara + 0.35, centro.z);
+    this.linterna.position.set(centro.x, this.alturaCamara + 1.6, centro.z);
     if (this.direccional.castShadow) {
-      this.direccional.position.set(centro.x - 10, 20, centro.z + 12);
-      this.direccional.target.position.set(centro.x, 0, centro.z);
+      this.direccional.position.set(centro.x - 10, this.alturaCamara + 20, centro.z + 12);
+      this.direccional.target.position.set(centro.x, this.alturaCamara, centro.z);
       this.direccional.target.updateMatrixWorld();
     }
   }
@@ -684,6 +709,24 @@ export class Renderer3D implements RenderBackend {
     ctx.restore();
   }
 
+  /** Opacidad media de las 4 celdas que comparten una esquina (suavizado). */
+  private opacidadEsquina(nodo: Nodo3D, esquina: number, ahora: number, fadeMs: number): number {
+    const cf = Math.floor(esquina / (nodo.columnas + 1));
+    const cc = esquina % (nodo.columnas + 1);
+    let suma = 0;
+    let cuenta = 0;
+    for (const f of [cf - 1, cf]) {
+      for (const c of [cc - 1, cc]) {
+        if (f < 0 || c < 0 || f >= nodo.filas || c >= nodo.columnas) continue;
+        const celda = nodo.celdas[f]?.[c];
+        if (!celda) continue;
+        suma += opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla);
+        cuenta++;
+      }
+    }
+    return cuenta > 0 ? suma / cuenta : 1;
+  }
+
   private actualizarNiebla(config: GameConfig): void {
     const ahora = Date.now();
     // La penumbra evoluciona con el tiempo también si el jugador no se mueve:
@@ -693,37 +736,21 @@ export class Renderer3D implements RenderBackend {
     const fadeMs = this.persistenciaNiebla ?? config.TIEMPO_DESVANECIMIENTO_NIEBLA;
 
     for (const nodo of this.nodos.values()) {
-      if (!nodo.nieblaCanvas || !nodo.texturaNiebla) continue;
-      const ctx = nodo.nieblaCanvas.getContext('2d')!;
-      const imagen = ctx.createImageData(nodo.columnas, nodo.filas);
-      const datos = imagen.data;
-      for (let f = 0; f < nodo.filas; f++) {
-        const fila = nodo.celdas[f];
-        if (!fila) continue;
-        for (let c = 0; c < nodo.columnas; c++) {
-          const celda = fila[c];
-          if (!celda) continue;
-          const opacidad = opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla);
-          const i = (f * nodo.columnas + c) * 4;
-          datos[i] = 3;
-          datos[i + 1] = 5;
-          datos[i + 2] = 14;
-          datos[i + 3] = Math.round(opacidad * 255);
-        }
-      }
-      ctx.putImageData(imagen, 0, 0);
-      nodo.texturaNiebla.needsUpdate = true;
-
       // Muros y props de celdas ocultas se oscurecen (color por vértice).
       for (const fogable of nodo.fogables) {
         const atributo = fogable.mesh.geometry.getAttribute('color') as THREE.BufferAttribute;
         const colores = atributo.array as Float32Array;
         for (let v = 0; v < fogable.celdas.length; v++) {
-          const idx: number = fogable.celdas[v];
-          const f = Math.floor(idx / nodo.columnas);
-          const c = idx % nodo.columnas;
-          const celda = nodo.celdas[f]?.[c];
-          const opacidad = celda ? opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla) : 0;
+          let opacidad: number;
+          if (fogable.esquinas && this.ajustesNiebla.suave) {
+            opacidad = this.opacidadEsquina(nodo, fogable.esquinas[v], ahora, fadeMs);
+          } else {
+            const idx: number = fogable.celdas[v];
+            const f = Math.floor(idx / nodo.columnas);
+            const c = idx % nodo.columnas;
+            const celda = nodo.celdas[f]?.[c];
+            opacidad = celda ? opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla) : 0;
+          }
           const factor = 1 - opacidad;
           colores[v * 3] = fogable.base[v * 3] * factor;
           colores[v * 3 + 1] = fogable.base[v * 3 + 1] * factor;
@@ -797,9 +824,10 @@ export class Renderer3D implements RenderBackend {
     const materialEsperado = this.materialDeEntidad(clave, textura, esFantasma, esLocal);
     if (material !== materialEsperado) registro.sprite.material = materialEsperado;
 
-    registro.sprite.position.set(posicion.x, 0.02, posicion.z);
+    const ySuelo = this.alturaEnCelda(entidad.visualFila, entidad.visualColumna);
+    registro.sprite.position.set(posicion.x, ySuelo + 0.02, posicion.z);
     registro.sprite.scale.set(1.0 * escala, 1.25 * escala, 1);
-    registro.sombra.position.set(posicion.x, 0.012, posicion.z);
+    registro.sombra.position.set(posicion.x, ySuelo + 0.012, posicion.z);
     registro.sombra.scale.setScalar(escala);
 
     this.entidadesVistas.add(entidad);
@@ -899,6 +927,7 @@ export class Renderer3D implements RenderBackend {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const pos = this.posicionDeEfecto(x, y, offset);
     const color = typeof proyectil.color === 'string' ? proyectil.color : '#ff8844';
+    const yBase = this.alturaEnCelda(y, x);
     this.efecto(
       proyectil,
       () => ({
@@ -907,7 +936,7 @@ export class Renderer3D implements RenderBackend {
       }),
       pos.x,
       pos.z,
-      0.5,
+      yBase + 0.5,
       1,
     );
   }
@@ -919,6 +948,7 @@ export class Renderer3D implements RenderBackend {
     const restante = 1 - (Date.now() - freeze.inicio) / Math.max(1, freeze.duracion);
     if (restante <= 0) return;
     const pos = this.posicionDeEfecto(x, y, offset);
+    const yBase = this.alturaEnCelda(y, x);
     this.efecto(
       freeze,
       () => ({
@@ -932,7 +962,7 @@ export class Renderer3D implements RenderBackend {
       }),
       pos.x,
       pos.z,
-      0.04,
+      yBase + 0.04,
       freeze.radio ?? 1,
     );
   }
@@ -944,6 +974,7 @@ export class Renderer3D implements RenderBackend {
     const restante = 1 - (Date.now() - whirlwind.inicio) / Math.max(1, whirlwind.duracion);
     if (restante <= 0) return;
     const pos = this.posicionDeEfecto(x, y, offset);
+    const yBase = this.alturaEnCelda(y, x);
     this.efecto(
       whirlwind,
       () => ({
@@ -952,7 +983,7 @@ export class Renderer3D implements RenderBackend {
       }),
       pos.x,
       pos.z,
-      0.5,
+      yBase + 0.5,
       1,
     );
   }
@@ -962,6 +993,7 @@ export class Renderer3D implements RenderBackend {
     const y = radar?.y;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const pos = this.posicionDeEfecto(x, y, offset);
+    const yBase = this.alturaEnCelda(y, x);
     this.efecto(
       radar,
       () => ({
@@ -976,7 +1008,7 @@ export class Renderer3D implements RenderBackend {
       }),
       pos.x,
       pos.z,
-      0.04,
+      yBase + 0.04,
       1,
     );
   }

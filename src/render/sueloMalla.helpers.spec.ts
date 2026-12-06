@@ -53,6 +53,23 @@ function main(): void {
   assert(grande.posiciones.length === 6400 * 12, '80×80 no pierde vértices');
   assert(grande.uvs[0] === 0 && grande.uvs[1] === 1, 'la celda (0,0) arranca en u=0, v=1');
 
+  assert(todo.esquinas.length === todo.posiciones.length / 3, 'cada vértice guarda su esquina');
+  assert(todo.esquinas[0] === 0, 'la primera esquina es (0,0)');
+  assert(todo.celdasVertice[0] === 0, 'el primer vértice pertenece a la celda 0');
+  assert(todo.base.every((v) => v === 1), 'un suelo plano no tiene contrahuellas');
+
+  const escalon = construirSuelo(2, 1, () => true, (f) => (f === 0 ? 0 : 0.3));
+  assert(escalon.quads === 2, 'dos celdas en altura');
+  assert(escalon.risers === 1, 'un cambio de altura genera una contrahuella');
+  let ys = new Set<number>();
+  for (let i = 1; i < escalon.posiciones.length; i += 3) ys.add(escalon.posiciones[i]);
+  const maxY = Math.max(...Array.from(ys));
+  assert(ys.has(0) && Math.abs(maxY - 0.3) < 1e-6, 'conviven los dos niveles');
+  assert(Math.min(...escalon.base) < 1, 'la contrahuella es más oscura');
+
+  const sinVecino = construirSuelo(2, 2, (f, c) => !(f === 0 && c === 0));
+  assert(sinVecino.risers === 0, 'sin dos celdas incluidas no hay contrahuella');
+
   console.log(`${ok}/${total} ok`);
 }
 

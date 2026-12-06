@@ -19,6 +19,7 @@ import { PITCH, acotarPitch, celdaAPosicion, centroDeVista, posicionCamara } fro
 import { crearTexturaNodo, texelAjustado, texelPorCelda } from './suelo3d';
 import { construirSuelo } from './sueloMalla';
 import { propsDeNodo } from './props';
+import { aoDeBase, crearAlbedoLadrillo, crearNormalLadrillo, semillaDeTexto, tinteDeZona } from './materiales';
 import { construirProps } from './props3d';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
 import { construirMuros, esCeldaMuro, type MallaMuros } from './escenaNodo';
@@ -105,11 +106,10 @@ export class Renderer3D implements RenderBackend {
   private efectos = new Map<object, Efecto3D>();
   private efectosVistos = new Set<object>();
 
-  private texturaPiedra: THREE.CanvasTexture | null = null;
   private ambiental!: THREE.AmbientLight;
   private direccional!: THREE.DirectionalLight;
   private linterna!: THREE.PointLight;
-  private materialMurosBase: THREE.MeshLambertMaterial | null = null;
+  private materialMurosBase: THREE.MeshStandardMaterial | null = null;
 
   private ultimaNieblaMs = 0;
 
@@ -398,17 +398,32 @@ export class Renderer3D implements RenderBackend {
           geometria.setAttribute('position', new THREE.BufferAttribute(malla.posiciones, 3));
           geometria.setAttribute('normal', new THREE.BufferAttribute(malla.normales, 3));
           geometria.setAttribute('uv', new THREE.BufferAttribute(malla.uvs, 2));
-          geometria.setAttribute('color', new THREE.BufferAttribute(malla.colores, 3));
           geometria.setIndex(new THREE.BufferAttribute(malla.indices, 1));
+
+          // Color final = sombra de cara × tinte de zona × AO de base.
+          const semilla = semillaDeTexto(entry.nodo.id);
+          const base = new Float32Array(malla.colores.length);
+          for (let v = 0; v < malla.celdas.length; v++) {
+            const idx = malla.celdas[v];
+            const f = Math.floor(idx / entry.nodo.columnas);
+            const c = idx % entry.nodo.columnas;
+            const tinte = tinteDeZona(f, c, semilla);
+            const ao = aoDeBase(malla.posiciones[v * 3 + 1], ALTURA_MURO);
+            base[v * 3] = malla.colores[v * 3] * tinte.r * ao;
+            base[v * 3 + 1] = malla.colores[v * 3] * tinte.g * ao;
+            base[v * 3 + 2] = malla.colores[v * 3] * tinte.b * ao;
+          }
+          geometria.setAttribute('color', new THREE.BufferAttribute(base, 3));
           geometria.computeBoundingSphere();
+
           const muros = new THREE.Mesh(geometria, this.materialDeMuros());
           muros.castShadow = true;
           muros.receiveShadow = true;
           grupo.add(muros);
           nodo.muros = muros;
           nodo.malla = malla;
-          nodo.coloresBase = Float32Array.from(malla.colores);
-          nodo.fogables.push({ mesh: muros, celdas: malla.celdas, base: nodo.coloresBase });
+          nodo.coloresBase = base;
+          nodo.fogables.push({ mesh: muros, celdas: malla.celdas, base });
         }
       }
 
@@ -486,46 +501,27 @@ export class Renderer3D implements RenderBackend {
     return this.materialBrillosBase;
   }
 
-  private materialDeMuros(): THREE.MeshLambertMaterial {
+  private materialDeMuros(): THREE.MeshStandardMaterial {
     if (!this.materialMurosBase) {
-      this.materialMurosBase = new THREE.MeshLambertMaterial({
-        map: this.texturaDePiedra(),
+      const albedo = new THREE.CanvasTexture(crearAlbedoLadrillo(32, 32, 7));
+      const normal = new THREE.CanvasTexture(crearNormalLadrillo(32, 32));
+      for (const textura of [albedo, normal]) {
+        textura.wrapS = THREE.RepeatWrapping;
+        textura.wrapT = THREE.RepeatWrapping;
+        textura.magFilter = THREE.NearestFilter;
+        textura.minFilter = THREE.NearestFilter;
+        textura.generateMipmaps = false;
+      }
+      albedo.colorSpace = THREE.SRGBColorSpace;
+      this.materialMurosBase = new THREE.MeshStandardMaterial({
+        map: albedo,
+        normalMap: normal,
+        roughness: 0.92,
+        metalness: 0.02,
         vertexColors: true,
       });
     }
     return this.materialMurosBase;
-  }
-
-  private texturaDePiedra(): THREE.CanvasTexture {
-    if (this.texturaPiedra) return this.texturaPiedra;
-    const lienzo = document.createElement('canvas');
-    lienzo.width = 32;
-    lienzo.height = 32;
-    const ctx = lienzo.getContext('2d')!;
-    ctx.fillStyle = '#363c46';
-    ctx.fillRect(0, 0, 32, 32);
-    // Vetas deterministas: dos filas de sillares.
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
-    ctx.fillRect(0, 0, 32, 2);
-    ctx.fillRect(0, 15, 32, 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.fillRect(0, 13, 32, 2);
-    ctx.fillRect(0, 30, 32, 2);
-    for (let i = 0; i < 40; i++) {
-      const x = (i * 37) % 32;
-      const y = (i * 53) % 32;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.18)';
-      ctx.fillRect(x, y, 1, 1);
-    }
-    const textura = new THREE.CanvasTexture(lienzo);
-    textura.magFilter = THREE.NearestFilter;
-    textura.minFilter = THREE.NearestFilter;
-    textura.generateMipmaps = false;
-    textura.wrapS = THREE.RepeatWrapping;
-    textura.wrapT = THREE.RepeatWrapping;
-    textura.colorSpace = THREE.SRGBColorSpace;
-    this.texturaPiedra = textura;
-    return textura;
   }
 
   private liberarNodo(id: string): void {
@@ -728,10 +724,10 @@ export class Renderer3D implements RenderBackend {
           const c = idx % nodo.columnas;
           const celda = nodo.celdas[f]?.[c];
           const opacidad = celda ? opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla) : 0;
-          const factor = fogable.base[v * 3] * (1 - opacidad);
-          colores[v * 3] = factor;
-          colores[v * 3 + 1] = factor;
-          colores[v * 3 + 2] = factor;
+          const factor = 1 - opacidad;
+          colores[v * 3] = fogable.base[v * 3] * factor;
+          colores[v * 3 + 1] = fogable.base[v * 3 + 1] * factor;
+          colores[v * 3 + 2] = fogable.base[v * 3 + 2] * factor;
         }
         atributo.needsUpdate = true;
       }

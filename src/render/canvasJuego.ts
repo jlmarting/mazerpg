@@ -10,6 +10,9 @@ export const IDS_CANVAS_JUEGO = ['mazeCanvas', 'hudCanvas'] as const;
 export function mostrarCanvasJuego(visible: boolean): void {
   for (const id of IDS_CANVAS_JUEGO) {
     const elemento = document.getElementById(id) as HTMLCanvasElement | null;
-    if (elemento) elemento.style.display = visible ? 'block' : 'none';
+    if (!elemento) continue;
+    // El overlay del HUD solo existe en modo 3D: en 2D se queda oculto.
+    if (id === 'hudCanvas' && elemento.dataset.render3d !== '1') continue;
+    elemento.style.display = visible ? 'block' : 'none';
   }
 }

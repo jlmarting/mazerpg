@@ -92,6 +92,8 @@ export class Renderer3D implements RenderBackend {
   constructor(canvas: HTMLCanvasElement, hudCanvas: HTMLCanvasElement, hud?: Renderer) {
     this.canvas = canvas;
     this.hudCanvas = hudCanvas;
+    // Marca el overlay como propio del 3D: `mostrarCanvasJuego` lo ignora en 2D.
+    hudCanvas.dataset.render3d = '1';
 
     this.webgl = new THREE.WebGLRenderer({
       canvas,

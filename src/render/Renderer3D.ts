@@ -39,11 +39,10 @@ const INTERVALO_NIEBLA_MS = 300;
 const ALTURA_MURO = 0.85;
 /**
  * Ancho del billboard de una entidad, en celdas. El pasillo mide una celda y
- * el sprite es un quad de 32×32 con aire transparente: a 1,0 llenaba el hueco
- * y parecía gigante; a 0,8 se lee el suelo a los lados y la proporción con
- * los 0,85 de muro cuadra.
+ * el sprite es un quad de 32×32 con aire transparente. A 1,0 llenaba el hueco;
+ * el mando pidió un 25 % menos sobre 0,8 → 0,6.
  */
-const ANCHO_ENTIDAD = 0.8;
+const ANCHO_ENTIDAD = 0.6;
 
 interface MallaFogable {
   mesh: THREE.Mesh;

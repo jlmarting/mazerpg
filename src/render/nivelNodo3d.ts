@@ -18,7 +18,15 @@ export interface PlanNodo3d {
   niebla: 'viva' | 'bake' | 'ninguna';
 }
 
-const CON_MUROS: ReadonlySet<Ambiente> = new Set<Ambiente>(['dungeon', 'casa']);
+
+/** Estilo del material de los muros según el tema (la casa no es de piedra). */
+export type EstiloMuros = 'ladrillo' | 'yeso' | 'ninguno';
+
+export function estiloDeMuros(ambiente: Ambiente): EstiloMuros {
+  if (ambiente === 'dungeon') return 'ladrillo';
+  if (ambiente === 'casa') return 'yeso';
+  return 'ninguno';
+}
 
 /**
  * `hot` conserva niebla horneada: recortarla del todo enseñaría celdas no
@@ -32,7 +40,7 @@ export function planDeNodo(nivel: NivelNodo, ambiente: Ambiente): PlanNodo3d {
   if (nivel === 'lod') {
     return { suelo: 'plano', muros: false, arquitectura: false, props: false, niebla: 'ninguna' };
   }
-  const conMuros = CON_MUROS.has(ambiente);
+  const conMuros = estiloDeMuros(ambiente) !== 'ninguno';
   return {
     suelo: 'malla',
     muros: conMuros,

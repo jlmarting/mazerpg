@@ -1975,8 +1975,12 @@ class Game implements IGame {
             }
         });
     } else if (this.modoMultijugador === 'http' && this.networkHttp) {
+        // Sin sala todavía (arranque) no hay invitados que admitir: evitar el
+        // GET /partidas/null/guests que ensuciaba la consola.
+        const partidaId = this.networkHttp.idPartidaActual;
+        if (!partidaId) return;
         // Obtener lista de Guests esperando y conectar cada uno
-        const guests = await this.signaling!.getGuests(this.networkHttp.idPartidaActual!);
+        const guests = await this.signaling!.getGuests(partidaId);
         for (const guest of guests) {
             if (guest.guestId !== this.connId) {
                 if (!this.networkHttp.jugadoresRemotos.has(guest.guestId)) {

@@ -19,11 +19,11 @@ import { PITCH, acotarPitch, celdaAPosicion, centroDeVista, posicionCamara } fro
 import { crearTexturaNodo, texelAjustado, texelPorCelda } from './suelo3d';
 import { construirSuelo } from './sueloMalla';
 import { propsDeNodo } from './props';
-import { aoDeBase, crearAlbedoLadrillo, crearNormalLadrillo, semillaDeTexto, tinteDeZona } from './materiales';
+import { aoDeBase, crearAlbedoLadrillo, crearAlbedoPiedraLisa, crearNormalLadrillo, semillaDeTexto, tinteDeZona } from './materiales';
 import { alturaDeCelda } from './desniveles';
 import { construirProps } from './props3d';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
-import { construirMuros, esCeldaMuro, type MallaMuros } from './escenaNodo';
+import { construirMuros, esCeldaMuro } from './escenaNodo';
 import {
   NIEBLA_DEFECTO,
   guardarAjustesNiebla,
@@ -57,8 +57,7 @@ interface Nodo3D {
   suelo: THREE.Mesh | null;
   muros: THREE.Mesh | null;
   texturaSuelo: THREE.CanvasTexture | null;
-  malla: MallaMuros | null;
-  coloresBase: Float32Array | null;
+  tapas: THREE.Mesh | null;
   fogables: MallaFogable[];
   propsSolidos: THREE.Mesh | null;
   propsBrillos: THREE.Mesh | null;
@@ -336,8 +335,7 @@ export class Renderer3D implements RenderBackend {
       suelo: null,
       muros: null,
       texturaSuelo: null,
-      malla: null,
-      coloresBase: null,
+      tapas: null,
       fogables: [],
       propsSolidos: null,
       propsBrillos: null,
@@ -408,38 +406,54 @@ export class Renderer3D implements RenderBackend {
       const temaConMuros = ambiente === 'dungeon' || ambiente === 'casa';
 
       if (temaConMuros) {
-        const malla = construirMuros(entry.nodo.celdas, entry.nodo.filas, entry.nodo.columnas, ALTURA_MURO);
+        const esPiso = (f: number, c: number): boolean => {
+          const celda = entry.nodo.celdas[f]?.[c];
+          return !!celda && !esCeldaMuro(celda);
+        };
+        const malla = construirMuros(
+          entry.nodo.celdas,
+          entry.nodo.filas,
+          entry.nodo.columnas,
+          ALTURA_MURO,
+          esPiso,
+        );
         if (malla.cajas > 0) {
-          const geometria = new THREE.BufferGeometry();
-          geometria.setAttribute('position', new THREE.BufferAttribute(malla.posiciones, 3));
-          geometria.setAttribute('normal', new THREE.BufferAttribute(malla.normales, 3));
-          geometria.setAttribute('uv', new THREE.BufferAttribute(malla.uvs, 2));
-          geometria.setIndex(new THREE.BufferAttribute(malla.indices, 1));
-
-          // Color final = sombra de cara × tinte de zona × AO de base.
           const semilla = semillaDeTexto(entry.nodo.id);
-          const base = new Float32Array(malla.colores.length);
-          for (let v = 0; v < malla.celdas.length; v++) {
-            const idx = malla.celdas[v];
-            const f = Math.floor(idx / entry.nodo.columnas);
-            const c = idx % entry.nodo.columnas;
-            const tinte = tinteDeZona(f, c, semilla);
-            const ao = aoDeBase(malla.posiciones[v * 3 + 1], ALTURA_MURO);
-            base[v * 3] = malla.colores[v * 3] * tinte.r * ao;
-            base[v * 3 + 1] = malla.colores[v * 3] * tinte.g * ao;
-            base[v * 3 + 2] = malla.colores[v * 3] * tinte.b * ao;
-          }
-          geometria.setAttribute('color', new THREE.BufferAttribute(base, 3));
-          geometria.computeBoundingSphere();
+          const construir = (
+            parte: { posiciones: Float32Array; normales: Float32Array; uvs: Float32Array; colores: Float32Array; indices: Uint32Array; celdas: Int32Array },
+            material: THREE.Material,
+          ): THREE.Mesh => {
+            const geometria = new THREE.BufferGeometry();
+            geometria.setAttribute('position', new THREE.BufferAttribute(parte.posiciones, 3));
+            geometria.setAttribute('normal', new THREE.BufferAttribute(parte.normales, 3));
+            geometria.setAttribute('uv', new THREE.BufferAttribute(parte.uvs, 2));
+            geometria.setIndex(new THREE.BufferAttribute(parte.indices, 1));
 
-          const muros = new THREE.Mesh(geometria, this.materialDeMuros());
-          muros.castShadow = true;
-          muros.receiveShadow = true;
-          grupo.add(muros);
-          nodo.muros = muros;
-          nodo.malla = malla;
-          nodo.coloresBase = base;
-          nodo.fogables.push({ mesh: muros, celdas: malla.celdas, base });
+            // Color final = sombra de cara × tinte de zona × AO de base.
+            const base = new Float32Array(parte.colores.length);
+            for (let v = 0; v < parte.celdas.length; v++) {
+              const idx = parte.celdas[v];
+              const f = Math.floor(idx / entry.nodo.columnas);
+              const c = idx % entry.nodo.columnas;
+              const tinte = tinteDeZona(f, c, semilla);
+              const ao = aoDeBase(parte.posiciones[v * 3 + 1], ALTURA_MURO);
+              base[v * 3] = parte.colores[v * 3] * tinte.r * ao;
+              base[v * 3 + 1] = parte.colores[v * 3] * tinte.g * ao;
+              base[v * 3 + 2] = parte.colores[v * 3] * tinte.b * ao;
+            }
+            geometria.setAttribute('color', new THREE.BufferAttribute(base, 3));
+            geometria.computeBoundingSphere();
+
+            const mesh = new THREE.Mesh(geometria, material);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            grupo.add(mesh);
+            nodo.fogables.push({ mesh, celdas: parte.celdas, base });
+            return mesh;
+          };
+
+          nodo.muros = construir(malla.lados, this.materialDeMuros());
+          nodo.tapas = construir(malla.tapas, this.materialDeTapas());
         }
       }
 
@@ -490,6 +504,27 @@ export class Renderer3D implements RenderBackend {
     this.nodos.set(id, nodo);
   }
 
+  private materialTapasBase: THREE.MeshStandardMaterial | null = null;
+
+  private materialDeTapas(): THREE.MeshStandardMaterial {
+    if (!this.materialTapasBase) {
+      const albedo = new THREE.CanvasTexture(crearAlbedoPiedraLisa(32, 32, 5));
+      albedo.wrapS = THREE.RepeatWrapping;
+      albedo.wrapT = THREE.RepeatWrapping;
+      albedo.magFilter = THREE.NearestFilter;
+      albedo.minFilter = THREE.NearestFilter;
+      albedo.generateMipmaps = false;
+      albedo.colorSpace = THREE.SRGBColorSpace;
+      this.materialTapasBase = new THREE.MeshStandardMaterial({
+        map: albedo,
+        roughness: 0.95,
+        metalness: 0.01,
+        vertexColors: true,
+      });
+    }
+    return this.materialTapasBase;
+  }
+
   private materialPropsBase: THREE.MeshLambertMaterial | null = null;
   private materialBrillosBase: THREE.MeshBasicMaterial | null = null;
 
@@ -538,6 +573,7 @@ export class Renderer3D implements RenderBackend {
     (nodo.suelo?.material as THREE.Material | undefined)?.dispose();
     nodo.texturaSuelo?.dispose();
     nodo.muros?.geometry.dispose();
+    nodo.tapas?.geometry.dispose();
     nodo.propsSolidos?.geometry.dispose();
     nodo.propsBrillos?.geometry.dispose();
     this.nodos.delete(id);

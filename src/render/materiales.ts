@@ -109,7 +109,7 @@ export function crearAlbedoLadrillo(ancho = 32, alto = 32, semilla = 7): HTMLCan
         imagen.data[i + 1] = 98;
         imagen.data[i + 2] = 102;
       } else {
-        const v = 168 + Math.floor(ruido * 22);
+        const v = 148 + Math.floor(ruido * 20);
         imagen.data[i] = v;
         imagen.data[i + 1] = v + 2;
         imagen.data[i + 2] = v + 6;
@@ -118,6 +118,38 @@ export function crearAlbedoLadrillo(ancho = 32, alto = 32, semilla = 7): HTMLCan
     }
   }
   ctx.putImageData(imagen, 0, 0);
+  return lienzo;
+}
+
+/** Piedra lisa para las tapas de los muros (sin ladrillo). */
+export function crearAlbedoPiedraLisa(ancho = 32, alto = 32, semilla = 3): HTMLCanvasElement {
+  const lienzo = document.createElement('canvas');
+  lienzo.width = ancho;
+  lienzo.height = alto;
+  const ctx = lienzo.getContext('2d')!;
+  ctx.fillStyle = '#6a6f76';
+  ctx.fillRect(0, 0, ancho, alto);
+  const imagen = ctx.getImageData(0, 0, ancho, alto);
+  for (let y = 0; y < alto; y++) {
+    for (let x = 0; x < ancho; x++) {
+      const i = (y * ancho + x) * 4;
+      const n = ((x * 37 + y * 61 + semilla * 17) % 13) / 13;
+      const v = 98 + Math.floor(n * 16);
+      imagen.data[i] = v;
+      imagen.data[i + 1] = v + 3;
+      imagen.data[i + 2] = v + 8;
+      imagen.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(imagen, 0, 0);
+  // Un par de grietas deterministas.
+  ctx.strokeStyle = 'rgba(40,44,50,0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(5 + semilla % 7, 0);
+  ctx.lineTo(12 + semilla % 5, 18);
+  ctx.lineTo(9, 32);
+  ctx.stroke();
   return lienzo;
 }
 

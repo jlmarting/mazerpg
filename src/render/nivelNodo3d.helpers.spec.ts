@@ -1,4 +1,4 @@
-import { estimarMemoriaTextura, planDeNodo } from './nivelNodo3d';
+import { estimarMemoriaTextura, estiloDeMuros, planDeNodo } from './nivelNodo3d';
 
 let ok = 0;
 let total = 0;
@@ -47,6 +47,12 @@ function main(): void {
   assert(estimarMemoriaTextura(640, 640) === 1638400, 'textura 640² RGBA = 1,6 MB');
   assert(estimarMemoriaTextura(256, 256, 1) === 65536, 'textura 256² de 1 byte');
   assert(estimarMemoriaTextura(0, 10) === 0, 'textura vacía no reserva');
+
+  assert(estiloDeMuros('dungeon') === 'ladrillo', 'mazmorra: muros de ladrillo');
+  assert(estiloDeMuros('casa') === 'yeso', 'casa: muros de yeso');
+  assert(estiloDeMuros('campo') === 'ninguno', 'campo: sin muros');
+  assert(estiloDeMuros('exterior') === 'ninguno', 'exterior: sin muros');
+  assert(planDeNodo('activo', 'casa').muros === (estiloDeMuros('casa') !== 'ninguno'), 'casa: muros coherentes con el estilo');
 
   console.log(`${ok}/${total} ok`);
 }

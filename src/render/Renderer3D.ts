@@ -22,6 +22,7 @@ import { propsDeNodo } from './props';
 import { aoDeBase, crearAlbedoLadrillo, crearAlbedoPiedraLisa, crearNormalLadrillo, semillaDeTexto, tinteDeZona } from './materiales';
 import { alturaDeCelda } from './desniveles';
 import { construirProps } from './props3d';
+import { construirArquitectura, detectarArquitectura } from './arquitectura';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
 import { construirMuros, esCeldaMuro } from './escenaNodo';
 import {
@@ -61,6 +62,7 @@ interface Nodo3D {
   fogables: MallaFogable[];
   propsSolidos: THREE.Mesh | null;
   propsBrillos: THREE.Mesh | null;
+  luces: THREE.Vector3[];
   valido: boolean;
 }
 
@@ -109,6 +111,7 @@ export class Renderer3D implements RenderBackend {
   private ambiental!: THREE.AmbientLight;
   private direccional!: THREE.DirectionalLight;
   private linterna!: THREE.PointLight;
+  private lucesAntorcha: THREE.PointLight[] = [];
   private materialMurosBase: THREE.MeshStandardMaterial | null = null;
 
   private ultimaNieblaMs = 0;
@@ -149,6 +152,11 @@ export class Renderer3D implements RenderBackend {
     // la penumbra de la niebla.
     this.linterna = new THREE.PointLight(0xffc27a, 45, 15, 1.5);
     this.escena.add(this.linterna);
+    for (let i = 0; i < 4; i++) {
+      const luz = new THREE.PointLight(0xffa050, 0, 9, 1.6);
+      this.escena.add(luz);
+      this.lucesAntorcha.push(luz);
+    }
     this.direccional.position.set(-6, 14, 8);
     this.escena.add(this.ambiental, this.direccional);
 
@@ -339,6 +347,7 @@ export class Renderer3D implements RenderBackend {
       fogables: [],
       propsSolidos: null,
       propsBrillos: null,
+      luces: [],
       valido: true,
     };
 
@@ -455,6 +464,37 @@ export class Renderer3D implements RenderBackend {
           nodo.muros = construir(malla.lados, this.materialDeMuros());
           nodo.tapas = construir(malla.tapas, this.materialDeTapas());
         }
+
+        // Arquitectura: pilares en esquinas, arcos en pasillos y antorchas.
+        const arq = detectarArquitectura(
+          entry.nodo.celdas,
+          entry.nodo.filas,
+          entry.nodo.columnas,
+          esPiso,
+          nodo.semilla,
+        );
+        const mallaArq = construirArquitectura(arq, entry.nodo.filas, entry.nodo.columnas);
+        if (mallaArq.solidos) {
+          const solidos = new THREE.Mesh(mallaArq.solidos, this.materialDeTapas());
+          solidos.castShadow = true;
+          solidos.receiveShadow = true;
+          grupo.add(solidos);
+          nodo.fogables.push({
+            mesh: solidos,
+            celdas: mallaArq.celdasSolidos,
+            base: new Float32Array(solidos.geometry.getAttribute('color').array as Float32Array),
+          });
+        }
+        if (mallaArq.brillos) {
+          const brillos = new THREE.Mesh(mallaArq.brillos, this.materialBrillos());
+          grupo.add(brillos);
+          nodo.fogables.push({
+            mesh: brillos,
+            celdas: mallaArq.celdasBrillos,
+            base: new Float32Array(brillos.geometry.getAttribute('color').array as Float32Array),
+          });
+        }
+        nodo.luces = mallaArq.luces;
       }
 
       // Props del escenario: cofres, salida, portales, puertas, árboles y rocas.
@@ -619,6 +659,33 @@ export class Renderer3D implements RenderBackend {
       this.direccional.target.position.set(centro.x, this.alturaCamara, centro.z);
       this.direccional.target.updateMatrixWorld();
     }
+    this.actualizarAntorchas(centro);
+  }
+
+  /** Asigna las 4 luces a las antorchas más cercanas del nodo activo. */
+  private actualizarAntorchas(centro: { x: number; z: number }): void {
+    const nodo = this.nodoActivo;
+    if (!nodo || nodo.luces.length === 0) {
+      for (const luz of this.lucesAntorcha) luz.intensity = 0;
+      return;
+    }
+    const t = nodo.transform;
+    const cercanas = nodo.luces
+      .map((v) => ({
+        v,
+        d: (v.x + t.dc - centro.x) ** 2 + (v.z + t.df - centro.z) ** 2,
+      }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, this.lucesAntorcha.length);
+    this.lucesAntorcha.forEach((luz, i) => {
+      const c = cercanas[i];
+      if (!c) {
+        luz.intensity = 0;
+        return;
+      }
+      luz.position.set(c.v.x + t.dc, c.v.y, c.v.z + t.df);
+      luz.intensity = 22;
+    });
   }
 
   /** Sombras reales en escritorio; en móvil se quedan en blob por presupuesto. */

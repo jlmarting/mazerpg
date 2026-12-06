@@ -52,6 +52,7 @@ export function crearTexturaNodo(
   texel: number,
   ambiente: Ambiente,
   spriteManager?: Renderer['spriteManager'],
+  conDetalles = true,
 ): HTMLCanvasElement {
   const { ancho, alto } = dimsTexturaNodo(nodo.filas, nodo.columnas, texel);
   const canvas = document.createElement('canvas');
@@ -63,12 +64,14 @@ export function crearTexturaNodo(
   // relleno blanco de emergencia. Se comparte el SpriteManager real.
   if (spriteManager) auxiliar.spriteManager = spriteManager;
   auxiliar.setAmbiente(ambiente);
-  auxiliar.pintarNodoPara3D(nodo, {
+  const configTextura = {
     ...config,
     TAMANO_CELDA: texel,
     ALTO_UI_TOP: 0,
     CELDAS_VISIBLES_X: nodo.columnas,
     CELDAS_VISIBLES_Y: nodo.filas,
-  });
+  };
+  if (conDetalles) auxiliar.pintarNodoPara3D(nodo, configTextura);
+  else auxiliar.pintarSoloCache(nodo, configTextura);
   return canvas;
 }

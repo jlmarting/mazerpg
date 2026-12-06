@@ -15,10 +15,13 @@ import type { Ambiente } from '../world/ambiente';
 import { ambienteDeNodo } from '../world/ambiente';
 import type { CameraOffset, GameConfig, IEntidadRPG } from '../types';
 import type { Celda } from '../world/Celda';
-import { celdaAPosicion, centroDeVista, posicionCamara } from './camara3d';
+import { PITCH, acotarPitch, celdaAPosicion, centroDeVista, posicionCamara } from './camara3d';
 import { crearTexturaNodo, texelAjustado, texelPorCelda } from './suelo3d';
+import { construirSuelo } from './sueloMalla';
+import { propsDeNodo } from './props';
+import { construirProps } from './props3d';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
-import { construirMuros, type MallaMuros } from './escenaNodo';
+import { construirMuros, esCeldaMuro, type MallaMuros } from './escenaNodo';
 import {
   NIEBLA_DEFECTO,
   guardarAjustesNiebla,
@@ -31,6 +34,12 @@ import {
 const FOV = 45;
 const INTERVALO_NIEBLA_MS = 300;
 const ALTURA_MURO = 0.85;
+
+interface MallaFogable {
+  mesh: THREE.Mesh;
+  celdas: Int32Array;
+  base: Float32Array;
+}
 
 interface Nodo3D {
   grupo: THREE.Group;
@@ -48,6 +57,9 @@ interface Nodo3D {
   texturaNiebla: THREE.CanvasTexture | null;
   malla: MallaMuros | null;
   coloresBase: Float32Array | null;
+  fogables: MallaFogable[];
+  propsSolidos: THREE.Mesh | null;
+  propsBrillos: THREE.Mesh | null;
   valido: boolean;
 }
 
@@ -94,9 +106,20 @@ export class Renderer3D implements RenderBackend {
   private efectosVistos = new Set<object>();
 
   private texturaPiedra: THREE.CanvasTexture | null = null;
+  private ambiental!: THREE.AmbientLight;
+  private direccional!: THREE.DirectionalLight;
+  private linterna!: THREE.PointLight;
   private materialMurosBase: THREE.MeshLambertMaterial | null = null;
 
   private ultimaNieblaMs = 0;
+
+  // Órbita: yaw libre, pitch acotado y zoom propio.
+  private yaw = 0;
+  private pitch = PITCH;
+  private zoomCamara = 1;
+  private arrastrando = false;
+  private ultimoPuntero = { x: 0, y: 0 };
+  private distanciaToques = 0;
 
   constructor(canvas: HTMLCanvasElement, hudCanvas: HTMLCanvasElement, hud?: Renderer) {
     this.canvas = canvas;
@@ -118,12 +141,18 @@ export class Renderer3D implements RenderBackend {
 
     this.camara = new THREE.PerspectiveCamera(FOV, 1, 0.1, 400);
 
-    const ambiental = new THREE.AmbientLight(0xffffff, 1.5);
-    const direccional = new THREE.DirectionalLight(0xfff0d0, 1.3);
-    direccional.position.set(-0.4, 1, 0.6);
-    this.escena.add(ambiental, direccional);
+    this.ambiental = new THREE.AmbientLight(0xffffff, 1.05);
+    this.direccional = new THREE.DirectionalLight(0xfff0d0, 0.6);
+    // Linterna del jugador: da calidez y profundidad cerca, y se integra con
+    // la penumbra de la niebla.
+    this.linterna = new THREE.PointLight(0xffb066, 9, 11, 1.8);
+    this.escena.add(this.linterna);
+    this.direccional.position.set(-6, 14, 8);
+    this.escena.add(this.ambiental, this.direccional);
 
     this.ajustesNiebla = leerAjustesNiebla(typeof localStorage !== 'undefined' ? localStorage : null);
+    this.configurarSombras();
+    this.conectarCamara();
     this.hud = hud ?? new Renderer(hudCanvas);
     this.spriteManager = this.hud.spriteManager;
     this.avatarCompositor = this.hud.avatarCompositor;
@@ -312,44 +341,100 @@ export class Renderer3D implements RenderBackend {
       texturaNiebla: null,
       malla: null,
       coloresBase: null,
+      fogables: [],
+      propsSolidos: null,
+      propsBrillos: null,
       valido: true,
     };
 
     // Suelo: textura desde el cache 2D.
     const texelBase = texelPorCelda(ambiente);
     const texel = texelAjustado(entry.nodo.filas, entry.nodo.columnas, texelBase);
-    const lienzo = crearTexturaNodo(entry.nodo, config, texel, ambiente, this.spriteManager);
+    // En lod el suelo es un plano con la miniatura; en hot/activo, geometría
+    // por celda (recibe luz y sombra y se ve bien desde cualquier ángulo).
+    const esLod = nivel === 'lod';
+    const lienzo = crearTexturaNodo(entry.nodo, config, texel, ambiente, this.spriteManager, esLod);
     const textura = new THREE.CanvasTexture(lienzo);
     textura.magFilter = THREE.NearestFilter;
     textura.minFilter = THREE.NearestFilter;
     textura.generateMipmaps = false;
     textura.colorSpace = THREE.SRGBColorSpace;
-    const suelo = new THREE.Mesh(
-      new THREE.PlaneGeometry(entry.nodo.columnas, entry.nodo.filas),
-      new THREE.MeshBasicMaterial({ map: textura }),
-    );
-    suelo.rotation.x = -Math.PI / 2;
-    suelo.position.set(entry.nodo.columnas / 2, 0, entry.nodo.filas / 2);
+
+    let suelo: THREE.Mesh;
+    if (esLod) {
+      suelo = new THREE.Mesh(
+        new THREE.PlaneGeometry(entry.nodo.columnas, entry.nodo.filas),
+        new THREE.MeshBasicMaterial({ map: textura }),
+      );
+      suelo.rotation.x = -Math.PI / 2;
+      suelo.position.set(entry.nodo.columnas / 2, 0, entry.nodo.filas / 2);
+    } else {
+      const mallaSuelo = construirSuelo(entry.nodo.filas, entry.nodo.columnas, (f, c) => {
+        const celda = entry.nodo.celdas[f]?.[c];
+        return !!celda && !esCeldaMuro(celda);
+      });
+      const geometriaSuelo = new THREE.BufferGeometry();
+      geometriaSuelo.setAttribute('position', new THREE.BufferAttribute(mallaSuelo.posiciones, 3));
+      geometriaSuelo.setAttribute('normal', new THREE.BufferAttribute(mallaSuelo.normales, 3));
+      geometriaSuelo.setAttribute('uv', new THREE.BufferAttribute(mallaSuelo.uvs, 2));
+      geometriaSuelo.setIndex(new THREE.BufferAttribute(mallaSuelo.indices, 1));
+      geometriaSuelo.computeBoundingSphere();
+      suelo = new THREE.Mesh(geometriaSuelo, new THREE.MeshLambertMaterial({ map: textura }));
+      suelo.receiveShadow = true;
+    }
     grupo.add(suelo);
     nodo.suelo = suelo;
     nodo.texturaSuelo = textura;
 
-    // Muros solo en nodos calientes/activos (los lod son miniatura de suelo).
+    // Muros de piedra solo en mazmorra/casa; en campo/exterior los bloques
+    // son árboles o rocas (props), no cajas de piedra.
     if (nivel !== 'lod') {
-      const malla = construirMuros(entry.nodo.celdas, entry.nodo.filas, entry.nodo.columnas, ALTURA_MURO);
-      if (malla.cajas > 0) {
-        const geometria = new THREE.BufferGeometry();
-        geometria.setAttribute('position', new THREE.BufferAttribute(malla.posiciones, 3));
-        geometria.setAttribute('normal', new THREE.BufferAttribute(malla.normales, 3));
-        geometria.setAttribute('uv', new THREE.BufferAttribute(malla.uvs, 2));
-        geometria.setAttribute('color', new THREE.BufferAttribute(malla.colores, 3));
-        geometria.setIndex(new THREE.BufferAttribute(malla.indices, 1));
-        geometria.computeBoundingSphere();
-        const muros = new THREE.Mesh(geometria, this.materialDeMuros());
-        grupo.add(muros);
-        nodo.muros = muros;
-        nodo.malla = malla;
-        nodo.coloresBase = Float32Array.from(malla.colores);
+      const temaConMuros = ambiente === 'dungeon' || ambiente === 'casa';
+
+      if (temaConMuros) {
+        const malla = construirMuros(entry.nodo.celdas, entry.nodo.filas, entry.nodo.columnas, ALTURA_MURO);
+        if (malla.cajas > 0) {
+          const geometria = new THREE.BufferGeometry();
+          geometria.setAttribute('position', new THREE.BufferAttribute(malla.posiciones, 3));
+          geometria.setAttribute('normal', new THREE.BufferAttribute(malla.normales, 3));
+          geometria.setAttribute('uv', new THREE.BufferAttribute(malla.uvs, 2));
+          geometria.setAttribute('color', new THREE.BufferAttribute(malla.colores, 3));
+          geometria.setIndex(new THREE.BufferAttribute(malla.indices, 1));
+          geometria.computeBoundingSphere();
+          const muros = new THREE.Mesh(geometria, this.materialDeMuros());
+          muros.castShadow = true;
+          muros.receiveShadow = true;
+          grupo.add(muros);
+          nodo.muros = muros;
+          nodo.malla = malla;
+          nodo.coloresBase = Float32Array.from(malla.colores);
+          nodo.fogables.push({ mesh: muros, celdas: malla.celdas, base: nodo.coloresBase });
+        }
+      }
+
+      // Props del escenario: cofres, salida, portales, puertas, árboles y rocas.
+      const props = propsDeNodo(entry.nodo.celdas, entry.nodo.filas, entry.nodo.columnas, ambiente);
+      if (props.length > 0) {
+        const mallaProps = construirProps(props, entry.nodo.columnas);
+        if (mallaProps.solidos) {
+          const solidos = new THREE.Mesh(mallaProps.solidos, this.materialProps());
+          solidos.castShadow = true;
+          solidos.receiveShadow = true;
+          grupo.add(solidos);
+          nodo.propsSolidos = solidos;
+          const colores = solidos.geometry.getAttribute('color').array as Float32Array;
+          nodo.fogables.push({ mesh: solidos, celdas: mallaProps.celdasSolidos, base: Float32Array.from(colores) });
+        }
+        if (mallaProps.brillos) {
+          const brillos = new THREE.Mesh(mallaProps.brillos, this.materialBrillos());
+          grupo.add(brillos);
+          nodo.propsBrillos = brillos;
+          nodo.fogables.push({
+            mesh: brillos,
+            celdas: mallaProps.celdasBrillos,
+            base: new Float32Array(brillos.geometry.getAttribute('color').array as Float32Array),
+          });
+        }
       }
 
       // Niebla por celda: 1 px por celda, se sube solo cuando cambia.
@@ -382,6 +467,23 @@ export class Renderer3D implements RenderBackend {
     }
 
     this.nodos.set(id, nodo);
+  }
+
+  private materialPropsBase: THREE.MeshLambertMaterial | null = null;
+  private materialBrillosBase: THREE.MeshBasicMaterial | null = null;
+
+  private materialProps(): THREE.MeshLambertMaterial {
+    if (!this.materialPropsBase) {
+      this.materialPropsBase = new THREE.MeshLambertMaterial({ vertexColors: true });
+    }
+    return this.materialPropsBase;
+  }
+
+  private materialBrillos(): THREE.MeshBasicMaterial {
+    if (!this.materialBrillosBase) {
+      this.materialBrillosBase = new THREE.MeshBasicMaterial({ vertexColors: true });
+    }
+    return this.materialBrillosBase;
   }
 
   private materialDeMuros(): THREE.MeshLambertMaterial {
@@ -434,6 +536,8 @@ export class Renderer3D implements RenderBackend {
     (nodo.suelo?.material as THREE.Material | undefined)?.dispose();
     nodo.texturaSuelo?.dispose();
     nodo.muros?.geometry.dispose();
+    nodo.propsSolidos?.geometry.dispose();
+    nodo.propsBrillos?.geometry.dispose();
     nodo.niebla?.geometry.dispose();
     (nodo.niebla?.material as THREE.Material | undefined)?.dispose();
     nodo.texturaNiebla?.dispose();
@@ -449,9 +553,139 @@ export class Renderer3D implements RenderBackend {
       config.ALTO_UI_BOTTOM,
       config.TAMANO_CELDA,
     );
-    const posicion = posicionCamara(centro, config.zoom);
+    const posicion = posicionCamara(centro, config.zoom * this.zoomCamara, this.yaw, this.pitch);
     this.camara.position.set(posicion.x, posicion.y, posicion.z);
     this.camara.lookAt(centro.x, 0, centro.z);
+    this.linterna.position.set(centro.x, 1.6, centro.z);
+    if (this.direccional.castShadow) {
+      this.direccional.position.set(centro.x - 10, 20, centro.z + 12);
+      this.direccional.target.position.set(centro.x, 0, centro.z);
+      this.direccional.target.updateMatrixWorld();
+    }
+  }
+
+  /** Sombras reales en escritorio; en móvil se quedan en blob por presupuesto. */
+  private configurarSombras(): void {
+    const esMovil = typeof window !== 'undefined'
+      && ((window.matchMedia?.('(pointer: coarse)').matches ?? false) || window.innerWidth < 720);
+    this.webgl.shadowMap.enabled = !esMovil;
+    this.webgl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.direccional.castShadow = !esMovil;
+    this.direccional.shadow.mapSize.set(1024, 1024);
+    const camaraSombra = this.direccional.shadow.camera;
+    camaraSombra.left = -26;
+    camaraSombra.right = 26;
+    camaraSombra.top = 26;
+    camaraSombra.bottom = -26;
+    camaraSombra.near = 1;
+    camaraSombra.far = 90;
+    camaraSombra.updateProjectionMatrix();
+    this.direccional.shadow.bias = -0.0015;
+    this.escena.add(this.direccional.target);
+  }
+
+  /** Órbita con botón derecho/central, rueda, dos dedos y Q/E/R. */
+  private conectarCamara(): void {
+    const canvas = this.canvas;
+    canvas.addEventListener('contextmenu', (evento) => evento.preventDefault());
+
+    canvas.addEventListener('pointerdown', (evento) => {
+      if (evento.button !== 2 && evento.button !== 1) return;
+      this.arrastrando = true;
+      this.ultimoPuntero = { x: evento.clientX, y: evento.clientY };
+      canvas.setPointerCapture?.(evento.pointerId);
+      evento.preventDefault();
+    });
+
+    canvas.addEventListener('pointermove', (evento) => {
+      if (!this.arrastrando) return;
+      const dx = evento.clientX - this.ultimoPuntero.x;
+      const dy = evento.clientY - this.ultimoPuntero.y;
+      this.ultimoPuntero = { x: evento.clientX, y: evento.clientY };
+      this.yaw -= dx * 0.006;
+      this.pitch = acotarPitch(this.pitch + dy * 0.004);
+    });
+
+    window.addEventListener('pointerup', () => { this.arrastrando = false; });
+
+    canvas.addEventListener('wheel', (evento) => {
+      evento.preventDefault();
+      this.zoomCamara = Math.min(2.2, Math.max(0.55, this.zoomCamara * (1 - evento.deltaY * 0.0012)));
+    }, { passive: false });
+
+    const centroDeDos = (a: Touch, b: Touch) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
+    const distanciaDeDos = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+
+    canvas.addEventListener('touchstart', (evento) => {
+      if (evento.touches.length !== 2) return;
+      const [a, b] = [evento.touches[0], evento.touches[1]];
+      this.ultimoPuntero = centroDeDos(a, b);
+      this.distanciaToques = distanciaDeDos(a, b);
+      evento.preventDefault();
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', (evento) => {
+      if (evento.touches.length !== 2) return;
+      const [a, b] = [evento.touches[0], evento.touches[1]];
+      const centro = centroDeDos(a, b);
+      const distancia = distanciaDeDos(a, b);
+      this.yaw -= (centro.x - this.ultimoPuntero.x) * 0.006;
+      this.pitch = acotarPitch(this.pitch + (centro.y - this.ultimoPuntero.y) * 0.004);
+      if (this.distanciaToques > 0 && distancia > 0) {
+        this.zoomCamara = Math.min(2.2, Math.max(0.55, this.zoomCamara * (this.distanciaToques / distancia)));
+      }
+      this.ultimoPuntero = centro;
+      this.distanciaToques = distancia;
+      evento.preventDefault();
+    }, { passive: false });
+
+    window.addEventListener('keydown', (evento) => {
+      if (evento.ctrlKey || evento.metaKey || evento.altKey) return;
+      const activo = document.activeElement as HTMLElement | null;
+      if (activo && (activo.tagName === 'INPUT' || activo.tagName === 'TEXTAREA')) return;
+      const tecla = evento.key.toLowerCase();
+      if (tecla === 'q') this.yaw += Math.PI / 12;
+      else if (tecla === 'e') this.yaw -= Math.PI / 12;
+      else if (tecla === 'r') {
+        this.yaw = 0;
+        this.pitch = PITCH;
+        this.zoomCamara = 1;
+      }
+    });
+  }
+
+  /** Dirección de movimiento a partir de un toque, corregida por el giro de cámara. */
+  direccionTap(dx: number, dy: number): { df: number; dc: number } {
+    const cos = Math.cos(this.yaw);
+    const sin = Math.sin(this.yaw);
+    const dc = dx * cos + dy * sin;
+    const df = -dx * sin + dy * cos;
+    if (Math.abs(dc) > Math.abs(df)) return { df: 0, dc: dc > 0 ? 1 : -1 };
+    return { df: df > 0 ? 1 : -1, dc: 0 };
+  }
+
+  /** Brújula: dónde queda el norte con la cámara girada. */
+  private dibujarBrujula(config: GameConfig): void {
+    const ctx = this.hud.getCtx();
+    const cx = this.canvas.width / 2;
+    const cy = config.ALTO_UI_TOP + 24;
+    const radio = 14;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radio, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.30)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    const nx = cx + Math.sin(this.yaw) * (radio - 6);
+    const ny = cy - Math.cos(this.yaw) * (radio - 6);
+    ctx.fillStyle = '#ff6b6b';
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', nx, ny);
+    ctx.restore();
   }
 
   private actualizarNiebla(config: GameConfig): void {
@@ -484,20 +718,17 @@ export class Renderer3D implements RenderBackend {
       ctx.putImageData(imagen, 0, 0);
       nodo.texturaNiebla.needsUpdate = true;
 
-      // Los muros de las celdas ocultas se oscurecen (color por vértice).
-      const malla = nodo.malla;
-      const coloresBase = nodo.coloresBase;
-      if (nodo.muros && malla && coloresBase) {
-        const atributo = nodo.muros.geometry.getAttribute('color') as THREE.BufferAttribute;
+      // Muros y props de celdas ocultas se oscurecen (color por vértice).
+      for (const fogable of nodo.fogables) {
+        const atributo = fogable.mesh.geometry.getAttribute('color') as THREE.BufferAttribute;
         const colores = atributo.array as Float32Array;
-        const celdasDeVertice: Int32Array = malla.celdas;
-        for (let v = 0; v < celdasDeVertice.length; v++) {
-          const idx: number = celdasDeVertice[v];
+        for (let v = 0; v < fogable.celdas.length; v++) {
+          const idx: number = fogable.celdas[v];
           const f = Math.floor(idx / nodo.columnas);
           const c = idx % nodo.columnas;
           const celda = nodo.celdas[f]?.[c];
           const opacidad = celda ? opacidadNiebla3D(celda, ahora, fadeMs, nodo.ambiente, this.ajustesNiebla) : 0;
-          const factor = coloresBase[v * 3] * (1 - opacidad);
+          const factor = fogable.base[v * 3] * (1 - opacidad);
           colores[v * 3] = factor;
           colores[v * 3 + 1] = factor;
           colores[v * 3 + 2] = factor;
@@ -795,6 +1026,7 @@ export class Renderer3D implements RenderBackend {
       }
     }
 
+    this.dibujarBrujula(config);
     this.hud.dibujarUI(game);
     this.webgl.render(this.escena, this.camara);
     this.hudCanvas.style.display = this.canvas.style.display === 'none' ? 'none' : 'block';

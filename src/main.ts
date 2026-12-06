@@ -349,12 +349,15 @@ class Game implements IGame {
     });
 
     canvas.addEventListener('touchstart', (e) => {
+        // Dos dedos = girar/zoom de cámara, no mover al personaje.
+        if (e.touches.length > 1) return;
         e.preventDefault();
         const toque = e.touches[0];
         this.manejarTap(toque.clientX, toque.clientY);
     }, { passive: false });
 
     canvas.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
         this.manejarTap(e.clientX, e.clientY);
     });
 
@@ -3274,7 +3277,13 @@ class Game implements IGame {
     let deltaFila = 0;
     let deltaColumna = 0;
 
-    if (Math.abs(dx) > Math.abs(dy)) {
+    // Con la cámara 3D girada, "derecha en pantalla" no es "este": el renderer
+    // traduce el gesto a la dirección de rejilla correcta.
+    const direccion = this.renderer.direccionTap?.(dx, dy);
+    if (direccion) {
+      deltaFila = direccion.df;
+      deltaColumna = direccion.dc;
+    } else if (Math.abs(dx) > Math.abs(dy)) {
         deltaColumna = dx > 0 ? 1 : -1;
     } else {
         deltaFila = dy > 0 ? 1 : -1;

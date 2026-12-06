@@ -185,7 +185,11 @@ async function main() {
       }
       const calls = r.webgl ? r.webgl.info.render.calls : -1;
       const entidades = r.entidades ? r.entidades.size : -1;
-      const detalle = r.nodos ? [...r.nodos].map(([id, n]) => ({ id, ambiente: n.ambiente, nivel: n.nivel, filas: n.filas, columnas: n.columnas, niebla: !!n.niebla, muros: !!n.muros, pos: n.grupo.position.toArray() })) : [];
+      const detalle = r.nodos ? [...r.nodos].map(([id, n]) => {
+        const ps = n.propsSolidos;
+        const colores = ps ? Array.from(ps.geometry.getAttribute('color').array.slice(0, 6)) : null;
+        return { id, ambiente: n.ambiente, nivel: n.nivel, filas: n.filas, columnas: n.columnas, niebla: !!n.niebla, muros: !!n.muros, props: ps ? ps.geometry.getAttribute('position').count : 0, colores, pos: n.grupo.position.toArray() };
+      }) : [];
       return { nodos, muros, suelos, tris, calls, entidades, detalle };
     })()`);
     if (process.argv.includes('--dump')) console.log('  DUMP ' + JSON.stringify(escena.detalle));
@@ -196,27 +200,36 @@ async function main() {
     if (escena.entidades >= 1) pase(`entidades en escena (${escena.entidades})`); else pana('entidades en escena', JSON.stringify(escena));
 
     const antes = await evaluar(cdp, sessionId, `({ f: window.game.protagonista.fila, c: window.game.protagonista.columna })`);
-    await evaluar(cdp, sessionId, `(() => {
-      const g = window.game; const p = g.protagonista; const m = g.mapaLaberinto;
-      const c0 = m[p.fila]?.[p.columna];
-      const opciones = [[-1,0,'superior','inferior'],[1,0,'inferior','superior'],[0,-1,'izquierdo','derecho'],[0,1,'derecho','izquierdo']];
-      for (const [df, dc, muro, opuesto] of opciones) {
-        const nf = p.fila + df, nc = p.columna + dc;
-        const destino = m[nf]?.[nc];
-        if (!c0 || !destino || !destino.esTransitable || c0.muros[muro]) continue;
-        return p.intentarMover(df, dc, g);
-      }
-      return false;
-    })()`);
-    await SLEEP(600);
-    const despues = await evaluar(cdp, sessionId, `({ f: window.game.protagonista.fila, c: window.game.protagonista.columna, vf: window.game.protagonista.visualFila, vc: window.game.protagonista.visualColumna })`);
-    const movido = antes.f !== despues.f || antes.c !== despues.c;
+    let movido = false;
+    let despues = antes;
+    for (let intento = 0; intento < 4 && !movido; intento++) {
+      await evaluar(cdp, sessionId, `(() => {
+        const g = window.game; const p = g.protagonista; const m = g.mapaLaberinto;
+        const c0 = m[p.fila]?.[p.columna];
+        const opciones = [[-1,0,'superior'],[1,0,'inferior'],[0,-1,'izquierdo'],[0,1,'derecho']];
+        for (const [df, dc, muro] of opciones) {
+          const nf = p.fila + df, nc = p.columna + dc;
+          const destino = m[nf]?.[nc];
+          if (!c0 || !destino || !destino.esTransitable || c0.muros[muro]) continue;
+          if (p.intentarMover(df, dc, g)) return true;
+        }
+        return false;
+      })()`);
+      await SLEEP(500);
+      despues = await evaluar(cdp, sessionId, `({ f: window.game.protagonista.fila, c: window.game.protagonista.columna })`);
+      movido = antes.f !== despues.f || antes.c !== despues.c;
+    }
     if (movido) pase('el jugador se mueve con el modo 3D activo');
     else pana('el jugador se mueve con el modo 3D activo', JSON.stringify({ antes, despues }));
 
     if (process.argv.includes('--shot')) {
       await cdp.comando('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }, sessionId);
       await SLEEP(900);
+      const yawArg = process.argv.find((a) => a.startsWith('--yaw='));
+      if (yawArg) {
+        await evaluar(cdp, sessionId, `window.game.renderer.yaw = ${Number(yawArg.split('=')[1]) || 0}`);
+        await SLEEP(600);
+      }
       const shot = await cdp.comando('Page.captureScreenshot', { format: 'png' }, sessionId);
       const destino = join(process.cwd(), 'test-results', '3d-cenital.png');
       writeFileSync(destino, Buffer.from(shot.data, 'base64'));
@@ -233,7 +246,7 @@ async function main() {
     if (!KEEP) {
       try { chrome.kill('SIGKILL'); } catch {}
       try { process.kill(-preview.pid, 'SIGKILL'); } catch {}
-      rmSync(perfil, { recursive: true, force: true });
+      try { rmSync(perfil, { recursive: true, force: true }); } catch { /* chrome aún cerrando */ }
     }
   }
 

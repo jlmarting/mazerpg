@@ -106,6 +106,9 @@ export interface RenderBackend {
   /** Redimensiona/reajusta la superficie de dibujo (opcional). */
   redimensionar?(): void;
 
+  /** Traduce un toque en pantalla a una dirección de rejilla (solo 3D con cámara girada). */
+  direccionTap?(dx: number, dy: number): { df: number; dc: number } | null;
+
   /** Ajusta la niebla en vivo (solo el backend 3D la implementa). */
   ajustarNiebla?(ajustes: Partial<AjustesNiebla>): void;
 

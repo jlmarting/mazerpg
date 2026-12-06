@@ -53,11 +53,22 @@ export function centroDeVista(
 export function posicionCamara(
   centro: { x: number; z: number },
   zoom: number,
+  yaw = 0,
+  pitch: number = PITCH,
 ): { x: number; y: number; z: number } {
   const d = distanciaDeZoom(zoom);
   return {
-    x: centro.x,
-    y: d * Math.sin(PITCH),
-    z: centro.z + d * Math.cos(PITCH),
+    x: centro.x + d * Math.cos(pitch) * Math.sin(yaw),
+    y: d * Math.sin(pitch),
+    z: centro.z + d * Math.cos(pitch) * Math.cos(yaw),
   };
+}
+
+/** Límites de la órbita: ni a ras de suelo ni cenital puro. */
+export const PITCH_MIN = (32 * Math.PI) / 180;
+export const PITCH_MAX = (72 * Math.PI) / 180;
+
+export function acotarPitch(pitch: number): number {
+  if (!Number.isFinite(pitch)) return PITCH;
+  return Math.min(PITCH_MAX, Math.max(PITCH_MIN, pitch));
 }

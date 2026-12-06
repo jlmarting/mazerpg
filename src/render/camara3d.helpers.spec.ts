@@ -5,6 +5,9 @@ import {
   centroDeVista,
   distanciaDeZoom,
   posicionCamara,
+  acotarPitch,
+  PITCH_MIN,
+  PITCH_MAX,
 } from './camara3d';
 
 let ok = 0;
@@ -48,6 +51,14 @@ function main(): void {
 
   const cam2 = posicionCamara({ x: 0, z: 0 }, 2);
   assert(cercano(cam2.y, (DIST_BASE / 2) * Math.sin(PITCH)), 'zoom 2 acerca la cámara');
+
+  const este = posicionCamara({ x: 10, z: 10 }, 1, Math.PI / 2);
+  assert(cercano(este.x, 10 + DIST_BASE * Math.cos(PITCH)), 'yaw 90° pone la cámara al este');
+  assert(cercano(este.z, 10), 'yaw 90° deja la cámara a la altura del objetivo');
+
+  assert(acotarPitch(0) === PITCH_MIN, 'pitch por debajo del mínimo se acota');
+  assert(acotarPitch(Math.PI) === PITCH_MAX, 'pitch por encima del máximo se acota');
+  assert(acotarPitch(Number.NaN) === PITCH, 'pitch inválido → inclinación por defecto');
 
   console.log(`${ok}/${total} ok`);
 }

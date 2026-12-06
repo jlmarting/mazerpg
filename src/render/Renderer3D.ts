@@ -25,7 +25,7 @@ import { construirProps } from './props3d';
 import { construirArquitectura, detectarArquitectura } from './arquitectura';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
 import { construirMuros, esCeldaMuro } from './escenaNodo';
-import { estimarMemoriaTextura, planDeNodo, type PlanNodo3d } from './nivelNodo3d';
+import { estimarMemoriaTextura, estiloDeMuros, planDeNodo, type EstiloMuros, type PlanNodo3d } from './nivelNodo3d';
 import { debeRotular } from './rotulos3d';
 import {
   NIEBLA_DEFECTO,
@@ -62,6 +62,8 @@ interface Nodo3D {
   columnas: number;
   celdas: Celda[][];
   ambiente: Ambiente;
+  /** Material de los muros de este nodo (ladrillo en mazmorra, yeso en casa). */
+  estilo: EstiloMuros;
   semilla: number;
   suelo: THREE.Mesh | null;
   muros: THREE.Mesh | null;
@@ -72,6 +74,8 @@ interface Nodo3D {
   niebla: PlanNodo3d['niebla'];
   propsSolidos: THREE.Mesh | null;
   propsBrillos: THREE.Mesh | null;
+  /** Conteo de props por tipo (lo lee el smoke de la casa). */
+  propsPorTipo: Record<string, number>;
   luces: THREE.Vector3[];
   valido: boolean;
 }
@@ -123,6 +127,7 @@ export class Renderer3D implements RenderBackend {
   private linterna!: THREE.PointLight;
   private lucesAntorcha: THREE.PointLight[] = [];
   private materialMurosBase: THREE.MeshStandardMaterial | null = null;
+  private materialYesoBase: THREE.MeshStandardMaterial | null = null;
 
   private ultimaNieblaMs = 0;
   private nodoActivo: Nodo3D | null = null;
@@ -320,6 +325,7 @@ export class Renderer3D implements RenderBackend {
       this.ambiente,
     );
     const plan = planDeNodo(nivel, ambiente);
+    const estilo = estiloDeMuros(ambiente);
     if (plan.suelo === 'ninguno') return;
     const previo = this.nodos.get(id);
 
@@ -351,6 +357,7 @@ export class Renderer3D implements RenderBackend {
       columnas: entry.nodo.columnas,
       celdas: entry.nodo.celdas,
       ambiente,
+      estilo,
       semilla: semillaDeTexto(id),
       suelo: null,
       muros: null,
@@ -360,6 +367,7 @@ export class Renderer3D implements RenderBackend {
       niebla: plan.niebla,
       propsSolidos: null,
       propsBrillos: null,
+      propsPorTipo: {},
       luces: [],
       valido: true,
     };
@@ -451,12 +459,13 @@ export class Renderer3D implements RenderBackend {
             geometria.setIndex(new THREE.BufferAttribute(parte.indices, 1));
 
             // Color final = sombra de cara × tinte de zona × AO de base.
+            // El tinte de piedra es solo de mazmorra: el yeso de casa va limpio.
             const base = new Float32Array(parte.colores.length);
             for (let v = 0; v < parte.celdas.length; v++) {
               const idx = parte.celdas[v];
               const f = Math.floor(idx / entry.nodo.columnas);
               const c = idx % entry.nodo.columnas;
-              const tinte = tinteDeZona(f, c, semilla);
+              const tinte = estilo === 'ladrillo' ? tinteDeZona(f, c, semilla) : { r: 1, g: 1, b: 1 };
               const ao = aoDeBase(parte.posiciones[v * 3 + 1], ALTURA_MURO);
               base[v * 3] = parte.colores[v * 3] * tinte.r * ao;
               base[v * 3 + 1] = parte.colores[v * 3] * tinte.g * ao;
@@ -473,7 +482,7 @@ export class Renderer3D implements RenderBackend {
             return mesh;
           };
 
-          nodo.muros = construir(malla.lados, this.materialDeMuros());
+          nodo.muros = construir(malla.lados, this.materialDeMuros(estilo));
           nodo.tapas = construir(malla.tapas, this.materialDeTapas());
         }
 
@@ -517,6 +526,9 @@ export class Renderer3D implements RenderBackend {
     if (plan.props) {
       // Props del escenario: cofres, salida, portales, puertas, árboles y rocas.
       const props = propsDeNodo(entry.nodo.celdas, entry.nodo.filas, entry.nodo.columnas, ambiente);
+      for (const prop of props) {
+        nodo.propsPorTipo[prop.tipo] = (nodo.propsPorTipo[prop.tipo] ?? 0) + 1;
+      }
       if (props.length > 0) {
         const mallaProps = construirProps(props, entry.nodo.columnas);
         const alturaDe = (f: number, c: number): number => {
@@ -607,7 +619,18 @@ export class Renderer3D implements RenderBackend {
     return this.materialBrillosBase;
   }
 
-  private materialDeMuros(): THREE.MeshStandardMaterial {
+  private materialDeMuros(estilo: EstiloMuros = 'ladrillo'): THREE.MeshStandardMaterial {
+    if (estilo === 'yeso') {
+      if (!this.materialYesoBase) {
+        this.materialYesoBase = new THREE.MeshStandardMaterial({
+          color: 0xcbb894,
+          roughness: 0.95,
+          metalness: 0.01,
+          vertexColors: true,
+        });
+      }
+      return this.materialYesoBase;
+    }
     if (!this.materialMurosBase) {
       const albedo = new THREE.CanvasTexture(crearAlbedoLadrillo(32, 32, 7));
       const normal = new THREE.CanvasTexture(crearNormalLadrillo(32, 32));
@@ -896,13 +919,15 @@ export class Renderer3D implements RenderBackend {
   }
 
   /** Presupuesto vivo: lo que el smoke de F4 compara contra spec §8. */
-  estadisticas(): { nodos: number; texturasMB: number; triangulos: number; drawCalls: number; entidades: number } {
+  estadisticas(): { nodos: number; texturasMB: number; triangulos: number; drawCalls: number; entidades: number; estilosMuros: EstiloMuros[] } {
     let bytes = 0;
     let triangulos = 0;
+    const estilos = new Set<EstiloMuros>();
     const sumarTextura = (imagen: { width?: number; height?: number } | undefined): void => {
       if (imagen?.width && imagen?.height) bytes += estimarMemoriaTextura(imagen.width, imagen.height);
     };
     for (const nodo of this.nodos.values()) {
+      estilos.add(nodo.estilo);
       sumarTextura(nodo.texturaSuelo?.image as { width?: number; height?: number } | undefined);
       for (const hijo of nodo.grupo.children) {
         const malla = hijo as THREE.Mesh;
@@ -920,6 +945,7 @@ export class Renderer3D implements RenderBackend {
       triangulos: Math.round(triangulos),
       drawCalls: this.webgl.info.render.calls,
       entidades: this.entidades.size,
+      estilosMuros: [...estilos],
     };
   }
 

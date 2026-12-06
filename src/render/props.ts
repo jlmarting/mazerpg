@@ -9,7 +9,7 @@ import type { Celda } from '../world/Celda';
 import type { Ambiente } from '../world/ambiente';
 import { hashCelda } from '../world/autotile';
 
-export type TipoProp = 'cofre' | 'salida' | 'puerta' | 'portal' | 'arbol' | 'roca';
+export type TipoProp = 'cofre' | 'salida' | 'puerta' | 'portal' | 'arbol' | 'roca' | 'mueble' | 'fachada';
 
 export interface Prop {
   tipo: TipoProp;
@@ -17,6 +17,8 @@ export interface Prop {
   columna: number;
   /** Variación determinista (tamaño/forma). */
   variante: number;
+  /** Nombre del mueble o tipo de fachada (`cama`, `tejado`, `puerta`…). */
+  clase?: string;
   /** Cofre ya abierto. */
   abierto?: boolean;
 }
@@ -42,6 +44,12 @@ export function propsDeCelda(
   }
   if (celda.tipoEscenario === 'puerta') {
     props.push({ tipo: 'puerta', fila, columna, variante });
+  }
+  if (celda.mueble) {
+    props.push({ tipo: 'mueble', fila, columna, variante, clase: celda.mueble });
+  }
+  if (celda.fachada !== 'ninguna') {
+    props.push({ tipo: 'fachada', fila, columna, variante, clase: celda.fachada });
   }
 
   if (!celda.esTransitable && celda.tipoTerreno !== 'agua' && !celda.cofre && !celda.mueble && celda.fachada === 'ninguna') {

@@ -187,6 +187,14 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   if (nombre === 'forearm_r') return 'codR';
   if (nombre === 'hand_l') return 'munL';
   if (nombre === 'hand_r') return 'munR';
+
+  // Rótulas: la esfera va con el hueso PADRE para que tape la cuña del hijo.
+  if (nombre === 'rotula_cuello' || nombre.startsWith('rotula_cadera_')
+    || nombre.startsWith('rotula_hombro_')) return 'torso';
+  if (nombre.startsWith('rotula_rodilla_')) return nombre.endsWith('_l') ? 'cadL' : 'cadR';
+  if (nombre.startsWith('rotula_tobillo_')) return nombre.endsWith('_l') ? 'rodL' : 'rodR';
+  if (nombre.startsWith('rotula_codo_')) return nombre.endsWith('_l') ? 'homL' : 'homR';
+  if (nombre.startsWith('rotula_muneca_')) return nombre.endsWith('_l') ? 'codL' : 'codR';
   return null;
 }
 
@@ -228,12 +236,22 @@ function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'caderaMm'>):
   // Unidades de forja: la geometría ya viene ×1000 desde metros, así que aquí
   // no se vuelve a escalar (si se hace, las piezas se van a 19.000 unidades).
   const y = (n: number): number => n;
+  // Cada pieza se centra en SU articulación, no en la del padre: si el
+  // antebrazo se centrase en el hombro, la mano quedaría a 4,2 unidades.
   switch (grupo) {
     case 'cuello': case 'casco': return [0, y(Z.cuello), 0];
-    case 'cadL': case 'rodL': case 'tobL': return [-proto.caderaMm, y(Z.cadera), 0];
-    case 'cadR': case 'rodR': case 'tobR': return [proto.caderaMm, y(Z.cadera), 0];
-    case 'homL': case 'codL': case 'munL': case 'escL': return [-proto.hombroMm, y(Z.hombro), 0];
-    case 'homR': case 'codR': case 'munR': case 'armaR': return [proto.hombroMm, y(Z.hombro), 0];
+    case 'cadL': return [-proto.caderaMm, y(Z.cadera), 0];
+    case 'rodL': return [-proto.caderaMm, y(Z.rodilla), 0];
+    case 'tobL': return [-proto.caderaMm, y(Z.tobillo), 0];
+    case 'cadR': return [proto.caderaMm, y(Z.cadera), 0];
+    case 'rodR': return [proto.caderaMm, y(Z.rodilla), 0];
+    case 'tobR': return [proto.caderaMm, y(Z.tobillo), 0];
+    case 'homL': return [-proto.hombroMm, y(Z.hombro), 0];
+    case 'codL': return [-proto.hombroMm, y(Z.codo), 0];
+    case 'munL': case 'escL': return [-proto.hombroMm, y(Z.muneca), 0];
+    case 'homR': return [proto.hombroMm, y(Z.hombro), 0];
+    case 'codR': return [proto.hombroMm, y(Z.codo), 0];
+    case 'munR': case 'armaR': return [proto.hombroMm, y(Z.muneca), 0];
     default: return [0, 0, 0];
   }
 }
@@ -342,6 +360,40 @@ export function tintar(proto: Proto, colores: ZonasTinte): Proto {
   return { ...proto, grupos };
 }
 
+/** Una pose completa del esqueleto: ángulos en radianes y desplazamientos en unidades de forja. */
+interface Pose {
+  cadL: number; cadR: number; rodL: number; rodR: number; tobL: number; tobR: number;
+  homLx: number; homLz: number; homRx: number; homRz: number;
+  codL: number; codR: number;
+  torsoX: number; torsoY: number; torsoZ: number;
+  bob: number; sway: number; caida: number;
+}
+
+const POSE_QUIETA: Pose = {
+  cadL: 0, cadR: 0, rodL: 0, rodR: 0, tobL: 0, tobR: 0,
+  homLx: 0, homLz: 0.30, homRx: 0, homRz: -0.14,
+  codL: -0.40, codR: -0.24,
+  torsoX: 0, torsoY: 0, torsoZ: 0, bob: 0, sway: 0, caida: 0,
+};
+
+function mezclarPose(a: Pose, b: Pose, k: number): Pose {
+  const m = (x: number, y: number): number => x + (y - x) * k;
+  return {
+    cadL: m(a.cadL, b.cadL), cadR: m(a.cadR, b.cadR),
+    rodL: m(a.rodL, b.rodL), rodR: m(a.rodR, b.rodR),
+    tobL: m(a.tobL, b.tobL), tobR: m(a.tobR, b.tobR),
+    homLx: m(a.homLx, b.homLx), homLz: m(a.homLz, b.homLz),
+    homRx: m(a.homRx, b.homRx), homRz: m(a.homRz, b.homRz),
+    codL: m(a.codL, b.codL), codR: m(a.codR, b.codR),
+    torsoX: m(a.torsoX, b.torsoX), torsoY: m(a.torsoY, b.torsoY),
+    torsoZ: m(a.torsoZ, b.torsoZ),
+    bob: m(a.bob, b.bob), sway: m(a.sway, b.sway), caida: m(a.caida, b.caida),
+  };
+}
+
+const easeOutCubic = (x: number): number => 1 - Math.pow(1 - x, 3);
+const easeInQuad = (x: number): number => x * x;
+
 /** Un personaje articulado. Las geometrías son compartidas: el rig es barato. */
 export class Rig {
   readonly raiz = new THREE.Group();
@@ -354,6 +406,7 @@ export class Rig {
   private tCaida = 0;
   private ultima: { x: number; z: number } | null = null;
   private giroY = 0;
+  private pose: Pose = { ...POSE_QUIETA };
 
   private torso: THREE.Group;
   private cuello: THREE.Group;
@@ -412,10 +465,15 @@ export class Rig {
   }
 
   setEstado(estado: EstadoPersonaje): void {
-    if (estado === this.estado && estado !== 'attacking') return;
+    // El juego llama aquí en CADA fotograma: reiniciar el ataque sin comprobar
+    // el cambio dejaba la animación clavada en el primer fotograma.
+    if (estado === this.estado) return;
+    const veniaDeCaido = this.estado === 'fallen';
     this.estado = estado;
-    this.t = 0; this.atk = 0; this.tCaida = 0;
-    this.raiz.rotation.x = 0;
+    this.t = 0;
+    this.atk = 0;
+    this.tCaida = 0;
+    if (veniaDeCaido && estado !== 'fallen') this.raiz.rotation.x = 0;
   }
 
   /** Mira hacia donde se mueve; si está quieto, mantiene la última orientación. */
@@ -428,76 +486,151 @@ export class Rig {
     this.raiz.rotation.y = this.giroY;
   }
 
+  /** Avanza la animación. Las poses se mezclan: nunca hay un salto seco. */
   update(dt: number): void {
     this.t += dt;
     const S = this.estado;
-    if (S === 'walking') this.fase += dt * 9.0;
+    if (S === 'walking') this.fase += dt * 8.2;
+    // El juego marca el ataque 500 ms: la animación debe caber en esa ventana.
+    if (S === 'attacking') this.atk = Math.min(1, this.atk + dt / 0.55);
+    if (S === 'fallen') this.tCaida = Math.min(1, this.tCaida + dt / 0.55);
 
+    // La caída gira la raíz entera; el resto se mezcla como cualquier pose.
     if (S === 'fallen') {
-      this.tCaida = Math.min(1, this.tCaida + dt / 0.45);
-      const a = this.tCaida * this.tCaida;
+      const a = easeOutCubic(this.tCaida);
       this.raiz.rotation.x = -Math.PI * 0.5 * a;
-      this.torso.rotation.set(0, 0, 0);
-      this.torso.position.y = 0;
-      this.cadL.rotation.x = 0.14; this.cadR.rotation.x = -0.12;
-      this.rodL.rotation.x = -0.25; this.rodR.rotation.x = -0.10;
-      this.tobL.rotation.x = this.tobR.rotation.x = 0;
-      this.homL.rotation.set(0.15, 0, 0.95);
-      this.homR.rotation.set(0.15, 0, -0.95);
-      this.codL.rotation.x = -0.35; this.codR.rotation.x = -0.35;
-      return;
-    }
-    this.raiz.rotation.x = 0;
-
-    if (S === 'attacking') {
-      this.atk = Math.min(1, this.atk + dt / 1.05);
-      const a = this.atk, c = 0.16;
-      const sube = Math.min(1, a / 0.34);
-      const golpe = a >= 0.34 ? Math.min(1, (a - 0.34) / 0.16) : 0;
-      this.cadL.rotation.x = c * 0.75 * sube + c * 0.30 * golpe;
-      this.cadR.rotation.x = -c * 0.24 * sube;
-      this.rodL.rotation.x = -c * 0.30 * sube;
-      this.rodR.rotation.x = -c * 0.12 * sube;
-      this.tobL.rotation.x = c * 0.16 * sube; this.tobR.rotation.x = c * 0.08 * sube;
-      this.torso.rotation.x = -c * 0.35 * sube + c * 0.55 * golpe;
-      this.torso.rotation.y = 0.10 * (0.55 * sube - 1.15 * golpe);
-      this.homR.rotation.x = -2.05 * sube + 1.13 * golpe;
-      this.homR.rotation.z = -0.10 - 0.45 * golpe;
-      this.codR.rotation.x = -1.05 * sube + 0.30 * golpe;
-      this.homL.rotation.x = 0.15 * golpe; this.homL.rotation.z = 0.38;
-      this.codL.rotation.x = -0.55;
-      return;
-    }
-
-    let cadL = 0, cadR = 0, rodL = 0, rodR = 0, brazo = 0, bob = 0;
-    if (S === 'walking') {
-      const s = Math.sin(this.fase);
-      cadL = s * 0.55; cadR = -s * 0.55;
-      rodL = Math.max(0, -Math.sin(this.fase)) * 0.9;
-      rodR = Math.max(0, Math.sin(this.fase)) * 0.9;
-      brazo = -s * 0.45;
-      bob = Math.abs(Math.sin(this.fase)) * 0.2;
-      this.homL.rotation.x = -brazo; this.homL.rotation.z = 0.30; this.codL.rotation.x = -0.35;
-      this.homR.rotation.x = brazo; this.homR.rotation.z = -0.10; this.codR.rotation.x = -0.20;
-      this.torso.rotation.set(0.04, 0, 0);
-    } else if (S === 'defending') {
-      cadL = 0.12; cadR = -0.08; rodL = 0.22; rodR = 0.06;
-      this.homL.rotation.x = -1.30; this.homL.rotation.z = 0.66;
-      this.codL.rotation.x = -1.05;
-      this.homR.rotation.x = 0.12; this.homR.rotation.z = -0.18;
-      this.codR.rotation.x = -0.30;
-      this.torso.rotation.set(0.10, -0.12, 0);
     } else {
-      bob = Math.sin(this.t * 1.9) * 0.03;
-      this.homL.rotation.set(0, 0, 0.34); this.codL.rotation.x = -0.40;
-      this.homR.rotation.set(0, 0, -0.12); this.codR.rotation.x = -0.22;
-      this.torso.rotation.set(0, 0, 0);
+      this.raiz.rotation.x += (0 - this.raiz.rotation.x) * Math.min(1, dt / 0.12);
     }
 
-    this.cadL.rotation.x = cadL; this.cadR.rotation.x = cadR;
-    this.rodL.rotation.x = -rodL; this.rodR.rotation.x = -rodR;
-    this.tobL.rotation.x = rodL * 0.45; this.tobR.rotation.x = rodR * 0.45;
-    this.torso.position.y = bob;
+    const objetivo = this.poseObjetivo();
+    const k = Math.min(1, dt / 0.085);
+    this.pose = mezclarPose(this.pose, objetivo, k);
+    this.aplicarPose(this.pose);
+  }
+
+  /** Pose que pide el estado actual, ya con su tiempo interno. */
+  private poseObjetivo(): Pose {
+    switch (this.estado) {
+      case 'walking': return this.poseAndar();
+      case 'attacking': return this.poseAtacar();
+      case 'defending': return this.poseDefender();
+      case 'fallen': return this.poseCaido();
+      default: return this.poseQuieto();
+    }
+  }
+
+  /**
+   * Ciclo de andar: contacto, apoyo, empuje y vuelo. Cada pierna va media
+   * fase por detrás de la otra, la rodilla flexiona en el vuelo, el pie rueda
+   * de talón a puntera y el cuerpo sube dos veces por zancada.
+   */
+  private poseAndar(): Pose {
+    const f = this.fase;
+    const pierna = (theta: number): { cad: number; rod: number; tob: number } => {
+      const cad = 0.60 * Math.sin(theta);
+      // El vuelo es la mitad del ciclo en la que el pie va por el aire.
+      const vuelo = Math.max(0, Math.sin(theta + Math.PI * 0.5));
+      const rod = 0.10 + 1.00 * vuelo * vuelo;
+      // Talón al contacto, puntera al despegar.
+      const tob = -0.18 + 0.55 * Math.max(0, Math.sin(theta - 0.5));
+      return { cad, rod, tob };
+    };
+    const izq = pierna(f);
+    const der = pierna(f + Math.PI);
+    const dosFases = Math.cos(2 * f);
+    return {
+      cadL: izq.cad, cadR: der.cad,
+      rodL: izq.rod, rodR: der.rod,
+      tobL: izq.tob, tobR: der.tob,
+      // Brazos en contrafase con la pierna del mismo lado.
+      homLx: -0.52 * Math.sin(f), homLz: 0.26,
+      homRx: 0.52 * Math.sin(f), homRz: -0.20,
+      codL: -0.42 - 0.35 * Math.max(0, Math.sin(f)),
+      codR: -0.30 - 0.35 * Math.max(0, -Math.sin(f)),
+      // Cadera y hombros giran al revés; el cuerpo sube en el apoyo.
+      torsoX: 0.05, torsoY: -0.09 * Math.sin(f), torsoZ: 0.02 * dosFases,
+      bob: 0.24 - 0.24 * dosFases,          // 0 en el contacto, 0,48 en el apoyo
+      sway: 0.30 * Math.sin(f),
+      caida: 0,
+    };
+  }
+
+  /** Ataque: anticipación, golpe con sobrepaso y recuperación, con tiempos distintos. */
+  private poseAtacar(): Pose {
+    const a = this.atk;
+    // 0-0,28 se arma; 0,28-0,44 golpea; el resto recupera.
+    const arma = easeOutCubic(Math.min(1, a / 0.28));
+    const golpe = a > 0.28 ? easeInQuad(Math.min(1, (a - 0.28) / 0.16)) : 0;
+    const vuelve = a > 0.52 ? easeOutCubic(Math.min(1, (a - 0.52) / 0.40)) : 0;
+    const peso = 1 - 0.55 * vuelve;       // el cuerpo se relaja al recuperar
+    const retroceso = arma * (1 - golpe);
+    return {
+      cadL: 0.26 * arma - 0.30 * golpe, cadR: -0.18 * arma + 0.12 * golpe,
+      rodL: 0.22 * arma + 0.16 * golpe, rodR: 0.10 * arma,
+      tobL: 0.10 * arma, tobR: 0.04 * arma,
+      homRx: (-2.15 * retroceso + 1.05 * golpe) * peso,
+      homRz: (-0.12 - 0.42 * golpe) * peso,
+      codR: (-1.15 * retroceso + 0.35 * golpe) * peso,
+      homLx: (0.20 * arma + 0.25 * golpe) * peso, homLz: 0.34,
+      codL: -0.62,
+      torsoX: (-0.30 * retroceso + 0.50 * golpe) * peso,
+      torsoY: (0.42 * retroceso - 0.85 * golpe) * peso,
+      torsoZ: 0.10 * golpe,
+      bob: -0.10 * golpe, sway: -0.22 * golpe, caida: 0,
+    };
+  }
+
+  /** Guardia: peso atrás, escudo arriba y respiración lenta. */
+  private poseDefender(): Pose {
+    const respira = Math.sin(this.t * 1.6);
+    return {
+      cadL: 0.18, cadR: -0.12, rodL: 0.30, rodR: 0.10, tobL: 0.12, tobR: 0.04,
+      homLx: -1.35 - 0.05 * respira, homLz: 0.72,
+      homRx: 0.16, homRz: -0.22,
+      codL: -1.15, codR: -0.42,
+      torsoX: 0.12, torsoY: -0.16, torsoZ: 0.02 * respira,
+      bob: -0.18 + 0.03 * respira, sway: -0.10, caida: 0,
+    };
+  }
+
+  /** Quieto: respiración y un balanceo mínimo, para que no parezca una estatua. */
+  private poseQuieto(): Pose {
+    const respira = Math.sin(this.t * 1.9);
+    return {
+      cadL: 0.04, cadR: -0.03, rodL: 0.06, rodR: 0.04, tobL: 0, tobR: 0,
+      homLx: 0.04 * respira, homLz: 0.34,
+      homRx: -0.03 * respira, homRz: -0.14,
+      codL: -0.42, codR: -0.26,
+      torsoX: 0.02 * respira, torsoY: 0.02 * Math.sin(this.t * 0.7), torsoZ: 0,
+      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0,
+    };
+  }
+
+  /** Tendido: brazos abiertos y piernas sueltas. */
+  private poseCaido(): Pose {
+    return {
+      cadL: 0.16, cadR: -0.12, rodL: 0.30, rodR: 0.16, tobL: 0.10, tobR: 0.06,
+      homLx: 0.20, homLz: 1.00, homRx: 0.20, homRz: -1.00,
+      codL: -0.45, codR: -0.45,
+      torsoX: 0, torsoY: 0, torsoZ: 0, bob: 0, sway: 0, caida: 0,
+    };
+  }
+
+  private aplicarPose(p: Pose): void {
+    this.cadL.rotation.x = p.cadL;
+    this.cadR.rotation.x = p.cadR;
+    this.rodL.rotation.x = -p.rodL;
+    this.rodR.rotation.x = -p.rodR;
+    this.tobL.rotation.x = p.tobL;
+    this.tobR.rotation.x = p.tobR;
+    this.homL.rotation.set(p.homLx, 0, p.homLz);
+    this.homR.rotation.set(p.homRx, 0, p.homRz);
+    this.codL.rotation.x = p.codL;
+    this.codR.rotation.x = p.codR;
+    this.torso.rotation.set(p.torsoX, p.torsoY, p.torsoZ);
+    this.torso.position.y = p.bob;
+    this.torso.position.x = p.sway;
   }
 
   /** Enciende o apaga el equipo por piezas. */

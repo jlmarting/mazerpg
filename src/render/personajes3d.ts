@@ -384,6 +384,9 @@ interface Pose {
   munR?: number;
   /** Inclinación propia de la cabeza; si falta, se compensa el pecho. */
   cuelloX?: number;
+  /** Apertura lateral de cada pierna (abducción); 0 = recta hacia abajo. */
+  cadLz?: number;
+  cadRz?: number;
   /**
    * Ángulo del MUNDO que debe llevar la hoja (0 = hacia abajo, π = hacia arriba).
    * Si está, la muñeca se calcula para cumplirlo: la dirección de la hoja es
@@ -793,8 +796,8 @@ export class Rig {
   }
 
   private aplicarPose(p: Pose): void {
-    this.cadL.rotation.x = p.cadL;
-    this.cadR.rotation.x = p.cadR;
+    this.cadL.rotation.set(p.cadL, 0, p.cadLz ?? 0);
+    this.cadR.rotation.set(p.cadR, 0, p.cadRz ?? 0);
     // La rodilla dobla hacia atrás: en este modelo eso es rotación POSITIVA.
     // Con el signo al revés la pantorrilla se iba hacia delante (hiperextensión).
     this.rodL.rotation.x = p.rodL;

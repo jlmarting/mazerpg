@@ -58,7 +58,7 @@ export function personajes3dActivos(): boolean {
 }
 
 type GrupoRig =
-  | 'torso' | 'cuello' | 'casco' | 'petoT' | 'escL' | 'armaR' | 'vaina'
+  | 'torso' | 'cuello' | 'casco' | 'petoT' | 'escL' | 'armaR' | 'vaina' | 'espalda'
   | 'cadL' | 'cadR' | 'rodL' | 'rodR' | 'tobL' | 'tobR'
   | 'homL' | 'homR' | 'codL' | 'codR' | 'munL' | 'munR';
 
@@ -164,6 +164,7 @@ export function estadoDeEntidad(entidad: IEntidadRPG): EstadoPersonaje {
 export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variantes']): GrupoRig | null {
   if (nombre === 'peto') return 'petoT';
   if (nombre.startsWith('casco_')) return 'casco';
+  if (nombre.startsWith('espalda')) return 'espalda';
   if (nombre.startsWith('escudo')) return 'escL';
   if (nombre.startsWith('arma_') || nombre.startsWith('sword_')) return 'armaR';
   if (nombre === 'vaina' || nombre.startsWith('vaina_')) return 'vaina';
@@ -196,8 +197,8 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   if (nombre === 'uparm_r') return 'homR';
   if (nombre === 'forearm_l') return 'codL';
   if (nombre === 'forearm_r') return 'codR';
-  if (nombre === 'hand_l') return 'munL';
-  if (nombre === 'hand_r') return 'munR';
+  if (nombre === 'hand_l' || nombre === 'pulgar_l') return 'munL';
+  if (nombre === 'hand_r' || nombre === 'pulgar_r') return 'munR';
 
   // Rótulas: la esfera va con el hueso PADRE para que tape la cuña del hijo.
   if (nombre === 'rotula_cuello' || nombre.startsWith('rotula_cadera_')
@@ -252,7 +253,7 @@ export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'cader
   switch (grupo) {
     // El torso pivota en la cintura: si pivotase en el suelo, inclinarse
     // sería girar el cuerpo entero como un bolos.
-    case 'torso': case 'petoT': return [0, y(Z.cintura), 0];
+    case 'torso': case 'petoT': case 'espalda': return [0, y(Z.cintura), 0];
     case 'cuello': case 'casco': return [0, y(Z.cuello), 0];
     case 'cadL': return [-proto.caderaMm, y(Z.cadera), 0];
     case 'rodL': return [-proto.caderaMm, y(Z.rodilla), 0];
@@ -469,7 +470,8 @@ export class Rig {
   private tobL: THREE.Group; private tobR: THREE.Group;
   private homL: THREE.Group; private homR: THREE.Group;
   private codL: THREE.Group; private codR: THREE.Group;
-  private vainaG: THREE.Group;
+  private vainaG: THREE.Group; private espaldaG: THREE.Group;
+  private clavePorte = '';
 
   constructor(proto: Proto, altoCeldas: number) {
     this.proto = proto;
@@ -502,6 +504,9 @@ export class Rig {
 
     this.cuello = grupo(0, -mm(Z.cintura - Z.cuello), 0, this.torso);
     montar(this.cuello, 'cuello'); montar(this.cuello, 'casco');
+
+    this.espaldaG = grupo(0, 0, 0, this.torso);
+    montar(this.espaldaG, 'espalda');
 
     this.vainaG = grupo(0, 0, 0, this.pelvis);
     montar(this.vainaG, 'vaina');
@@ -673,7 +678,7 @@ export class Rig {
       torsoX: 0.05, torsoY: -0.09 * Math.sin(f), torsoZ: 0.02 * dosFases,
       // Al abrirse las piernas el cuerpo baja: el pie de apoyo se queda en el suelo.
       // La hoja mantiene el mismo ángulo que en reposo mientras el brazo bracea.
-      hoja: 0.85,
+      
       bob: -0.80 * Math.abs(Math.sin(f)),
       sway: 0.30 * Math.sin(f),
       caida: 0,
@@ -984,7 +989,7 @@ export class Rig {
       homRx: -0.06 + 0.03 * respira, homRz: 0.16,
       codL: -0.42, codR: -0.55,
       torsoX: 0.02 * respira, torsoY: 0.02 * Math.sin(this.t * 0.7), torsoZ: 0,
-      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0, hoja: 0.85,
+      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0, 
     };
   }
 
@@ -1013,13 +1018,7 @@ export class Rig {
     this.codR.rotation.x = p.codR;
     // Muñeca: si la pose fija un ángulo de hoja en el mundo, se despeja el giro
     // (hoja = muñeca + hombro + codo). Si no, se usa el que venga.
-    // Porte: la espada va ENVAINADA salvo mientras se pelea. Con el arma en la
-    // mano todo el rato, el personaje andaba por el pasillo como con un
-    // paraguas abierto; y si se ocultase sin más, le aparecería una espada de
-    // la nada al atacar. Vaina y espada son excluyentes.
-    const enMano = this.estado === 'attacking' || this.estado === 'defending';
-    this.arma.visible = enMano;
-    if (this.vainaG) this.vainaG.visible = !enMano;
+    this.actualizarPorte();
     this.arma.rotation.x = p.hoja !== undefined
       ? p.hoja - (p.homRx + p.codR)
       : 0.30 + (p.munR ?? MUNECA_ARMA);
@@ -1032,6 +1031,33 @@ export class Rig {
     // Subida y balanceo mueven el muñeco entero, no solo el tronco.
     this.cuerpo.position.y = p.bob;
     this.cuerpo.position.x = p.sway;
+  }
+
+  /**
+   * Qué se ve y qué no, según estado y equipo. Una sola fuente de verdad:
+   *
+   *   pelear   -> espada en la mano y escudo en el brazo; vaina y espalda, nada
+   *   el resto -> espada ENVAINADA y escudo A LA ESPALDA
+   *
+   * Se recalcula solo cuando cambia algo (estado o equipo), no por fotograma:
+   * ocultar la espada sin más haría que apareciese de la nada al atacar, y
+   * llevarla siempre en la mano es lo que la convertía en un paraguas.
+   */
+  private actualizarPorte(): void {
+    const clave = `${this.estado}|${this.equipo.arma}|${this.equipo.escudo}`;
+    if (clave === this.clavePorte) return;
+    this.clavePorte = clave;
+    const peleando = this.estado === 'attacking' || this.estado === 'defending';
+    this.arma.visible = this.equipo.arma && peleando;
+    if (this.vainaG) this.vainaG.visible = this.equipo.arma && !peleando;
+    if (this.espaldaG) this.espaldaG.visible = this.equipo.escudo && !peleando;
+    // el escudo del brazo lo enciende aplicarEquipo; aquí solo se apaga fuera
+    // del combate
+    const geo = this.proto.grupos['escL'];
+    if (geo) this.raiz.traverse((o) => {
+      const malla = o as THREE.Mesh;
+      if (malla.isMesh && malla.geometry === geo) malla.visible = this.equipo.escudo && peleando;
+    });
   }
 
   /** Enciende o apaga el equipo por piezas. */

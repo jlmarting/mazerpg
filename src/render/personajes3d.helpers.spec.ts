@@ -2,7 +2,7 @@
  * Reglas de los personajes 3D que no necesitan WebGL: alturas por clase,
  * traducción de estado y reparto de piezas a articulaciones.
  */
-import { ALTO_POR_CLASE, MODELOS, altoDeClase, estadoDeEntidad, grupoDeNodo } from './personajes3d';
+import { ALTO_POR_CLASE, MODELOS, altoDeClase, estadoDeEntidad, grupoDeNodo, zonaDeMaterial } from './personajes3d';
 import type { IEntidadRPG } from '../types';
 
 let ok = 0;
@@ -70,5 +70,20 @@ assert(grupoDeNodo('nariz_ancha', variantes) === null, 'las narices no elegidas 
 assert(grupoDeNodo('nariz_recta', variantes) === 'cuello', 'la nariz elegida se queda');
 assert(grupoDeNodo('boca_neutra', variantes) === 'cuello', 'la boca elegida se queda');
 assert(grupoDeNodo('boca_fina', variantes) === null, 'las bocas no elegidas se tiran');
+
+// --- zonas de color ---------------------------------------------------------
+assert(zonaDeMaterial('piel') === 'piel', 'la piel del jugador se pinta con su tono');
+assert(zonaDeMaterial('piel_goblin') === 'piel', 'la piel del goblin también cuenta como piel');
+assert(zonaDeMaterial('pelo') === 'pelo', 'el pelo se pinta');
+assert(zonaDeMaterial('tela') === 'torso', 'la ropa del torso se pinta');
+assert(zonaDeMaterial('acero') === null, 'el acero es equipo: no se repinta con el avatar');
+assert(zonaDeMaterial('oro') === null, 'el oro tampoco');
+assert(zonaDeMaterial('cuero') === null, 'el cuero tampoco');
+
+// --- todos los tipos del nivel tienen modelo -------------------------------
+for (const tipo of ['goblin', 'esqueleto', 'orco', 'minotauro', 'balrog']) {
+  assert(MODELOS[tipo] !== undefined, `hay GLB para ${tipo}`);
+  assert((ALTO_POR_CLASE[tipo] ?? 0) > 0, `${tipo} tiene altura declarada`);
+}
 
 console.log(`personajes3d.helpers: ${ok}/${total} comprobaciones`);

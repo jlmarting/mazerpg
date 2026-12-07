@@ -107,6 +107,30 @@ export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
     caderaX: 1.68,
     variantes: { pelo: 'mohawk', nariz: 'respingona', boca: 'carnosa' },
   },
+  esqueleto: {
+    url: 'modelos/esqueleto.glb',
+    hombroX: 3.408,
+    caderaX: 1.68,
+    variantes: { pelo: 'calvo', nariz: 'recta', boca: 'fina' },
+  },
+  orco: {
+    url: 'modelos/orco.glb',
+    hombroX: 4.848,
+    caderaX: 2.07,
+    variantes: { pelo: 'coleta', nariz: 'ancha', boca: 'carnosa' },
+  },
+  minotauro: {
+    url: 'modelos/minotauro.glb',
+    hombroX: 5.232,
+    caderaX: 2.16,
+    variantes: { pelo: 'calvo', nariz: 'ancha', boca: 'carnosa' },
+  },
+  balrog: {
+    url: 'modelos/balrog.glb',
+    hombroX: 5.376,
+    caderaX: 2.1,
+    variantes: { pelo: 'calvo', nariz: 'ancha', boca: 'carnosa' },
+  },
 };
 
 /** ¿Hay altura declarada para esta clase? Si no, se queda en sprite. */
@@ -166,12 +190,37 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   return null;
 }
 
+/** Zonas del avatar que el juego deja pintar (`apariencia.zonas`). */
+export type ZonaColor = 'piel' | 'pelo' | 'torso' | 'piernas';
+
+/** Tramo de vértices de un grupo que pertenece a una zona pintable. */
+interface RangoZona {
+  desde: number;
+  hasta: number;
+  zona: ZonaColor | null;
+}
+
 interface Proto {
   /** Altura del modelo en unidades de forja (el GLB entra ×1000 desde metros). */
   altoMm: number;
   hombroMm: number;
   caderaMm: number;
   grupos: Partial<Record<GrupoRig, THREE.BufferGeometry>>;
+  /** Qué vértices de cada grupo son piel, pelo, ropa o piernas. */
+  zonas: Partial<Record<GrupoRig, RangoZona[]>>;
+}
+
+/**
+ * Material del GLB → zona del avatar. El equipo (acero, cuero, oro) no se
+ * pinta: es del modelo, no del jugador.
+ */
+export function zonaDeMaterial(nombre: string): ZonaColor | null {
+  const n = nombre.toLowerCase();
+  if (n.startsWith('piel') || n === 'skin') return 'piel';
+  if (n.startsWith('pelo') || n.startsWith('hair')) return 'pelo';
+  if (n.startsWith('tela') || n.startsWith('ropa')) return 'torso';
+  if (n.startsWith('pierna') || n.startsWith('pantalon')) return 'piernas';
+  return null;
 }
 
 /** Origen del pivote en mm: la X la pone el esqueleto, la Y la altura del grupo. */
@@ -194,12 +243,15 @@ export function fusionarModelo(raiz: THREE.Object3D, esq: EsqueletoClase): Proto
   raiz.scale.setScalar(1000); // glTF exporta en metros, la forja trabaja en mm
   raiz.updateMatrixWorld(true);
 
+  // Un mismo nodo se registra con su nombre y con el nombre saneado: hay que
+  // fusionarlo una sola vez o la geometría se duplica.
   const porNombre = new Map<string, THREE.Mesh>();
   raiz.traverse((o) => {
     const malla = o as THREE.Mesh;
     if (!malla.isMesh) return;
     porNombre.set(o.name, malla);
-    porNombre.set(o.name.replace(/_\d+$/, ''), malla);
+    const limpio = o.name.replace(/_\d+$/, '');
+    if (!porNombre.has(limpio)) porNombre.set(limpio, malla);
   });
 
   const caja = new THREE.Box3().setFromObject(raiz);
@@ -208,12 +260,16 @@ export function fusionarModelo(raiz: THREE.Object3D, esq: EsqueletoClase): Proto
     hombroMm: esq.hombroX,
     caderaMm: esq.caderaX,
     grupos: {},
+    zonas: {},
   };
 
   const acumulado = new Map<GrupoRig, THREE.BufferGeometry[]>();
+  const usadas = new Set<THREE.Mesh>();
   for (const [nombre, malla] of porNombre) {
+    if (usadas.has(malla)) continue;
     const grupo = grupoDeNodo(nombre, esq.variantes);
     if (!grupo) continue;
+    usadas.add(malla);
     const [px, py, pz] = pivoteDe(grupo, proto);
     const geo = malla.geometry.clone();
     geo.applyMatrix4(malla.matrixWorld);
@@ -222,6 +278,12 @@ export function fusionarModelo(raiz: THREE.Object3D, esq: EsqueletoClase): Proto
     const material = malla.material as THREE.MeshStandardMaterial;
     const color = material.color ?? new THREE.Color(0.7, 0.6, 0.5);
     const n = geo.getAttribute('position').count;
+
+    // `mergeGeometries` concatena en orden: el tramo de cada material se
+    // calcula sobre esa misma cuenta, sin volver a mirar los vértices.
+    const tramos = (proto.zonas[grupo] ??= []);
+    const desde = tramos.length > 0 ? tramos[tramos.length - 1].hasta : 0;
+    tramos.push({ desde, hasta: desde + n, zona: zonaDeMaterial(material.name) });
     const colores = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       colores[i * 3] = color.r;
@@ -242,6 +304,42 @@ export function fusionarModelo(raiz: THREE.Object3D, esq: EsqueletoClase): Proto
     if (fusion) proto.grupos[grupo] = fusion;
   }
   return proto;
+}
+
+/** Colores del avatar, tal cual los guarda `apariencia.zonas`. */
+export interface ZonasTinte {
+  piel: string;
+  pelo: string;
+  torso: string;
+  piernas: string;
+}
+
+/**
+ * Copia el proto pintando las zonas del avatar. Se cachea por paleta: dos
+ * jugadores con el mismo aspecto comparten geometría.
+ */
+export function tintar(proto: Proto, colores: ZonasTinte): Proto {
+  const grupos: Partial<Record<GrupoRig, THREE.BufferGeometry>> = {};
+  const cache = new Map<ZonaColor, THREE.Color>();
+  for (const [clave, geo] of Object.entries(proto.grupos) as [GrupoRig, THREE.BufferGeometry][]) {
+    const copia = geo.clone();
+    const atributo = copia.getAttribute('color') as THREE.BufferAttribute | undefined;
+    const tramos = proto.zonas[clave] ?? [];
+    if (atributo && tramos.length > 0) {
+      for (const tramo of tramos) {
+        if (!tramo.zona) continue;
+        let color = cache.get(tramo.zona);
+        if (!color) {
+          color = new THREE.Color(colores[tramo.zona]);
+          cache.set(tramo.zona, color);
+        }
+        for (let i = tramo.desde; i < tramo.hasta; i++) atributo.setXYZ(i, color.r, color.g, color.b);
+      }
+      atributo.needsUpdate = true;
+    }
+    grupos[clave] = copia;
+  }
+  return { ...proto, grupos };
 }
 
 /** Un personaje articulado. Las geometrías son compartidas: el rig es barato. */
@@ -426,6 +524,8 @@ export class Rig {
 /** Gestiona carga, cache y ciclo de vida de los rigs de la escena. */
 export class Personajes3D {
   private protos = new Map<string, Proto>();
+  /** Protos ya pintados con el aspecto de un avatar, por clase + paleta. */
+  private tintados = new Map<string, Proto>();
   private rigs = new Map<IEntidadRPG, Rig>();
   private cargando = new Set<string>();
   private fallos = new Set<string>();
@@ -470,11 +570,23 @@ export class Personajes3D {
   rigPara(entidad: IEntidadRPG, clase: string, altoCeldas: number): Rig | null {
     const existente = this.rigs.get(entidad);
     if (existente) return existente;
-    const proto = this.protos.get(clase);
-    if (!proto) return null;
-    const rig = new Rig(proto, altoCeldas);
+    const base = this.protos.get(clase);
+    if (!base) return null;
+    const rig = new Rig(this.protoConAspecto(entidad, clase, base), altoCeldas);
     this.rigs.set(entidad, rig);
     return rig;
+  }
+
+  /** Proto de la clase pintado con los colores del avatar (o el original). */
+  private protoConAspecto(entidad: IEntidadRPG, clase: string, base: Proto): Proto {
+    const zonas = entidad.apariencia?.zonas;
+    if (!zonas) return base;
+    const clave = `${clase}|${zonas.piel}|${zonas.pelo}|${zonas.torso}|${zonas.piernas}`;
+    const guardado = this.tintados.get(clave);
+    if (guardado) return guardado;
+    const proto = tintar(base, zonas);
+    this.tintados.set(clave, proto);
+    return proto;
   }
 
   /** Suelta el rig de una entidad que ya no se ve. */

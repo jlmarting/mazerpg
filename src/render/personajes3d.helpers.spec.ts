@@ -29,10 +29,16 @@ function entidad(extra: Partial<IEntidadRPG> = {}): IEntidadRPG {
 }
 
 // --- alturas ---------------------------------------------------------------
-assert(altoDeClase('guerrero') === 0.92, 'el jugador se ve por encima de la altura del sprite');
-assert(altoDeClase('goblin') === 0.5, 'el goblin sube con el resto: media celda');
-assert((altoDeClase('minotauro') ?? 0) > 0.7, 'el minotauro es jefe: crece');
-assert((altoDeClase('balrog') ?? 0) * 1.5 > 0.9, 'el balrog ya trae escalaVisual 1,5 y remata por encima del muro');
+const HEROE = altoDeClase('guerrero') ?? 0;
+assert(HEROE === 0.92, 'el jugador se ve por encima de la altura del sprite');
+// La regla: el orco mide 1,20 veces el héroe y cada peldaño de monstruo es un
+// 20 % más alto que el anterior. Se comprueba la REGLA, no los números sueltos.
+const cerca = (a: number, b: number, tol = 0.01): boolean => Math.abs(a - b) <= tol;
+assert(cerca(altoDeClase('orco') ?? 0, HEROE * 1.2), 'el orco es un 20 % más alto que el héroe');
+assert(cerca(altoDeClase('esqueleto') ?? 0, HEROE), 'el esqueleto mide como un hombre');
+assert(cerca(altoDeClase('goblin') ?? 0, HEROE / 1.2), 'el goblin, un peldaño por debajo del esqueleto');
+assert(cerca(altoDeClase('minotauro') ?? 0, HEROE * 1.2 * 1.2), 'el minotauro, un peldaño sobre el orco');
+assert(cerca(altoDeClase('balrog') ?? 0, HEROE * 1.2 * 1.2 * 1.2), 'el balrog, un peldaño sobre el minotauro');
 assert((altoDeClase('goblin') ?? 0) > 1.25 * 0.6 * 0.5, 'el goblin ya no es un punto de 13 px');
 assert(altoDeClase('troll') === null, 'una clase sin modelo declarado devuelve null (queda en sprite)');
 assert(MODELOS.guerrero !== undefined && MODELOS.goblin !== undefined,

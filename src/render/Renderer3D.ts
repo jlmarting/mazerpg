@@ -1025,7 +1025,7 @@ export class Renderer3D implements RenderBackend {
     registro.sombra.position.set(posicion.x, ySuelo + 0.012, posicion.z);
     registro.sombra.scale.setScalar(escala);
 
-    this.sincronizarPersonaje3D(entidad, visual.clase, posicion, ySuelo, escala, registro);
+    this.sincronizarPersonaje3D(entidad, visual.clase, posicion, ySuelo, registro);
 
     this.entidadesVistas.add(entidad);
   }
@@ -1039,7 +1039,6 @@ export class Renderer3D implements RenderBackend {
     clase: string,
     posicion: { x: number; z: number },
     ySuelo: number,
-    escalaVisual: number,
     registro: Entidad3D,
   ): void {
     if (!this.personajes3dListos) return;
@@ -1047,7 +1046,10 @@ export class Renderer3D implements RenderBackend {
     if (altoBase === null) return;
 
     this.personajes3d.preparar([clase]);
-    const rig = this.personajes3d.rigPara(entidad, clase, altoBase * escalaVisual);
+    // `escalaVisual` es el zoom del sprite (1,5 en los enemigos): no es el tamaño
+    // del cuerpo. El rig mide lo que diga la tabla de la clase, o los NPCs
+    // saldrían un 50 % más altos de lo que dice su clase.
+    const rig = this.personajes3d.rigPara(entidad, clase, altoBase);
     if (!rig) return; // aún cargando: seguimos con el sprite
 
     if (rig.raiz.parent !== this.escena) this.escena.add(rig.raiz);
@@ -1069,7 +1071,7 @@ export class Renderer3D implements RenderBackend {
     });
 
     registro.sprite.visible = false;
-    const altoFinal = altoBase * escalaVisual;
+    const altoFinal = altoBase;
     this.alturasRig.set(entidad, altoFinal);
     registro.sombra.scale.setScalar((altoFinal / ANCHO_ENTIDAD) * 0.78);
   }

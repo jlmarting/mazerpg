@@ -67,15 +67,25 @@ type GrupoRig =
  * (15 px de 32 ⇒ ≈0,27 celdas); minotauro y balrog se suben por ser jefes.
  * El juego multiplica además por `entidad.escalaVisual`.
  */
+/**
+ * Altura REAL de cada clase, en celdas. El héroe mide 0,92 y a partir de ahí
+ * cada peldaño de monstruo es un 20 % más alto que el anterior:
+ *
+ *   goblin 0,767  <  esqueleto 0,920  <  orco 1,104  <  minotauro 1,325  <  balrog 1,590
+ *   (0,83×)          (1,00× el héroe)     (1,20× el héroe)  (1,44×)           (1,73×)
+ *
+ * El orco a 1,20× el héroe es la referencia acordada; el resto sale de la
+ * misma regla, no de números elegidos uno a uno.
+ */
 export const ALTO_POR_CLASE: Readonly<Record<string, number>> = {
   guerrero: 0.92,
   explorador: 0.92,
   mago: 0.92,
-  goblin: 0.50,
-  esqueleto: 0.55,
-  orco: 0.62,
-  minotauro: 0.74,
-  balrog: 0.78,
+  goblin: 0.767,
+  esqueleto: 0.920,
+  orco: 1.104,
+  minotauro: 1.325,
+  balrog: 1.590,
 };
 
 /** Alturas de las articulaciones, en unidades de forja (comunes a todos los tipos). */

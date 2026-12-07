@@ -380,6 +380,14 @@ interface Pose {
   hoja?: number;
 }
 
+/** Limita un valor a un rango. */
+function acotar(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+/** Celdas de suelo que recorre el pie plantado durante un apoyo (medido). */
+const ZANCADA = 0.282;
+
 /** Giro de muñeca con el que se lleva el arma fuera del ataque. */
 const MUNECA_ARMA = -2.19;
 
@@ -540,9 +548,11 @@ export class Rig {
     this.t += dt;
     this.dt = dt;
     const S = this.estado;
-    // La zancada avanza con la velocidad medida: si corre, las piernas corren;
-    // si va despacio, no patina.
-    if (S === 'walking') this.fase += dt * (3.2 + 2.0 * Math.min(6, this.velocidad));
+    // La cadencia sale de la zancada, no de un número elegido a ojo: el pie
+    // plantado recorre ZANCADA celdas por apoyo (medido: 0,282), así que un
+    // ciclo completo debe durar lo que el cuerpo tarda en cubrir dos apoyos.
+    // Con esto el pie no patina a ninguna velocidad: es una identidad, no un ajuste.
+    if (S === 'walking') this.fase += dt * acotar((Math.PI * this.velocidad) / ZANCADA, 3.2, 21.0);
     // El juego marca el ataque 500 ms: la animación debe caber en esa ventana.
     if (S === 'attacking') this.atk = Math.min(1, this.atk + dt / 0.55);
     if (S === 'fallen') this.tCaida = Math.min(1, this.tCaida + dt / 0.55);

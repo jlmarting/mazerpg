@@ -370,6 +370,8 @@ interface Pose {
   codL: number; codR: number;
   torsoX: number; torsoY: number; torsoZ: number;
   bob: number; sway: number; caida: number;
+  /** Giro extra de la muñeca (la empuñadura): un brazo de verdad no la lleva fija. */
+  munR?: number;
 }
 
 const POSE_QUIETA: Pose = {
@@ -391,6 +393,7 @@ function mezclarPose(a: Pose, b: Pose, k: number): Pose {
     torsoX: m(a.torsoX, b.torsoX), torsoY: m(a.torsoY, b.torsoY),
     torsoZ: m(a.torsoZ, b.torsoZ),
     bob: m(a.bob, b.bob), sway: m(a.sway, b.sway), caida: m(a.caida, b.caida),
+    munR: m(a.munR ?? 0, b.munR ?? 0),
   };
 }
 
@@ -617,13 +620,13 @@ export class Rig {
       tobL: izq.tob, tobR: der.tob,
       // Brazos en contrafase con la pierna del mismo lado.
       homLx: -0.55 * Math.sin(f), homLz: -0.30,
-      homRx: -0.10 + 0.34 * Math.sin(f), homRz: 0.22,
+      homRx: -0.32 + 0.16 * Math.sin(f), homRz: 0.26,
       codL: -0.34 - 0.30 * Math.max(0, Math.sin(f)),
-      // el brazo del arma va más alto: la hoja no puede colgar hasta el suelo
-      codR: -1.15 - 0.25 * Math.max(0, -Math.sin(f)),
+      codR: -0.88 - 0.14 * Math.max(0, -Math.sin(f)),
       // Cadera y hombros giran al revés; el cuerpo sube en el apoyo.
       torsoX: 0.05, torsoY: -0.09 * Math.sin(f), torsoZ: 0.02 * dosFases,
       // Al abrirse las piernas el cuerpo baja: el pie de apoyo se queda en el suelo.
+      munR: -2.19,
       bob: -0.80 * Math.abs(Math.sin(f)),
       sway: 0.30 * Math.sin(f),
       caida: 0,
@@ -659,7 +662,7 @@ export class Rig {
       torsoX: (-0.16 * retro + 0.34 * golpe) * peso,
       torsoY: (0.34 * retro - 0.62 * golpe) * peso,
       torsoZ: 0.06 * golpe,
-      bob: -0.25 * golpe, sway: -0.18 * golpe, caida: 0,
+      bob: -0.25 * golpe, sway: -0.18 * golpe, caida: 0, munR: 0.16,
     };
   }
 
@@ -699,11 +702,12 @@ export class Rig {
     const r = Math.sin(this.t * 1.5);
     return {
       cadL: 0.22, cadR: -0.14, rodL: 0.34, rodR: 0.14, tobL: 0.12, tobR: 0.04,
-      homLx: -1.50 - 0.04 * r, homLz: -0.60,
-      homRx: 0.26, homRz: 0.24,
-      codL: -1.55, codR: -1.15,
+      // el escudo cubre el costado y el pecho; la cara queda a la vista
+      homLx: -0.55 - 0.03 * r, homLz: -0.28,
+      homRx: -0.35, homRz: 0.26,
+      codL: -2.05, codR: -0.90,
       torsoX: 0.14, torsoY: -0.20, torsoZ: 0.02 * r,
-      bob: -0.45 + 0.02 * r, sway: -0.12, caida: 0,
+      bob: -0.45 + 0.02 * r, sway: -0.12, caida: 0, munR: -2.19,
     };
   }
 
@@ -726,10 +730,10 @@ export class Rig {
     return {
       cadL: 0.04, cadR: -0.03, rodL: 0.06, rodR: 0.04, tobL: 0, tobR: 0,
       homLx: 0.04 * respira, homLz: -0.30,
-      homRx: -0.14 + 0.03 * respira, homRz: 0.22,
-      codL: -0.42, codR: -1.30,
+      homRx: -0.35 + 0.03 * respira, homRz: 0.26,
+      codL: -0.42, codR: -0.90,
       torsoX: 0.02 * respira, torsoY: 0.02 * Math.sin(this.t * 0.7), torsoZ: 0,
-      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0,
+      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0, munR: -2.19,
     };
   }
 
@@ -756,6 +760,7 @@ export class Rig {
     this.homR.rotation.set(p.homRx, 0, p.homRz);
     this.codL.rotation.x = p.codL;
     this.codR.rotation.x = p.codR;
+    this.arma.rotation.x = 0.30 + (p.munR ?? 0);
     this.torso.rotation.set(p.torsoX, p.torsoY, p.torsoZ);
     // La cabeza se queda quieta mientras el pecho se inclina: sin esto, cada
     // paso hace cabecear al muñeco como un muñeco de resorte.

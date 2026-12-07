@@ -382,6 +382,16 @@ export function tintar(proto: Proto, colores: ZonasTinte): Proto {
 interface Pose {
   cadL: number; cadR: number; rodL: number; rodR: number; tobL: number; tobR: number;
   homLx: number; homLz: number; homRx: number; homRz: number;
+  /**
+   * Giro del ESCUDO alrededor del antebrazo (no del brazo). Va montado en la
+   * cara externa del antebrazo, así que al llevarlo su cara mira al costado;
+   * para cubrir el torso hay que girarlo 90° sobre el eje del antebrazo.
+   * No vale meterlo en la pose del hombro: con Euler XYZ la componente y se
+   * aplica entre x y z, y acaba girando también la dirección del brazo.
+   */
+  giroL?: number;
+  /** Segundo eje del giro del escudo (plano vertical). Medido junto con giroL. */
+  giroLz?: number;
   codL: number; codR: number;
   torsoX: number; torsoY: number; torsoZ: number;
   bob: number; sway: number; caida: number;
@@ -430,6 +440,7 @@ function mezclarPose(a: Pose, b: Pose, k: number): Pose {
     torsoX: m(a.torsoX, b.torsoX), torsoY: m(a.torsoY, b.torsoY),
     torsoZ: m(a.torsoZ, b.torsoZ),
     bob: m(a.bob, b.bob), sway: m(a.sway, b.sway), caida: m(a.caida, b.caida),
+    giroL: m(a.giroL ?? 0, b.giroL ?? 0), giroLz: m(a.giroLz ?? 0, b.giroLz ?? 0),
     munR: m(a.munR ?? 0, b.munR ?? 0),
     hoja: b.hoja,
   };
@@ -470,7 +481,7 @@ export class Rig {
   private tobL: THREE.Group; private tobR: THREE.Group;
   private homL: THREE.Group; private homR: THREE.Group;
   private codL: THREE.Group; private codR: THREE.Group;
-  private vainaG: THREE.Group; private espaldaG: THREE.Group;
+  private vainaG: THREE.Group; private espaldaG: THREE.Group; private escudoG: THREE.Group;
   private clavePorte = '';
 
   constructor(proto: Proto, altoCeldas: number) {
@@ -533,7 +544,12 @@ export class Rig {
     montar(this.codL, 'codL'); montar(this.codR, 'codR');
     const munL = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codL);
     const munR = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codR);
-    montar(munL, 'munL'); montar(munL, 'escL');
+    montar(munL, 'munL');
+    // El escudo va en un grupo propio para poder girarlo alrededor del antebrazo
+    // (el roll de la muñeca gira la cara del escudo del costado al frente sin
+    // tocar la pose del brazo).
+    this.escudoG = grupo(0, 0, 0, munL);
+    montar(this.escudoG, 'escL');
     montar(munR, 'munR');
     // El arma cuelga del puño con su propio nodo: así se inclina hacia atrás y
     // la hoja no barre el suelo al andar (con 11,7 de hoja llegaba a -2,1).
@@ -931,10 +947,15 @@ export class Rig {
     const r = Math.sin(this.t * 1.5);
     return {
       cadL: 0.22, cadR: -0.14, rodL: 0.34, rodR: 0.14, tobL: 0.12, tobR: 0.04,
-      // el escudo cubre el costado y el pecho; la cara queda a la vista
-      homLx: -0.55 - 0.03 * r, homLz: -0.28,
+      // El escudo cubre el torso DE FRENTE: el brazo va delante del pecho y el
+      // escudo gira sobre el antebrazo (giroL/giroLz) para sacar su cara del
+      // costado al frente. Los dos angulos estan MEDIDOS por busqueda sobre esta
+      // pose: con ellos la normal queda en (0,00 0,05 1,00) -al frente- y el
+      // centro a 0,04 del eje del cuerpo, con el disco cubriendo de la cadera a
+      // la clavicula. Si se toca la pose del brazo hay que volver a medirlos.
+      homLx: -1.10 - 0.03 * r, homLz: 0.55, giroL: 5.32, giroLz: 0.76,
       homRx: -0.35, homRz: 0.26,
-      codL: -2.05, codR: -0.90,
+      codL: -1.45, codR: -0.90,
       torsoX: 0.14, torsoY: -0.20, torsoZ: 0.02 * r,
       bob: -0.45 + 0.02 * r, sway: -0.12, caida: 0, hoja: -0.05,
     };
@@ -945,7 +966,8 @@ export class Rig {
     const r = Math.sin(this.t * 1.5);
     return {
       cadL: 0.18, cadR: -0.10, rodL: 0.30, rodR: 0.16, tobL: 0.10, tobR: 0.05,
-      homLx: -2.15 - 0.03 * r, homLz: -0.35,
+      // medido igual que la de costado: cara al frente y centro a 0,07 del eje
+      homLx: -2.15 - 0.03 * r, homLz: 0.45, giroL: -1.18, giroLz: 0.44,
       codL: -0.55,
       homRx: -0.40, homRz: 0.30, codR: -0.95,
       torsoX: 0.10, torsoY: -0.16, torsoZ: 0.02 * r,
@@ -1014,6 +1036,7 @@ export class Rig {
     this.tobR.rotation.x = p.tobR;
     this.homL.rotation.set(p.homLx, 0, p.homLz);
     this.homR.rotation.set(p.homRx, 0, p.homRz);
+    if (this.escudoG) this.escudoG.rotation.set(0, p.giroL ?? 0, p.giroLz ?? 0);
     this.codL.rotation.x = p.codL;
     this.codR.rotation.x = p.codR;
     // Muñeca: si la pose fija un ángulo de hoja en el mundo, se despeja el giro

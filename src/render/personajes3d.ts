@@ -79,7 +79,7 @@ export const ALTO_POR_CLASE: Readonly<Record<string, number>> = {
 };
 
 /** Alturas de las articulaciones, en unidades de forja (comunes a todos los tipos). */
-const Z = {
+export const Z = {
   tobillo: 1.9, rodilla: 7.3, cadera: 11.7, cintura: 14.2, codo: 13.4,
   hombro: 18.0, muneca: 9.6, cuello: 19.8,
 } as const;
@@ -232,7 +232,7 @@ export function zonaDeMaterial(nombre: string): ZonaColor | null {
 }
 
 /** Origen del pivote en mm: la X la pone el esqueleto, la Y la altura del grupo. */
-function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'caderaMm'>): [number, number, number] {
+export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'caderaMm'>): [number, number, number] {
   // Unidades de forja: la geometría ya viene ×1000 desde metros, así que aquí
   // no se vuelve a escalar (si se hace, las piezas se van a 19.000 unidades).
   const y = (n: number): number => n;

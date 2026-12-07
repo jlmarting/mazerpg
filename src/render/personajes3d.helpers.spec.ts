@@ -2,7 +2,7 @@
  * Reglas de los personajes 3D que no necesitan WebGL: alturas por clase,
  * traducción de estado y reparto de piezas a articulaciones.
  */
-import { ALTO_POR_CLASE, MODELOS, altoDeClase, estadoDeEntidad, grupoDeNodo, zonaDeMaterial } from './personajes3d';
+import { ALTO_POR_CLASE, MODELOS, Z, altoDeClase, estadoDeEntidad, grupoDeNodo, pivoteDe, zonaDeMaterial } from './personajes3d';
 import type { IEntidadRPG } from '../types';
 
 let ok = 0;
@@ -87,3 +87,28 @@ for (const tipo of ['goblin', 'esqueleto', 'orco', 'minotauro', 'balrog']) {
 }
 
 console.log(`personajes3d.helpers: ${ok}/${total} comprobaciones`);
+
+// ---------------------------------------------------------------- pivotes
+// El fallo que desmontaba el muñeco: cada pieza debe centrarse en SU
+// articulación. Si la espinilla hereda el pivote de la cadera, el pie acaba
+// nueve unidades bajo el suelo y el cuerpo se ve como piezas sueltas.
+const proto = { hombroMm: 4.128, caderaMm: 1.872 };
+
+assert(pivoteDe('cadL', proto)[1] === Z.cadera, 'la cadera pivota en la cadera');
+assert(pivoteDe('rodL', proto)[1] === Z.rodilla, 'la rodilla pivota en la rodilla, no en la cadera');
+assert(pivoteDe('tobL', proto)[1] === Z.tobillo, 'el tobillo pivota en el tobillo');
+assert(pivoteDe('homL', proto)[1] === Z.hombro, 'el hombro pivota en el hombro');
+assert(pivoteDe('codL', proto)[1] === Z.codo, 'el codo pivota en el codo, no en el hombro');
+assert(pivoteDe('munL', proto)[1] === Z.muneca, 'la muñeca pivota en la muñeca');
+assert(pivoteDe('torso', proto)[1] === Z.cintura,
+  'el torso pivota en la cintura: pivotar en el suelo convierte inclinarse en girar como un bolos');
+assert(pivoteDe('rodL', proto)[1] !== pivoteDe('cadL', proto)[1], 'rodilla y cadera no comparten pivote');
+assert(pivoteDe('codL', proto)[1] !== pivoteDe('homL', proto)[1], 'codo y hombro no comparten pivote');
+assert(pivoteDe('cadL', proto)[0] === -proto.caderaMm && pivoteDe('cadR', proto)[0] === proto.caderaMm,
+  'las piernas se separan a izquierda y derecha');
+assert(pivoteDe('cuello', proto)[1] > pivoteDe('torso', proto)[1], 'la cabeza va por encima de la cintura');
+
+console.log(`\n${ok}/${total} comprobaciones`);
+if (ok !== total) {
+  throw new Error('hay comprobaciones sin pasar');
+}

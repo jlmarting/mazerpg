@@ -382,6 +382,8 @@ interface Pose {
   bob: number; sway: number; caida: number;
   /** Giro extra de la muñeca (la empuñadura), cuando se quiere a mano. */
   munR?: number;
+  /** Inclinación propia de la cabeza; si falta, se compensa el pecho. */
+  cuelloX?: number;
   /**
    * Ángulo del MUNDO que debe llevar la hoja (0 = hacia abajo, π = hacia arriba).
    * Si está, la muñeca se calcula para cumplirlo: la dirección de la hoja es
@@ -811,7 +813,7 @@ export class Rig {
     this.torso.rotation.set(p.torsoX, p.torsoY, p.torsoZ);
     // La cabeza se queda quieta mientras el pecho se inclina: sin esto, cada
     // paso hace cabecear al muñeco como un muñeco de resorte.
-    this.cuello.rotation.x = -p.torsoX * 0.55;
+    this.cuello.rotation.x = p.cuelloX ?? -p.torsoX * 0.55;
     // La cadera gira al revés que el pecho: es lo que hace natural el braceo.
     this.pelvis.rotation.y = -p.torsoY;
     // Subida y balanceo mueven el muñeco entero, no solo el tronco.

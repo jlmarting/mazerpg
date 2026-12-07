@@ -542,10 +542,10 @@ export class Rig {
   private poseAndar(): Pose {
     const f = this.fase;
     const pierna = (theta: number): { cad: number; rod: number; tob: number } => {
-      const cad = 0.60 * Math.sin(theta);
+      const cad = 0.66 * Math.sin(theta);
       // El vuelo es la mitad del ciclo en la que el pie va por el aire.
       const vuelo = Math.max(0, Math.sin(theta + Math.PI * 0.5));
-      const rod = 0.10 + 1.00 * vuelo * vuelo;
+      const rod = 0.10 + 1.05 * vuelo * vuelo;
       // Talón al contacto, puntera al despegar.
       const tob = -0.18 + 0.55 * Math.max(0, Math.sin(theta - 0.5));
       return { cad, rod, tob };
@@ -558,13 +558,14 @@ export class Rig {
       rodL: izq.rod, rodR: der.rod,
       tobL: izq.tob, tobR: der.tob,
       // Brazos en contrafase con la pierna del mismo lado.
-      homLx: -0.52 * Math.sin(f), homLz: 0.26,
-      homRx: 0.52 * Math.sin(f), homRz: -0.20,
-      codL: -0.42 - 0.35 * Math.max(0, Math.sin(f)),
-      codR: -0.30 - 0.35 * Math.max(0, -Math.sin(f)),
+      homLx: -0.55 * Math.sin(f), homLz: 0.26,
+      homRx: 0.55 * Math.sin(f), homRz: -0.20,
+      codL: -0.34 - 0.30 * Math.max(0, Math.sin(f)),
+      codR: -0.24 - 0.30 * Math.max(0, -Math.sin(f)),
       // Cadera y hombros giran al revés; el cuerpo sube en el apoyo.
       torsoX: 0.05, torsoY: -0.09 * Math.sin(f), torsoZ: 0.02 * dosFases,
-      bob: 0.24 - 0.24 * dosFases,          // 0 en el contacto, 0,48 en el apoyo
+      // Al abrirse las piernas el cuerpo baja: el pie de apoyo se queda en el suelo.
+      bob: -1.20 * Math.abs(Math.sin(f)),
       sway: 0.30 * Math.sin(f),
       caida: 0,
     };
@@ -583,9 +584,11 @@ export class Rig {
       cadL: 0.26 * arma - 0.30 * golpe, cadR: -0.18 * arma + 0.12 * golpe,
       rodL: 0.22 * arma + 0.16 * golpe, rodR: 0.10 * arma,
       tobL: 0.10 * arma, tobR: 0.04 * arma,
-      homRx: (-2.15 * retroceso + 1.05 * golpe) * peso,
-      homRz: (-0.12 - 0.42 * golpe) * peso,
-      codR: (-1.15 * retroceso + 0.35 * golpe) * peso,
+      // El golpe acaba delante y abajo, no detrás de la espalda: el filo
+      // tiene que verse al terminar.
+      homRx: (-2.15 * retroceso - 0.60 * golpe) * peso,
+      homRz: (-0.12 - 0.55 * golpe) * peso,
+      codR: (-1.15 * retroceso - 0.25 * golpe) * peso,
       homLx: (0.20 * arma + 0.25 * golpe) * peso, homLz: 0.34,
       codL: -0.62,
       torsoX: (-0.30 * retroceso + 0.50 * golpe) * peso,

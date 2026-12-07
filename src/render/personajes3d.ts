@@ -664,7 +664,8 @@ export class Rig {
       // Cadera y hombros giran al revés; el cuerpo sube en el apoyo.
       torsoX: 0.05, torsoY: -0.09 * Math.sin(f), torsoZ: 0.02 * dosFases,
       // Al abrirse las piernas el cuerpo baja: el pie de apoyo se queda en el suelo.
-      hoja: -0.05,
+      // La hoja mantiene el mismo ángulo que en reposo mientras el brazo bracea.
+      hoja: 0.85,
       bob: -0.80 * Math.abs(Math.sin(f)),
       sway: 0.30 * Math.sin(f),
       caida: 0,
@@ -969,10 +970,13 @@ export class Rig {
     return {
       cadL: 0.04, cadR: -0.03, rodL: 0.06, rodR: 0.04, tobL: 0, tobR: 0,
       homLx: 0.04 * respira, homLz: -0.30,
-      homRx: -0.35 + 0.03 * respira, homRz: 0.26,
-      codL: -0.42, codR: -0.90,
+      // El brazo cuelga y la espada va atrás, inclinada: con el codo doblado
+      // hasta delante de la barriga y la hoja recta hacia abajo, el tipo
+      // parecía llevar un paraguas.
+      homRx: -0.06 + 0.03 * respira, homRz: 0.16,
+      codL: -0.42, codR: -0.55,
       torsoX: 0.02 * respira, torsoY: 0.02 * Math.sin(this.t * 0.7), torsoZ: 0,
-      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0, hoja: -0.05,
+      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0, hoja: 0.85,
     };
   }
 

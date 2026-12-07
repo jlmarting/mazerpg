@@ -413,7 +413,10 @@ export class Rig {
   private velocidad = 0;
   private dt = 0;
   private pose: Pose = { ...POSE_QUIETA };
+  /** Piezas de cada pie y sus cajas locales, para saber dónde tocan el suelo. */
+  private pies: { grupo: THREE.Object3D; malla: THREE.Mesh }[] = [];
 
+  private arma: THREE.Group;
   private cuerpo: THREE.Group;
   private pelvis: THREE.Group;
   private torso: THREE.Group;
@@ -465,6 +468,10 @@ export class Rig {
     montar(this.cadL, 'cadL'); montar(this.cadR, 'cadR');
     montar(this.rodL, 'rodL'); montar(this.rodR, 'rodR');
     montar(this.tobL, 'tobL'); montar(this.tobR, 'tobR');
+    for (const g of [this.tobL, this.tobR]) {
+      const malla = g.children.find((o): o is THREE.Mesh => (o as THREE.Mesh).isMesh === true);
+      if (malla) { malla.geometry.computeBoundingBox(); this.pies.push({ grupo: g, malla }); }
+    }
 
     this.homL = grupo(-proto.hombroMm, -mm(Z.cintura - Z.hombro), 0, this.torso);
     this.homR = grupo(proto.hombroMm, -mm(Z.cintura - Z.hombro), 0, this.torso);
@@ -475,7 +482,12 @@ export class Rig {
     const munL = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codL);
     const munR = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codR);
     montar(munL, 'munL'); montar(munL, 'escL');
-    montar(munR, 'munR'); montar(munR, 'armaR');
+    montar(munR, 'munR');
+    // El arma cuelga del puño con su propio nodo: así se inclina hacia atrás y
+    // la hoja no barre el suelo al andar (con 11,7 de hoja llegaba a -2,1).
+    this.arma = grupo(0, 0, 0, munR);
+    this.arma.rotation.x = 0.75;   // positiva = hoja hacia atrás
+    montar(this.arma, 'armaR');
   }
 
   setEstado(estado: EstadoPersonaje): void {
@@ -532,6 +544,34 @@ export class Rig {
     const k = Math.min(1, dt / 0.085);
     this.pose = mezclarPose(this.pose, objetivo, k);
     this.aplicarPose(this.pose);
+    if (S !== 'fallen') this.apoyarEnSuelo();
+  }
+
+  /**
+   * Sin IK el pie es rígido: al girar el tobillo la puntera se hunde hasta un
+   * 4 % de la altura. Se mide el punto más bajo de los dos pies y se sube el
+   * cuerpo lo justo para que el que apoya quede a ras de suelo.
+   */
+  private apoyarEnSuelo(): void {
+    if (!this.pies.length) return;
+    this.raiz.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    let bajo = Infinity;
+    for (const { grupo, malla } of this.pies) {
+      const caja = malla.geometry.boundingBox;
+      if (!caja) continue;
+      for (let i = 0; i < 8; i++) {
+        v.set(
+          i & 1 ? caja.max.x : caja.min.x,
+          i & 2 ? caja.max.y : caja.min.y,
+          i & 4 ? caja.max.z : caja.min.z,
+        );
+        grupo.localToWorld(v);
+        if (v.y < bajo) bajo = v.y;
+      }
+    }
+    // `bajo` viene en unidades de mundo y `cuerpo` está escalado por la raíz.
+    if (Number.isFinite(bajo)) this.cuerpo.position.y -= bajo / this.raiz.scale.y;
   }
 
   /** Pose que pide el estado actual, ya con su tiempo interno. */
@@ -553,12 +593,17 @@ export class Rig {
   private poseAndar(): Pose {
     const f = this.fase;
     const pierna = (theta: number): { cad: number; rod: number; tob: number } => {
-      const cad = 0.66 * Math.sin(theta);
+      const cad = 0.44 * Math.sin(theta);
       // El vuelo es la mitad del ciclo en la que el pie va por el aire.
-      const vuelo = Math.max(0, Math.sin(theta + Math.PI * 0.5));
+      // El vuelo es medio ciclo DESPUÉS del empuje: la pierna viaja de atrás
+      // a delante. Con el desfase al revés flexiona durante el apoyo y el
+      // paso se lee como si anduviera hacia atrás.
+      const vuelo = Math.max(0, -Math.cos(theta));
       const rod = 0.10 + 1.05 * vuelo * vuelo;
       // Talón al contacto, puntera al despegar.
-      const tob = -0.18 + 0.55 * Math.max(0, Math.sin(theta - 0.5));
+      // La puntera baja menos de lo que pide el pie anatomico: sin IK de
+      // suelo, girar 30 grados sobre el tobillo hunde la punta 1,6 mm.
+      const tob = -0.22 + 0.34 * Math.max(0, Math.sin(theta - 0.5));
       return { cad, rod, tob };
     };
     const izq = pierna(f);
@@ -569,14 +614,14 @@ export class Rig {
       rodL: izq.rod, rodR: der.rod,
       tobL: izq.tob, tobR: der.tob,
       // Brazos en contrafase con la pierna del mismo lado.
-      homLx: -0.55 * Math.sin(f), homLz: 0.26,
-      homRx: 0.55 * Math.sin(f), homRz: -0.20,
+      homLx: -0.55 * Math.sin(f), homLz: -0.30,
+      homRx: 0.55 * Math.sin(f), homRz: 0.22,
       codL: -0.34 - 0.30 * Math.max(0, Math.sin(f)),
       codR: -0.24 - 0.30 * Math.max(0, -Math.sin(f)),
       // Cadera y hombros giran al revés; el cuerpo sube en el apoyo.
       torsoX: 0.05, torsoY: -0.09 * Math.sin(f), torsoZ: 0.02 * dosFases,
       // Al abrirse las piernas el cuerpo baja: el pie de apoyo se queda en el suelo.
-      bob: -1.20 * Math.abs(Math.sin(f)),
+      bob: -0.80 * Math.abs(Math.sin(f)),
       sway: 0.30 * Math.sin(f),
       caida: 0,
     };
@@ -598,7 +643,7 @@ export class Rig {
       // El golpe acaba delante y abajo, no detrás de la espalda: el filo
       // tiene que verse al terminar.
       homRx: (-2.15 * retroceso - 0.60 * golpe) * peso,
-      homRz: (-0.12 - 0.55 * golpe) * peso,
+      homRz: (0.16 - 0.70 * golpe) * peso,
       codR: (-1.15 * retroceso - 0.25 * golpe) * peso,
       homLx: (0.20 * arma + 0.25 * golpe) * peso, homLz: 0.34,
       codL: -0.62,
@@ -627,8 +672,8 @@ export class Rig {
     const respira = Math.sin(this.t * 1.9);
     return {
       cadL: 0.04, cadR: -0.03, rodL: 0.06, rodR: 0.04, tobL: 0, tobR: 0,
-      homLx: 0.04 * respira, homLz: 0.34,
-      homRx: -0.03 * respira, homRz: -0.14,
+      homLx: 0.04 * respira, homLz: -0.30,
+      homRx: -0.03 * respira, homRz: 0.16,
       codL: -0.42, codR: -0.26,
       torsoX: 0.02 * respira, torsoY: 0.02 * Math.sin(this.t * 0.7), torsoZ: 0,
       bob: 0.05 * respira, sway: 0.02 * respira, caida: 0,
@@ -639,7 +684,7 @@ export class Rig {
   private poseCaido(): Pose {
     return {
       cadL: 0.16, cadR: -0.12, rodL: 0.30, rodR: 0.16, tobL: 0.10, tobR: 0.06,
-      homLx: 0.20, homLz: 1.00, homRx: 0.20, homRz: -1.00,
+      homLx: 0.20, homLz: -1.00, homRx: 0.20, homRz: 1.00,
       codL: -0.45, codR: -0.45,
       torsoX: 0, torsoY: 0, torsoZ: 0, bob: 0, sway: 0, caida: 0,
     };

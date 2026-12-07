@@ -80,8 +80,8 @@ export const ALTO_POR_CLASE: Readonly<Record<string, number>> = {
 
 /** Alturas de las articulaciones, en unidades de forja (comunes a todos los tipos). */
 const Z = {
-  tobillo: 1.9, rodilla: 7.3, cadera: 11.7, codo: 13.4, hombro: 18.0,
-  muneca: 9.6, cuello: 19.8,
+  tobillo: 1.9, rodilla: 7.3, cadera: 11.7, cintura: 14.2, codo: 13.4,
+  hombro: 18.0, muneca: 9.6, cuello: 19.8,
 } as const;
 
 interface EsqueletoClase {
@@ -239,6 +239,9 @@ function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'caderaMm'>):
   // Cada pieza se centra en SU articulación, no en la del padre: si el
   // antebrazo se centrase en el hombro, la mano quedaría a 4,2 unidades.
   switch (grupo) {
+    // El torso pivota en la cintura: si pivotase en el suelo, inclinarse
+    // sería girar el cuerpo entero como un bolos.
+    case 'torso': case 'petoT': return [0, y(Z.cintura), 0];
     case 'cuello': case 'casco': return [0, y(Z.cuello), 0];
     case 'cadL': return [-proto.caderaMm, y(Z.cadera), 0];
     case 'rodL': return [-proto.caderaMm, y(Z.rodilla), 0];
@@ -411,6 +414,8 @@ export class Rig {
   private dt = 0;
   private pose: Pose = { ...POSE_QUIETA };
 
+  private cuerpo: THREE.Group;
+  private pelvis: THREE.Group;
   private torso: THREE.Group;
   private cuello: THREE.Group;
   private cadL: THREE.Group; private cadR: THREE.Group;
@@ -439,14 +444,20 @@ export class Rig {
       padre.add(malla);
     };
 
-    this.torso = grupo(0, 0, 0, this.raiz);
+    // cuerpo mueve el muñeco entero (subida y balanceo); la pelvis sostiene
+    // piernas y columna; del torso cuelgan brazos y cabeza. Así, cuando el
+    // pecho gira o el cuerpo baja, los miembros van con él: nada se queda atrás.
+    this.cuerpo = grupo(0, 0, 0, this.raiz);
+    this.pelvis = grupo(0, mm(Z.cadera), 0, this.cuerpo);
+
+    this.torso = grupo(0, -mm(Z.cadera - Z.cintura), 0, this.pelvis);
     montar(this.torso, 'torso'); montar(this.torso, 'petoT');
 
-    this.cuello = grupo(0, mm(Z.cuello), 0, this.raiz);
+    this.cuello = grupo(0, -mm(Z.cintura - Z.cuello), 0, this.torso);
     montar(this.cuello, 'cuello'); montar(this.cuello, 'casco');
 
-    this.cadL = grupo(-proto.caderaMm, mm(Z.cadera), 0, this.raiz);
-    this.cadR = grupo(proto.caderaMm, mm(Z.cadera), 0, this.raiz);
+    this.cadL = grupo(-proto.caderaMm, 0, 0, this.pelvis);
+    this.cadR = grupo(proto.caderaMm, 0, 0, this.pelvis);
     this.rodL = grupo(0, -mm(Z.cadera - Z.rodilla), 0, this.cadL);
     this.rodR = grupo(0, -mm(Z.cadera - Z.rodilla), 0, this.cadR);
     this.tobL = grupo(0, -mm(Z.rodilla - Z.tobillo), 0, this.rodL);
@@ -455,8 +466,8 @@ export class Rig {
     montar(this.rodL, 'rodL'); montar(this.rodR, 'rodR');
     montar(this.tobL, 'tobL'); montar(this.tobR, 'tobR');
 
-    this.homL = grupo(-proto.hombroMm, mm(Z.hombro), 0, this.raiz);
-    this.homR = grupo(proto.hombroMm, mm(Z.hombro), 0, this.raiz);
+    this.homL = grupo(-proto.hombroMm, -mm(Z.cintura - Z.hombro), 0, this.torso);
+    this.homR = grupo(proto.hombroMm, -mm(Z.cintura - Z.hombro), 0, this.torso);
     this.codL = grupo(0, -mm(Z.hombro - Z.codo), 0, this.homL);
     this.codR = grupo(0, -mm(Z.hombro - Z.codo), 0, this.homR);
     montar(this.homL, 'homL'); montar(this.homR, 'homR');
@@ -637,8 +648,10 @@ export class Rig {
   private aplicarPose(p: Pose): void {
     this.cadL.rotation.x = p.cadL;
     this.cadR.rotation.x = p.cadR;
-    this.rodL.rotation.x = -p.rodL;
-    this.rodR.rotation.x = -p.rodR;
+    // La rodilla dobla hacia atrás: en este modelo eso es rotación POSITIVA.
+    // Con el signo al revés la pantorrilla se iba hacia delante (hiperextensión).
+    this.rodL.rotation.x = p.rodL;
+    this.rodR.rotation.x = p.rodR;
     this.tobL.rotation.x = p.tobL;
     this.tobR.rotation.x = p.tobR;
     this.homL.rotation.set(p.homLx, 0, p.homLz);
@@ -646,8 +659,11 @@ export class Rig {
     this.codL.rotation.x = p.codL;
     this.codR.rotation.x = p.codR;
     this.torso.rotation.set(p.torsoX, p.torsoY, p.torsoZ);
-    this.torso.position.y = p.bob;
-    this.torso.position.x = p.sway;
+    // La cadera gira al revés que el pecho: es lo que hace natural el braceo.
+    this.pelvis.rotation.y = -p.torsoY;
+    // Subida y balanceo mueven el muñeco entero, no solo el tronco.
+    this.cuerpo.position.y = p.bob;
+    this.cuerpo.position.x = p.sway;
   }
 
   /** Enciende o apaga el equipo por piezas. */

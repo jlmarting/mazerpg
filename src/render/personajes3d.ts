@@ -406,6 +406,9 @@ export class Rig {
   private tCaida = 0;
   private ultima: { x: number; z: number } | null = null;
   private giroY = 0;
+  /** Velocidad real de la entidad en celdas por segundo (se mide, no se supone). */
+  private velocidad = 0;
+  private dt = 0;
   private pose: Pose = { ...POSE_QUIETA };
 
   private torso: THREE.Group;
@@ -481,7 +484,15 @@ export class Rig {
     if (!this.ultima) { this.ultima = { x, z }; return; }
     const dx = x - this.ultima.x;
     const dz = z - this.ultima.z;
-    if (dx * dx + dz * dz > 1e-8) this.giroY = Math.atan2(dx, dz);
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    if (dist > 1e-6) {
+      this.giroY = Math.atan2(dx, dz);
+      // Suavizado: el paso no debe latigar cuando el bucle va a saltos.
+      const v = dist / Math.max(1e-3, this.dt);
+      this.velocidad += (v - this.velocidad) * 0.35;
+    } else {
+      this.velocidad += (0 - this.velocidad) * 0.25;
+    }
     this.ultima = { x, z };
     this.raiz.rotation.y = this.giroY;
   }
@@ -489,8 +500,11 @@ export class Rig {
   /** Avanza la animación. Las poses se mezclan: nunca hay un salto seco. */
   update(dt: number): void {
     this.t += dt;
+    this.dt = dt;
     const S = this.estado;
-    if (S === 'walking') this.fase += dt * 8.2;
+    // La zancada avanza con la velocidad medida: si corre, las piernas corren;
+    // si va despacio, no patina.
+    if (S === 'walking') this.fase += dt * (3.2 + 2.0 * Math.min(6, this.velocidad));
     // El juego marca el ataque 500 ms: la animación debe caber en esa ventana.
     if (S === 'attacking') this.atk = Math.min(1, this.atk + dt / 0.55);
     if (S === 'fallen') this.tCaida = Math.min(1, this.tCaida + dt / 0.55);

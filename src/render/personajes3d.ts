@@ -58,7 +58,7 @@ export function personajes3dActivos(): boolean {
 }
 
 type GrupoRig =
-  | 'torso' | 'cuello' | 'casco' | 'petoT' | 'escL' | 'armaR'
+  | 'torso' | 'cuello' | 'casco' | 'petoT' | 'escL' | 'armaR' | 'vaina'
   | 'cadL' | 'cadR' | 'rodL' | 'rodR' | 'tobL' | 'tobR'
   | 'homL' | 'homR' | 'codL' | 'codR' | 'munL' | 'munR';
 
@@ -166,6 +166,7 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   if (nombre.startsWith('casco_')) return 'casco';
   if (nombre.startsWith('escudo')) return 'escL';
   if (nombre.startsWith('arma_') || nombre.startsWith('sword_')) return 'armaR';
+  if (nombre === 'vaina' || nombre.startsWith('vaina_')) return 'vaina';
 
   if (nombre.startsWith('pelo_')) {
     return !variantes || nombre.startsWith(`pelo_${variantes.pelo}__`) ? 'cuello' : null;
@@ -265,6 +266,9 @@ export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'cader
     case 'homR': return [proto.hombroMm, y(Z.hombro), 0];
     case 'codR': return [proto.hombroMm, y(Z.codo), 0];
     case 'munR': case 'armaR': return [proto.hombroMm, y(Z.muneca), 0];
+    // la vaina cuelga de la cadera: si pivotase en el pecho, al inclinarse
+    // hacia delante saldría volando
+    case 'vaina': return [0, y(Z.cadera), 0];
     default: return [0, 0, 0];
   }
 }
@@ -465,6 +469,7 @@ export class Rig {
   private tobL: THREE.Group; private tobR: THREE.Group;
   private homL: THREE.Group; private homR: THREE.Group;
   private codL: THREE.Group; private codR: THREE.Group;
+  private vainaG: THREE.Group;
 
   constructor(proto: Proto, altoCeldas: number) {
     this.proto = proto;
@@ -497,6 +502,9 @@ export class Rig {
 
     this.cuello = grupo(0, -mm(Z.cintura - Z.cuello), 0, this.torso);
     montar(this.cuello, 'cuello'); montar(this.cuello, 'casco');
+
+    this.vainaG = grupo(0, 0, 0, this.pelvis);
+    montar(this.vainaG, 'vaina');
 
     this.cadL = grupo(-proto.caderaMm, 0, 0, this.pelvis);
     this.cadR = grupo(proto.caderaMm, 0, 0, this.pelvis);
@@ -1005,6 +1013,13 @@ export class Rig {
     this.codR.rotation.x = p.codR;
     // Muñeca: si la pose fija un ángulo de hoja en el mundo, se despeja el giro
     // (hoja = muñeca + hombro + codo). Si no, se usa el que venga.
+    // Porte: la espada va ENVAINADA salvo mientras se pelea. Con el arma en la
+    // mano todo el rato, el personaje andaba por el pasillo como con un
+    // paraguas abierto; y si se ocultase sin más, le aparecería una espada de
+    // la nada al atacar. Vaina y espada son excluyentes.
+    const enMano = this.estado === 'attacking' || this.estado === 'defending';
+    this.arma.visible = enMano;
+    if (this.vainaG) this.vainaG.visible = !enMano;
     this.arma.rotation.x = p.hoja !== undefined
       ? p.hoja - (p.homRx + p.codR)
       : 0.30 + (p.munR ?? MUNECA_ARMA);

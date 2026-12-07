@@ -1057,11 +1057,15 @@ export class Renderer3D implements RenderBackend {
     // El equipo sale de lo que lleve puesto la entidad, no de un criterio fijo:
     // el creador de personajes ya guarda las ranuras en `apariencia.piezas`.
     const piezas = entidad.apariencia?.piezas;
+    // El equipo real de la entidad decide también la POSE: con filo ataca con
+    // el arma, sin él pega un puñetazo; con escudo bloquea, sin él se cubre con
+    // los antebrazos. Los NPCs llevan su arma dentro del GLB (sin inventario).
+    const equipoEntidad = (entidad as unknown as { equipo?: Record<string, string | null> }).equipo;
     rig.aplicarEquipo({
       casco: Boolean(piezas?.casco),
       peto: Boolean(piezas?.torso),
-      escudo: false,
-      arma: true,
+      escudo: Boolean(equipoEntidad?.escudo),
+      arma: equipoEntidad ? Boolean(equipoEntidad.mano_derecha) : true,
     });
 
     registro.sprite.visible = false;

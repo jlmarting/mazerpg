@@ -413,6 +413,8 @@ export class Rig {
   private velocidad = 0;
   private dt = 0;
   private pose: Pose = { ...POSE_QUIETA };
+  /** Qué lleva encima: decide si ataca con filo o con el puño, y cómo se defiende. */
+  private equipo = { arma: true, escudo: false };
   /** Piezas de cada pie y sus cajas locales, para saber dónde tocan el suelo. */
   private pies: { grupo: THREE.Object3D; malla: THREE.Mesh }[] = [];
 
@@ -486,7 +488,7 @@ export class Rig {
     // El arma cuelga del puño con su propio nodo: así se inclina hacia atrás y
     // la hoja no barre el suelo al andar (con 11,7 de hoja llegaba a -2,1).
     this.arma = grupo(0, 0, 0, munR);
-    this.arma.rotation.x = 0.75;   // positiva = hoja hacia atrás
+    this.arma.rotation.x = 0.30;   // positiva = hoja hacia atrás
     montar(this.arma, 'armaR');
   }
 
@@ -615,9 +617,10 @@ export class Rig {
       tobL: izq.tob, tobR: der.tob,
       // Brazos en contrafase con la pierna del mismo lado.
       homLx: -0.55 * Math.sin(f), homLz: -0.30,
-      homRx: 0.55 * Math.sin(f), homRz: 0.22,
+      homRx: -0.10 + 0.34 * Math.sin(f), homRz: 0.22,
       codL: -0.34 - 0.30 * Math.max(0, Math.sin(f)),
-      codR: -0.24 - 0.30 * Math.max(0, -Math.sin(f)),
+      // el brazo del arma va más alto: la hoja no puede colgar hasta el suelo
+      codR: -1.15 - 0.25 * Math.max(0, -Math.sin(f)),
       // Cadera y hombros giran al revés; el cuerpo sube en el apoyo.
       torsoX: 0.05, torsoY: -0.09 * Math.sin(f), torsoZ: 0.02 * dosFases,
       // Al abrirse las piernas el cuerpo baja: el pie de apoyo se queda en el suelo.
@@ -627,43 +630,93 @@ export class Rig {
     };
   }
 
-  /** Ataque: anticipación, golpe con sobrepaso y recuperación, con tiempos distintos. */
+  /** El ataque depende del arma: con filo es un tajo, sin nada es un puño. */
   private poseAtacar(): Pose {
+    return this.equipo.arma ? this.poseTajo() : this.posePunetazo();
+  }
+
+  /**
+   * Tajo: sube el arma por encima de la cabeza, golpea hacia delante y abajo y
+   * acaba con el brazo EXTENDIDO, no colgando. Con el brazo colgando la hoja
+   * termina dentro de la propia pierna.
+   */
+  private poseTajo(): Pose {
     const a = this.atk;
-    // 0-0,28 se arma; 0,28-0,44 golpea; el resto recupera.
-    const arma = easeOutCubic(Math.min(1, a / 0.28));
-    const golpe = a > 0.28 ? easeInQuad(Math.min(1, (a - 0.28) / 0.16)) : 0;
+    const arma = easeOutCubic(Math.min(1, a / 0.26));
+    const golpe = a > 0.26 ? easeInQuad(Math.min(1, (a - 0.26) / 0.16)) : 0;
     const vuelve = a > 0.52 ? easeOutCubic(Math.min(1, (a - 0.52) / 0.40)) : 0;
-    const peso = 1 - 0.55 * vuelve;       // el cuerpo se relaja al recuperar
-    const retroceso = arma * (1 - golpe);
+    const peso = 1 - 0.5 * vuelve;
+    const retro = arma * (1 - golpe);
     return {
-      cadL: 0.26 * arma - 0.30 * golpe, cadR: -0.18 * arma + 0.12 * golpe,
-      rodL: 0.22 * arma + 0.16 * golpe, rodR: 0.10 * arma,
-      tobL: 0.10 * arma, tobR: 0.04 * arma,
-      // El golpe acaba delante y abajo, no detrás de la espalda: el filo
-      // tiene que verse al terminar.
-      homRx: (-2.15 * retroceso - 0.60 * golpe) * peso,
-      homRz: (0.16 - 0.70 * golpe) * peso,
-      codR: (-1.15 * retroceso - 0.25 * golpe) * peso,
-      homLx: (0.20 * arma + 0.25 * golpe) * peso, homLz: 0.34,
-      codL: -0.62,
-      torsoX: (-0.30 * retroceso + 0.50 * golpe) * peso,
-      torsoY: (0.42 * retroceso - 0.85 * golpe) * peso,
-      torsoZ: 0.10 * golpe,
-      bob: -0.10 * golpe, sway: -0.22 * golpe, caida: 0,
+      cadL: 0.18 * arma - 0.34 * golpe, cadR: -0.14 * arma + 0.20 * golpe,
+      rodL: 0.20 * arma + 0.28 * golpe, rodR: 0.12 * arma,
+      tobL: 0.06 * arma, tobR: 0.04 * arma,
+      homRx: (-2.40 * retro - 1.40 * golpe) * peso,
+      homRz: (0.16 - 0.06 * golpe) * peso,
+      codR: (-1.35 * retro - 0.10 * golpe) * peso,
+      homLx: (0.18 * arma - 0.30 * golpe) * peso, homLz: -0.34,
+      codL: -0.90,
+      torsoX: (-0.16 * retro + 0.34 * golpe) * peso,
+      torsoY: (0.34 * retro - 0.62 * golpe) * peso,
+      torsoZ: 0.06 * golpe,
+      bob: -0.25 * golpe, sway: -0.18 * golpe, caida: 0,
     };
   }
 
-  /** Guardia: peso atrás, escudo arriba y respiración lenta. */
-  private poseDefender(): Pose {
-    const respira = Math.sin(this.t * 1.6);
+  /** Puñetazo: jab recto con la derecha, la izquierda guarda la cara. */
+  private posePunetazo(): Pose {
+    const a = this.atk;
+    const carga = easeOutCubic(Math.min(1, a / 0.22));
+    const golpe = a > 0.22 ? easeInQuad(Math.min(1, (a - 0.22) / 0.14)) : 0;
+    const vuelve = a > 0.48 ? easeOutCubic(Math.min(1, (a - 0.48) / 0.40)) : 0;
+    const peso = 1 - 0.5 * vuelve;
+    const atras = carga * (1 - golpe);
     return {
-      cadL: 0.18, cadR: -0.12, rodL: 0.30, rodR: 0.10, tobL: 0.12, tobR: 0.04,
-      homLx: -1.35 - 0.05 * respira, homLz: 0.72,
-      homRx: 0.16, homRz: -0.22,
-      codL: -1.15, codR: -0.42,
-      torsoX: 0.12, torsoY: -0.16, torsoZ: 0.02 * respira,
-      bob: -0.18 + 0.03 * respira, sway: -0.10, caida: 0,
+      cadL: 0.10 * carga - 0.26 * golpe, cadR: -0.10 * carga + 0.16 * golpe,
+      rodL: 0.18 * carga + 0.22 * golpe, rodR: 0.12 * carga,
+      tobL: 0.04 * carga, tobR: 0.04 * carga,
+      homRx: (-0.95 * atras - 1.55 * golpe) * peso,
+      homRz: (0.20 - 0.26 * golpe) * peso,
+      // del codo doblado (-2,0) al extendido (0), no más allá: el codo no
+      // dobla hacia atrás
+      codR: (-2.00 * carga + 2.00 * golpe) * peso,
+      homLx: (-0.55 * carga - 0.25 * golpe) * peso, homLz: -0.40,
+      codL: -1.95 * carga - 0.30,
+      torsoX: (0.10 * carga + 0.16 * golpe) * peso,
+      torsoY: (0.26 * atras - 0.44 * golpe) * peso,
+      torsoZ: 0.04 * golpe,
+      bob: -0.18 * golpe, sway: -0.14 * golpe, caida: 0,
+    };
+  }
+
+  /** Defensa: con escudo se pone delante; sin escudo, guardia con los antebrazos. */
+  private poseDefender(): Pose {
+    return this.equipo.escudo ? this.poseBloqueoEscudo() : this.poseGuardiaBrazos();
+  }
+
+  /** Escudo al frente, el arma atrás lista para contestar. */
+  private poseBloqueoEscudo(): Pose {
+    const r = Math.sin(this.t * 1.5);
+    return {
+      cadL: 0.22, cadR: -0.14, rodL: 0.34, rodR: 0.14, tobL: 0.12, tobR: 0.04,
+      homLx: -1.50 - 0.04 * r, homLz: -0.60,
+      homRx: 0.26, homRz: 0.24,
+      codL: -1.55, codR: -1.15,
+      torsoX: 0.14, torsoY: -0.20, torsoZ: 0.02 * r,
+      bob: -0.45 + 0.02 * r, sway: -0.12, caida: 0,
+    };
+  }
+
+  /** Sin escudo: los dos antebrazos delante de la cara, codos cerrados. */
+  private poseGuardiaBrazos(): Pose {
+    const r = Math.sin(this.t * 1.7);
+    return {
+      cadL: 0.20, cadR: -0.12, rodL: 0.36, rodR: 0.22, tobL: 0.12, tobR: 0.06,
+      homLx: -1.20 - 0.03 * r, homLz: -0.34,
+      homRx: -1.05 - 0.03 * r, homRz: 0.30,
+      codL: -2.05, codR: -2.05,
+      torsoX: 0.18, torsoY: -0.06, torsoZ: 0.02 * r,
+      bob: -0.60 + 0.02 * r, sway: -0.06, caida: 0,
     };
   }
 
@@ -673,8 +726,8 @@ export class Rig {
     return {
       cadL: 0.04, cadR: -0.03, rodL: 0.06, rodR: 0.04, tobL: 0, tobR: 0,
       homLx: 0.04 * respira, homLz: -0.30,
-      homRx: -0.03 * respira, homRz: 0.16,
-      codL: -0.42, codR: -0.26,
+      homRx: -0.14 + 0.03 * respira, homRz: 0.22,
+      codL: -0.42, codR: -1.30,
       torsoX: 0.02 * respira, torsoY: 0.02 * Math.sin(this.t * 0.7), torsoZ: 0,
       bob: 0.05 * respira, sway: 0.02 * respira, caida: 0,
     };
@@ -704,6 +757,9 @@ export class Rig {
     this.codL.rotation.x = p.codL;
     this.codR.rotation.x = p.codR;
     this.torso.rotation.set(p.torsoX, p.torsoY, p.torsoZ);
+    // La cabeza se queda quieta mientras el pecho se inclina: sin esto, cada
+    // paso hace cabecear al muñeco como un muñeco de resorte.
+    this.cuello.rotation.x = -p.torsoX * 0.55;
     // La cadera gira al revés que el pecho: es lo que hace natural el braceo.
     this.pelvis.rotation.y = -p.torsoY;
     // Subida y balanceo mueven el muñeco entero, no solo el tronco.
@@ -717,6 +773,9 @@ export class Rig {
       ['casco', equipo.casco], ['petoT', equipo.peto],
       ['escL', equipo.escudo], ['armaR', equipo.arma],
     ];
+    // La pose depende del equipo, no solo la visibilidad: puño o filo, escudo
+    // o antebrazos.
+    this.equipo = { arma: equipo.arma, escudo: equipo.escudo };
     for (const [clave, visible] of visibilidad) {
       const geo = this.proto.grupos[clave];
       if (!geo) continue;

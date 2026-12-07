@@ -370,9 +370,18 @@ interface Pose {
   codL: number; codR: number;
   torsoX: number; torsoY: number; torsoZ: number;
   bob: number; sway: number; caida: number;
-  /** Giro extra de la muñeca (la empuñadura): un brazo de verdad no la lleva fija. */
+  /** Giro extra de la muñeca (la empuñadura), cuando se quiere a mano. */
   munR?: number;
+  /**
+   * Ángulo del MUNDO que debe llevar la hoja (0 = hacia abajo, π = hacia arriba).
+   * Si está, la muñeca se calcula para cumplirlo: la dirección de la hoja es
+   * muñeca + hombro + codo, y el brazo cambia en cada pose.
+   */
+  hoja?: number;
 }
+
+/** Giro de muñeca con el que se lleva el arma fuera del ataque. */
+const MUNECA_ARMA = -2.19;
 
 const POSE_QUIETA: Pose = {
   cadL: 0, cadR: 0, rodL: 0, rodR: 0, tobL: 0, tobR: 0,
@@ -394,6 +403,7 @@ function mezclarPose(a: Pose, b: Pose, k: number): Pose {
     torsoZ: m(a.torsoZ, b.torsoZ),
     bob: m(a.bob, b.bob), sway: m(a.sway, b.sway), caida: m(a.caida, b.caida),
     munR: m(a.munR ?? 0, b.munR ?? 0),
+    hoja: b.hoja,
   };
 }
 
@@ -626,7 +636,7 @@ export class Rig {
       // Cadera y hombros giran al revés; el cuerpo sube en el apoyo.
       torsoX: 0.05, torsoY: -0.09 * Math.sin(f), torsoZ: 0.02 * dosFases,
       // Al abrirse las piernas el cuerpo baja: el pie de apoyo se queda en el suelo.
-      munR: -2.19,
+      hoja: 3.22,
       bob: -0.80 * Math.abs(Math.sin(f)),
       sway: 0.30 * Math.sin(f),
       caida: 0,
@@ -707,7 +717,7 @@ export class Rig {
       homRx: -0.35, homRz: 0.26,
       codL: -2.05, codR: -0.90,
       torsoX: 0.14, torsoY: -0.20, torsoZ: 0.02 * r,
-      bob: -0.45 + 0.02 * r, sway: -0.12, caida: 0, munR: -2.19,
+      bob: -0.45 + 0.02 * r, sway: -0.12, caida: 0, hoja: 3.22,
     };
   }
 
@@ -720,7 +730,7 @@ export class Rig {
       homRx: -1.05 - 0.03 * r, homRz: 0.30,
       codL: -2.05, codR: -2.05,
       torsoX: 0.18, torsoY: -0.06, torsoZ: 0.02 * r,
-      bob: -0.60 + 0.02 * r, sway: -0.06, caida: 0,
+      bob: -0.60 + 0.02 * r, sway: -0.06, caida: 0, hoja: 3.22,
     };
   }
 
@@ -733,7 +743,7 @@ export class Rig {
       homRx: -0.35 + 0.03 * respira, homRz: 0.26,
       codL: -0.42, codR: -0.90,
       torsoX: 0.02 * respira, torsoY: 0.02 * Math.sin(this.t * 0.7), torsoZ: 0,
-      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0, munR: -2.19,
+      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0, hoja: 3.22,
     };
   }
 
@@ -760,7 +770,11 @@ export class Rig {
     this.homR.rotation.set(p.homRx, 0, p.homRz);
     this.codL.rotation.x = p.codL;
     this.codR.rotation.x = p.codR;
-    this.arma.rotation.x = 0.30 + (p.munR ?? 0);
+    // Muñeca: si la pose fija un ángulo de hoja en el mundo, se despeja el giro
+    // (hoja = muñeca + hombro + codo). Si no, se usa el que venga.
+    this.arma.rotation.x = p.hoja !== undefined
+      ? p.hoja - (p.homRx + p.codR)
+      : 0.30 + (p.munR ?? MUNECA_ARMA);
     this.torso.rotation.set(p.torsoX, p.torsoY, p.torsoZ);
     // La cabeza se queda quieta mientras el pecho se inclina: sin esto, cada
     // paso hace cabecear al muñeco como un muñeco de resorte.

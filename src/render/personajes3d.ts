@@ -664,7 +664,7 @@ export class Rig {
       // Cadera y hombros giran al revés; el cuerpo sube en el apoyo.
       torsoX: 0.05, torsoY: -0.09 * Math.sin(f), torsoZ: 0.02 * dosFases,
       // Al abrirse las piernas el cuerpo baja: el pie de apoyo se queda en el suelo.
-      hoja: 3.22,
+      hoja: -0.05,
       bob: -0.80 * Math.abs(Math.sin(f)),
       sway: 0.30 * Math.sin(f),
       caida: 0,
@@ -872,7 +872,7 @@ export class Rig {
       homRx: 0.30 * sube, homRz: (0.45 + 0.40 * sube) * peso, codR: -0.75 * peso,
       homLx: (-0.95 * sube) * peso, homLz: -0.75 * peso, codL: -0.90 * peso,
       torsoX: -0.30 * sube * peso, torsoY: 0.10 * sube * peso, torsoZ: 0,
-      bob: -0.05 * sube, sway: -0.06 * sube, caida: 0, hoja: 3.22,
+      bob: -0.05 * sube, sway: -0.06 * sube, caida: 0, hoja: -0.05,
     };
   }
 
@@ -922,7 +922,7 @@ export class Rig {
       homRx: -0.35, homRz: 0.26,
       codL: -2.05, codR: -0.90,
       torsoX: 0.14, torsoY: -0.20, torsoZ: 0.02 * r,
-      bob: -0.45 + 0.02 * r, sway: -0.12, caida: 0, hoja: 3.22,
+      bob: -0.45 + 0.02 * r, sway: -0.12, caida: 0, hoja: -0.05,
     };
   }
 
@@ -935,7 +935,7 @@ export class Rig {
       codL: -0.55,
       homRx: -0.40, homRz: 0.30, codR: -0.95,
       torsoX: 0.10, torsoY: -0.16, torsoZ: 0.02 * r,
-      bob: -0.40 + 0.02 * r, sway: -0.10, caida: 0, hoja: 3.22,
+      bob: -0.40 + 0.02 * r, sway: -0.10, caida: 0, hoja: -0.05,
     };
   }
 
@@ -947,7 +947,7 @@ export class Rig {
       homLx: -0.55, homLz: -0.45, codL: -1.85,
       homRx: -0.45, homRz: 0.35, codR: -1.95,
       torsoX: -0.30 + 0.02 * r, torsoY: -0.12, torsoZ: 0.10,
-      bob: -0.55, sway: -0.16, caida: 0, hoja: 3.22,
+      bob: -0.55, sway: -0.16, caida: 0, hoja: -0.05,
     };
   }
   /** Sin escudo: los dos antebrazos delante de la cara, codos cerrados. */
@@ -959,7 +959,7 @@ export class Rig {
       homRx: -1.05 - 0.03 * r, homRz: 0.30,
       codL: -2.05, codR: -2.05,
       torsoX: 0.18, torsoY: -0.06, torsoZ: 0.02 * r,
-      bob: -0.60 + 0.02 * r, sway: -0.06, caida: 0, hoja: 3.22,
+      bob: -0.60 + 0.02 * r, sway: -0.06, caida: 0, hoja: -0.05,
     };
   }
 
@@ -972,7 +972,7 @@ export class Rig {
       homRx: -0.35 + 0.03 * respira, homRz: 0.26,
       codL: -0.42, codR: -0.90,
       torsoX: 0.02 * respira, torsoY: 0.02 * Math.sin(this.t * 0.7), torsoZ: 0,
-      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0, hoja: 3.22,
+      bob: 0.05 * respira, sway: 0.02 * respira, caida: 0, hoja: -0.05,
     };
   }
 

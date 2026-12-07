@@ -678,7 +678,9 @@ export class Rig {
     // 0,00-0,30 carga · 0,30-0,44 golpe · 0,44-1 vuelta
     const arriba = easeOutCubic(Math.min(1, a / 0.30));
     const golpe = a > 0.30 ? easeInQuad(Math.min(1, (a - 0.30) / 0.14)) : 0;
-    const vuelve = a > 0.44 ? easeOutCubic(Math.min(1, (a - 0.44) / 0.36)) : 0;
+    // el golpe se sostiene 0,44-0,52 para que el ojo vea la punta al frente;
+    // la vuelta ocupa el resto y termina justo en a = 0,80
+    const vuelve = a > 0.52 ? easeOutCubic(Math.min(1, (a - 0.52) / 0.28)) : 0;
     const peso = 1 - vuelve;                    // vuelve ENTERO al reposo
     const alza = arriba * (1 - golpe);           // mano arriba y abierta
     return {
@@ -699,8 +701,10 @@ export class Rig {
       torsoY: (-0.26 * alza + 0.52 * golpe) * peso,
       torsoZ: 0.05 * golpe,
       bob: -0.20 * golpe, sway: -0.14 * golpe, caida: 0,
-      // la muñeca adelanta el filo en el golpe: la hoja apunta delante-abajo
-      munR: 0.16 + 0.34 * golpe * peso,
+      // La muñeca SNAP en el golpe: medido, con munR = -0,60 la punta queda a la
+      // altura de la mano y 0,30 delante = hoja horizontal apuntando al frente.
+      // Eso es lo que busca un tajo: terminar con el filo delante, no colgando.
+      munR: 0.16 - 0.76 * golpe * peso,
     };
   }
 

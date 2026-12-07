@@ -675,26 +675,35 @@ export class Rig {
    */
   private poseTajo(): Pose {
     const a = this.atk;
-    const arma = easeOutCubic(Math.min(1, a / 0.26));
-    const golpe = a > 0.26 ? easeInQuad(Math.min(1, (a - 0.26) / 0.16)) : 0;
-    const vuelve = a > 0.52 ? easeOutCubic(Math.min(1, (a - 0.52) / 0.40)) : 0;
-    const peso = 1 - 0.5 * vuelve;
-    const retro = arma * (1 - golpe);
+    // 0,00-0,30 carga · 0,30-0,44 golpe · 0,44-1 vuelta
+    const arriba = easeOutCubic(Math.min(1, a / 0.30));
+    const golpe = a > 0.30 ? easeInQuad(Math.min(1, (a - 0.30) / 0.14)) : 0;
+    const vuelve = a > 0.44 ? easeOutCubic(Math.min(1, (a - 0.44) / 0.36)) : 0;
+    const peso = 1 - vuelve;                    // vuelve ENTERO al reposo
+    const alza = arriba * (1 - golpe);           // mano arriba y abierta
     return {
-      cadL: 0.18 * arma - 0.34 * golpe, cadR: -0.14 * arma + 0.20 * golpe,
-      rodL: 0.20 * arma + 0.28 * golpe, rodR: 0.12 * arma,
-      tobL: 0.06 * arma, tobR: 0.04 * arma,
-      homRx: (-2.40 * retro - 1.40 * golpe) * peso,
-      homRz: (0.16 - 0.06 * golpe) * peso,
-      codR: (-1.35 * retro - 0.10 * golpe) * peso,
-      homLx: (0.18 * arma - 0.30 * golpe) * peso, homLz: -0.34,
+      cadL: 0.10 * alza - 0.26 * golpe, cadR: -0.08 * alza + 0.16 * golpe,
+      rodL: 0.14 * alza + 0.26 * golpe, rodR: 0.10 * alza,
+      tobL: 0.04 * alza, tobR: 0.03 * alza,
+      // El hombro sube POR FUERA (homRz positivo lo separa del cuerpo): la hoja
+      // barre por el costado, no por delante del pecho ni por las piernas.
+      homRx: (-2.10 * alza - 1.05 * golpe) * peso,
+      // ...y al golpear CRUZA al otro lado: sin esto el tajo es un hachazo
+      // vertical pegado al costado, que era lo que se veía como 'clavarse la espada'.
+      homRz: (0.18 + 0.58 * alza - 0.62 * golpe) * peso,
+      codR: (-1.75 * alza - 0.30 * golpe) * peso,
+      homLx: (0.14 * alza - 0.24 * golpe) * peso, homLz: -0.34,
       codL: -0.90,
-      torsoX: (-0.16 * retro + 0.34 * golpe) * peso,
-      torsoY: (0.34 * retro - 0.62 * golpe) * peso,
-      torsoZ: 0.06 * golpe,
-      bob: -0.25 * golpe, sway: -0.18 * golpe, caida: 0, munR: 0.16,
+      // el pecho se abre al cargar y se cierra al golpear; la cadera, al revés
+      torsoX: (-0.12 * alza + 0.26 * golpe) * peso,
+      torsoY: (-0.26 * alza + 0.52 * golpe) * peso,
+      torsoZ: 0.05 * golpe,
+      bob: -0.20 * golpe, sway: -0.14 * golpe, caida: 0,
+      // la muñeca adelanta el filo en el golpe: la hoja apunta delante-abajo
+      munR: 0.16 + 0.34 * golpe * peso,
     };
   }
+
 
   /** Puñetazo: jab recto con la derecha, la izquierda guarda la cara. */
   private posePunetazo(): Pose {

@@ -442,6 +442,7 @@ export class Rig {
   private t = 0;
   private fase = 0;
   private atk = 0;
+  private variante = 0;
   private tCaida = 0;
   private ultima: { x: number; z: number } | null = null;
   private giroY = 0;
@@ -537,6 +538,8 @@ export class Rig {
     this.t = 0;
     this.atk = 0;
     this.tCaida = 0;
+    if (estado === 'attacking') this.elegirVariante(this.equipo.arma ? 3 : 4);
+    if (estado === 'defending') this.elegirVariante(2);
     if (veniaDeCaido && estado !== 'fallen') this.raiz.rotation.x = 0;
   }
 
@@ -668,9 +671,40 @@ export class Rig {
     };
   }
 
-  /** El ataque depende del arma: con filo es un tajo, sin nada es un puño. */
+  /**
+   * El ataque depende del arma y rota entre variantes: con filo, tajo vertical,
+   * tajo lateral y estocada; sin nada, jab, cruzado, gancho y patada. La
+   * variante se elige al EMPEZAR el golpe (ver `elegirVariante`), no cada
+   * fotograma: si se eligiera por fotograma, la pose saltaría de un golpe a
+   * otro a mitad de camino.
+   */
   private poseAtacar(): Pose {
-    return this.equipo.arma ? this.poseTajo() : this.posePunetazo();
+    const vs = this.equipo.arma
+      ? [this.poseTajo, this.poseTajoLateral, this.poseEstocada]
+      : [this.poseJab, this.posePunetazo, this.poseGancho, this.posePatada];
+    return vs[this.variante % vs.length].call(this);
+  }
+
+  /** Nombre de la variante en curso, para el banco de pruebas. */
+  nombreVariante(): string {
+    const arma = this.equipo.arma ? ['tajo', 'lateral', 'estocada']
+                                  : ['jab', 'cruzado', 'gancho', 'patada'];
+    const def = this.equipo.escudo ? ['escudo', 'escudo-alto'] : ['guardia', 'esquiva'];
+    if (this.estado === 'attacking') return arma[this.variante % arma.length];
+    if (this.estado === 'defending') return def[this.variante % def.length];
+    return this.estado;
+  }
+
+  /**
+   * Elige variante distinta de la anterior: se sortea entre las n-1 restantes.
+   * Es lo que hace que no salgan dos tajos seguidos y que la pelea no se lea
+   * como el mismo golpe en bucle.
+   */
+  private elegirVariante(n: number): void {
+    if (n < 2) { this.variante = 0; return; }
+    const previa = this.variante % n;
+    const otra = Math.floor(Math.random() * (n - 1));
+    this.variante = otra >= previa ? otra + 1 : otra;
   }
 
   /**
@@ -715,6 +749,133 @@ export class Rig {
 
 
   /** Puñetazo: jab recto con la derecha, la izquierda guarda la cara. */
+  /**
+   * Tajo lateral: la hoja viaja en horizontal, de fuera adentro, a la altura
+   * del pecho. El hombro barre de 1,45 a -1,05 y el pecho gira con él; si el
+   * pecho no gira, el brazo se queda sin recorrido y el golpe no llega.
+   */
+  private poseTajoLateral(): Pose {
+    const a = this.atk;
+    const carga = easeOutCubic(Math.min(1, a / 0.26));
+    const golpe = a > 0.26 ? easeInQuad(Math.min(1, (a - 0.26) / 0.14)) : 0;
+    const vuelve = a > 0.50 ? easeOutCubic(Math.min(1, (a - 0.50) / 0.30)) : 0;
+    const peso = 1 - vuelve;
+    const atras = carga * (1 - golpe);
+    return {
+      cadL: 0.10 * atras - 0.18 * golpe, cadR: -0.08 * atras + 0.14 * golpe,
+      rodL: 0.14 * atras + 0.20 * golpe, rodR: 0.10 * atras,
+      tobL: 0.04 * atras, tobR: 0.03 * atras,
+      homRx: (-1.10 * atras - 1.25 * golpe) * peso,
+      homRz: (1.45 * atras - 1.05 * golpe) * peso,
+      codR: (-1.05 * atras - 0.25 * golpe) * peso,
+      homLx: (0.20 * atras - 0.30 * golpe) * peso, homLz: -0.30,
+      codL: -0.70,
+      torsoX: (-0.06 * atras + 0.10 * golpe) * peso,
+      torsoY: (-0.40 * atras + 0.62 * golpe) * peso,
+      torsoZ: 0.05 * golpe,
+      bob: -0.14 * golpe, sway: -0.10 * golpe, caida: 0,
+      munR: 0.20 * atras - 0.45 * golpe,
+    };
+  }
+
+  /**
+   * Estocada: la hoja sale en línea con el brazo y la pierna izquierda
+   * adelanta. El codo pasa de doblado a extendido y la muñeca pone el filo
+   * al frente, que es el gesto que hace que se lea como punta y no como tajo.
+   */
+  private poseEstocada(): Pose {
+    const a = this.atk;
+    const carga = easeOutCubic(Math.min(1, a / 0.30));
+    const golpe = a > 0.30 ? easeInQuad(Math.min(1, (a - 0.30) / 0.12)) : 0;
+    const vuelve = a > 0.50 ? easeOutCubic(Math.min(1, (a - 0.50) / 0.30)) : 0;
+    const peso = 1 - vuelve;
+    const atras = carga * (1 - golpe);
+    return {
+      cadL: -0.55 * golpe - 0.10 * atras, cadR: 0.28 * golpe,
+      rodL: 0.10 * atras + 0.34 * golpe, rodR: 0.18 * golpe,
+      tobL: 0.10 * golpe, tobR: 0.16 * golpe,
+      homRx: (-0.55 * atras - 1.55 * golpe) * peso,
+      homRz: (0.10 + 0.10 * atras) * peso,
+      codR: -1.85 * atras * peso,
+      homLx: (0.30 * atras - 0.40 * golpe) * peso, homLz: -0.45,
+      codL: -1.30 + 0.30 * golpe,
+      torsoX: (-0.10 * atras + 0.22 * golpe) * peso,
+      torsoY: (-0.25 * atras + 0.30 * golpe) * peso,
+      torsoZ: 0,
+      bob: -0.10 * golpe, sway: 0, caida: 0,
+      munR: 0.20 - 0.80 * golpe,   // medido: en el brazo extendido la hoja necesita -0,60
+    };
+  }
+
+  /** Jab: la izquierda sale recta y rapidísima; la derecha no se mueve de la cara. */
+  private poseJab(): Pose {
+    const a = this.atk;
+    const carga = easeOutCubic(Math.min(1, a / 0.16));
+    const golpe = a > 0.16 ? easeInQuad(Math.min(1, (a - 0.16) / 0.12)) : 0;
+    const vuelve = a > 0.42 ? easeOutCubic(Math.min(1, (a - 0.42) / 0.36)) : 0;
+    const peso = 1 - vuelve;
+    const atras = carga * (1 - golpe);
+    return {
+      cadL: 0.06 * carga - 0.16 * golpe, cadR: -0.05 * carga + 0.10 * golpe,
+      rodL: 0.14 * carga + 0.14 * golpe, rodR: 0.12 * carga,
+      tobL: 0.04 * carga, tobR: 0.04 * carga,
+      homLx: (-1.10 * atras - 1.60 * golpe) * peso, homLz: -0.30,
+      codL: -1.95 * atras * peso,
+      homRx: (-0.75 - 0.10 * golpe) * peso, homRz: 0.30,
+      codR: -2.10 * peso,
+      torsoX: (0.05 * carga + 0.10 * golpe) * peso,
+      torsoY: (0.20 * atras - 0.30 * golpe) * peso,
+      torsoZ: 0.03 * golpe,
+      bob: -0.10 * golpe, sway: 0.04 * golpe, caida: 0, munR: 0.20,
+    };
+  }
+
+  /** Gancho: el codo a la altura del hombro y el puño entra de fuera adentro. */
+  private poseGancho(): Pose {
+    const a = this.atk;
+    const carga = easeOutCubic(Math.min(1, a / 0.22));
+    const golpe = a > 0.22 ? easeInQuad(Math.min(1, (a - 0.22) / 0.14)) : 0;
+    const vuelve = a > 0.46 ? easeOutCubic(Math.min(1, (a - 0.46) / 0.34)) : 0;
+    const peso = 1 - vuelve;
+    const atras = carga * (1 - golpe);
+    return {
+      cadL: 0.08 * carga - 0.10 * golpe, cadR: -0.08 * carga + 0.16 * golpe,
+      rodL: 0.16 * carga + 0.10 * golpe, rodR: 0.14 * carga,
+      tobL: 0.05 * carga, tobR: 0.06 * carga,
+      homLx: (-0.90 * atras - 1.05 * golpe) * peso,
+      homLz: (-1.05 * atras - 0.25 * golpe) * peso,
+      codL: -1.45 * peso,
+      homRx: (-0.80 - 0.10 * golpe) * peso, homRz: 0.28,
+      codR: -2.05 * peso,
+      torsoX: (0.06 * carga + 0.06 * golpe) * peso,
+      torsoY: (0.30 * atras - 0.55 * golpe) * peso,
+      torsoZ: 0.05 * golpe,
+      bob: -0.12 * golpe, sway: 0.05 * golpe, caida: 0, munR: 0.25,
+    };
+  }
+
+  /**
+   * Patada frontal derecha: la rodilla sube doblada y luego la pierna se
+   * extiende. El tronco se echa atrás para no caerse y los brazos se abren.
+   * El apoyo (la izquierda) se dobla: sin eso la patada parece un salto.
+   */
+  private posePatada(): Pose {
+    const a = this.atk;
+    const carga = easeOutCubic(Math.min(1, a / 0.26));
+    const golpe = a > 0.26 ? easeInQuad(Math.min(1, (a - 0.26) / 0.14)) : 0;
+    const vuelve = a > 0.52 ? easeOutCubic(Math.min(1, (a - 0.52) / 0.30)) : 0;
+    const peso = 1 - vuelve;
+    const sube = Math.min(1, carga + 0.6 * golpe) * peso;
+    return {
+      cadL: 0.10 * sube, rodL: 0.30 * sube, tobL: 0.10 * sube,
+      cadR: -1.40 * sube, rodR: 1.15 * sube * (1 - 1.00 * golpe), tobR: -0.20 * golpe,
+      homRx: 0.30 * sube, homRz: (0.45 + 0.40 * sube) * peso, codR: -0.75 * peso,
+      homLx: (-0.95 * sube) * peso, homLz: -0.75 * peso, codL: -0.90 * peso,
+      torsoX: -0.30 * sube * peso, torsoY: 0.10 * sube * peso, torsoZ: 0,
+      bob: -0.05 * sube, sway: -0.06 * sube, caida: 0, hoja: 3.22,
+    };
+  }
+
   private posePunetazo(): Pose {
     const a = this.atk;
     const carga = easeOutCubic(Math.min(1, a / 0.22));
@@ -740,9 +901,15 @@ export class Rig {
     };
   }
 
-  /** Defensa: con escudo se pone delante; sin escudo, guardia con los antebrazos. */
+  /**
+   * Defensa: con escudo, al costado o en alto; sin escudo, guardia de
+   * antebrazos o esquiva echándose atrás.
+   */
   private poseDefender(): Pose {
-    return this.equipo.escudo ? this.poseBloqueoEscudo() : this.poseGuardiaBrazos();
+    const vs = this.equipo.escudo
+      ? [this.poseBloqueoEscudo, this.poseBloqueoAlto]
+      : [this.poseGuardiaBrazos, this.poseEsquiva];
+    return vs[this.variante % vs.length].call(this);
   }
 
   /** Escudo al frente, el arma atrás lista para contestar. */
@@ -759,6 +926,30 @@ export class Rig {
     };
   }
 
+  /** Escudo en alto: bloquea el golpe que baja, con el brazo casi recto. */
+  private poseBloqueoAlto(): Pose {
+    const r = Math.sin(this.t * 1.5);
+    return {
+      cadL: 0.18, cadR: -0.10, rodL: 0.30, rodR: 0.16, tobL: 0.10, tobR: 0.05,
+      homLx: -2.15 - 0.03 * r, homLz: -0.35,
+      codL: -0.55,
+      homRx: -0.40, homRz: 0.30, codR: -0.95,
+      torsoX: 0.10, torsoY: -0.16, torsoZ: 0.02 * r,
+      bob: -0.40 + 0.02 * r, sway: -0.10, caida: 0, hoja: 3.22,
+    };
+  }
+
+  /** Esquiva: se echa atrás y saca la cadera de la línea del golpe. */
+  private poseEsquiva(): Pose {
+    const r = Math.sin(this.t * 1.8);
+    return {
+      cadL: 0.34, cadR: -0.22, rodL: 0.42, rodR: 0.26, tobL: 0.16, tobR: 0.10,
+      homLx: -0.55, homLz: -0.45, codL: -1.85,
+      homRx: -0.45, homRz: 0.35, codR: -1.95,
+      torsoX: -0.30 + 0.02 * r, torsoY: -0.12, torsoZ: 0.10,
+      bob: -0.55, sway: -0.16, caida: 0, hoja: 3.22,
+    };
+  }
   /** Sin escudo: los dos antebrazos delante de la cara, codos cerrados. */
   private poseGuardiaBrazos(): Pose {
     const r = Math.sin(this.t * 1.7);

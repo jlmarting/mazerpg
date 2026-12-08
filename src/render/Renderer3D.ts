@@ -1262,6 +1262,9 @@ export class Renderer3D implements RenderBackend {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const restante = 1 - (Date.now() - whirlwind.inicio) / Math.max(1, whirlwind.duracion);
     if (restante <= 0) return;
+    // Quien lanza el torbellino pega un golpe y gira sobre sí mismo. Arrancar
+    // es idempotente: se puede llamar en cada fotograma que dura el efecto.
+    if (whirlwind.emisor) this.personajes3d.rigDe(whirlwind.emisor)?.torbellino();
     const pos = this.posicionDeEfecto(x, y, offset);
     const yBase = this.alturaEnCelda(y, x);
     const malla = this.efecto(

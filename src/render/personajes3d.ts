@@ -418,6 +418,9 @@ function acotar(v: number, min: number, max: number): number {
 /** Celdas de suelo que recorre el pie plantado durante un apoyo (medido). */
 const ZANCADA = 0.282;
 
+/** Duración del giro del torbellino, igual que el efecto en el juego (800 ms). */
+const DURACION_TORBELLINO = 0.8;
+
 /** Giro de muñeca con el que se lleva el arma fuera del ataque. */
 const MUNECA_ARMA = -2.19;
 
@@ -464,6 +467,10 @@ export class Rig {
   private hundido: number | null = null;
   private ultima: { x: number; z: number } | null = null;
   private giroY = 0;
+  /** Giro de 360° del torbellino: progreso 0..1 y ángulo extra sobre el rumbo. */
+  private girando = false;
+  private tGiro = 0;
+  private giroExtra = 0;
   /** Velocidad real de la entidad en celdas por segundo (se mide, no se supone). */
   private velocidad = 0;
   private dt = 0;
@@ -589,7 +596,24 @@ export class Rig {
       this.velocidad += (0 - this.velocidad) * 0.25;
     }
     this.ultima = { x, z };
-    this.raiz.rotation.y = this.giroY;
+    this.raiz.rotation.y = this.giroY + this.giroExtra;
+  }
+
+  /**
+   * Torbellino: un golpe y un giro completo sobre el eje vertical. Se llama
+   * cada fotograma mientras dura el efecto, así que arrancar es idempotente.
+   */
+  torbellino(): void {
+    if (this.girando) return;
+    this.girando = true;
+    this.tGiro = 0;
+    this.giroExtra = 0;
+    // Reinicia el ataque aunque el personaje ya estuviera atacando: si no, el
+    // golpe se queda en el último fotograma del anterior y no se ve el barrido.
+    this.estado = 'attacking';
+    this.t = 0;
+    this.atk = 0;
+    this.elegirVariante(this.equipo.arma ? 3 : 4);
   }
 
   /** Avanza la animación. Las poses se mezclan: nunca hay un salto seco. */
@@ -614,6 +638,18 @@ export class Rig {
       this.raiz.position.y += this.hundido * a;
     } else {
       this.raiz.rotation.x += (0 - this.raiz.rotation.x) * Math.min(1, dt / 0.12);
+    }
+
+    // Torbellino: 360° en el mismo tiempo que dura el efecto (0,8 s).
+    if (this.girando) {
+      this.tGiro = Math.min(1, this.tGiro + dt / DURACION_TORBELLINO);
+      const t = this.tGiro;
+      this.giroExtra = Math.PI * 2 * (t * t * (3 - 2 * t)); // entra y sale suave
+      if (this.tGiro >= 1) {
+        this.girando = false;
+        this.giroExtra = 0;   // 2π ≡ 0: no hay salto al terminar
+      }
+      this.raiz.rotation.y = this.giroY + this.giroExtra;
     }
 
     const objetivo = this.poseObjetivo();
@@ -1211,6 +1247,11 @@ export class Personajes3D {
     const proto = tintar(base, zonas);
     this.tintados.set(clave, proto);
     return proto;
+  }
+
+  /** Rig ya creado de una entidad, o `null` si aún no tiene. */
+  rigDe(entidad: IEntidadRPG): Rig | null {
+    return this.rigs.get(entidad) ?? null;
   }
 
   /** Suelta el rig de una entidad que ya no se ve. */

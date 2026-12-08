@@ -5101,11 +5101,14 @@ class Game implements IGame {
         }
     }
 
+    // `emisor` viaja con el efecto para que el render sepa a quién hacer girar.
+    emisor.setEstado('attacking', 800);
     this.whirlwinds.push({
         x: emisor.columna,
         y: emisor.fila,
         inicio: ahora,
-        duracion: 800
+        duracion: 800,
+        emisor
     });
 
     if (this.esHost || (!this.mpActivo)) {
@@ -6103,7 +6106,8 @@ class Game implements IGame {
                         x: msg.x,
                         y: msg.y,
                         inicio: Date.now(),
-                        duracion: 800
+                        duracion: 800,
+                        emisor: emisorW,   // también gira en las pantallas ajenas
                     });
                 }
             }

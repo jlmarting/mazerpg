@@ -85,8 +85,9 @@ type GrupoRig =
  */
 export const ALTO_POR_CLASE: Readonly<Record<string, number>> = {
   guerrero: 0.92,
-  // La heroína mide lo mismo: mismo esqueleto, otra cara y otra silueta.
-  guerrero_f: 0.92,
+  // La heroína es un 8% más baja que el héroe: mismo esqueleto y misma
+  // referencia (0,92 × 0,92), no un número elegido a mano.
+  guerrero_f: 0.846,
   explorador: 0.92,
   mago: 0.92,
   goblin: 0.767,
@@ -124,8 +125,9 @@ export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
   // ancha y el pelo largo. Se elige por `apariencia.genero`.
   guerrero_f: {
     url: 'modelos/heroina.glb',
-    hombroX: 3.168,
-    caderaX: 2.172,
+    // hombros 2,95 × 0,96 y cadera 3,85 × 0,60 del perfil `f` de la forja.
+    hombroX: 2.832,
+    caderaX: 2.31,
     variantes: { pelo: 'largo', nariz: 'recta', boca: 'neutra' },
   },
   goblin: {

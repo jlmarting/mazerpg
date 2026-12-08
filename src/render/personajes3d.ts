@@ -220,6 +220,7 @@ export const ITEMS: Record<string, ItemEquipo> = {
   gorjal_acero: { nombre: 'Gorjal de acero', ranura: 'cuello', material: 'acero' },
   peto_acero: { nombre: 'Peto de acero', ranura: 'torso', material: 'acero' },
   tunica_tela: { nombre: 'Túnica de tela', ranura: 'torso', material: 'tela' },
+  gambeson_tela: { nombre: 'Gambesón de tela', ranura: 'torso', material: 'tela' },
   espaldar_acero: { nombre: 'Escudo a la espalda', ranura: 'espalda', material: 'acero' },
   mochila_cuero: { nombre: 'Mochila de cuero', ranura: 'espalda', material: 'cuero' },
   hombreras_acero: { nombre: 'Hombreras de acero', ranura: 'hombros', material: 'acero' },
@@ -232,6 +233,7 @@ export const ITEMS: Record<string, ItemEquipo> = {
   grebas_acero: { nombre: 'Grebas de acero', ranura: 'espinilla', material: 'acero' },
   botas_cuero: { nombre: 'Botas de cuero', ranura: 'pies', material: 'cuero' },
   espada_acero: { nombre: 'Espada de acero', ranura: 'arma', material: 'acero' },
+  falchion_acero: { nombre: 'Falchion de acero', ranura: 'arma', material: 'acero' },
   baston_madera: { nombre: 'Bastón de madera', ranura: 'arma', material: 'madera' },
   arco_madera: { nombre: 'Arco de madera', ranura: 'arma', material: 'madera' },
   carcaj_cuero: { nombre: 'Carcaj de cuero', ranura: 'espalda', material: 'cuero' },
@@ -310,6 +312,10 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   // la pieza no llega a dibujarse (el personaje salía sin capirote ni túnica).
   if (nombre.startsWith('capirote') || nombre.startsWith('capucha')) return 'casco';
   if (nombre.startsWith('tunica')) return 'torso';
+  // Gambesón (tela, ranura torso) y falchion (acero, ranura arma): sin estas
+  // dos líneas el rig los descarta en silencio y el item no se dibuja.
+  if (nombre.startsWith('gambeson')) return 'torso';
+  if (nombre.startsWith('falchion')) return 'armaR';
   if (nombre.startsWith('cinturon')) return 'torso';
   if (nombre.startsWith('baston') || nombre.startsWith('arco')) return 'armaR';
   if (nombre.startsWith('carcaj')) return 'mochila';

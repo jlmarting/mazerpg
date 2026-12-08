@@ -85,6 +85,8 @@ type GrupoRig =
  */
 export const ALTO_POR_CLASE: Readonly<Record<string, number>> = {
   guerrero: 0.92,
+  // La heroína mide lo mismo: mismo esqueleto, otra cara y otra silueta.
+  guerrero_f: 0.92,
   explorador: 0.92,
   mago: 0.92,
   goblin: 0.767,
@@ -117,6 +119,15 @@ export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
     caderaX: 1.872,
     variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
   },
+  // Mismo rig y mismo alto que el guerrero, pero cara y silueta propias: ojos
+  // mucho mas grandes, labios llenos, ceja fina, hombros estrechos, cadera
+  // ancha y el pelo largo. Se elige por `apariencia.genero`.
+  guerrero_f: {
+    url: 'modelos/heroina.glb',
+    hombroX: 3.168,
+    caderaX: 2.172,
+    variantes: { pelo: 'largo', nariz: 'recta', boca: 'neutra' },
+  },
   goblin: {
     url: 'modelos/goblin.glb',
     hombroX: 2.928,
@@ -148,6 +159,13 @@ export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
     variantes: { pelo: 'calvo', nariz: 'ancha', boca: 'carnosa' },
   },
 };
+
+/** Clave del modelo a usar: la clase, o `clase_f` si el avatar es femenino y hay modelo. */
+export function claveModelo(clase: string, genero?: string | null): string {
+  if (!genero) return clase;
+  const conGenero = `${clase}_${genero}`;
+  return Object.prototype.hasOwnProperty.call(MODELOS, conGenero) ? conGenero : clase;
+}
 
 /** ¿Hay altura declarada para esta clase? Si no, se queda en sprite. */
 export function altoDeClase(clase: string): number | null {
@@ -203,7 +221,7 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
     || nombre === 'cola' || nombre === 'borla' || nombre.startsWith('ala_')) return 'torso';
 
   if (nombre === 'cuello' || nombre === 'craneo' || nombre.startsWith('oreja_')
-    || nombre.startsWith('ojo_') || nombre.startsWith('brillo_') || nombre.startsWith('ceja_')
+    || nombre.startsWith('ojo_') || nombre.startsWith('iris_') || nombre.startsWith('pupila_') || nombre.startsWith('labio_') || nombre.startsWith('brillo_') || nombre.startsWith('ceja_')
     || nombre === 'nariz' || nombre === 'boca' || nombre === 'hocico' || nombre === 'pelo'
     || nombre.startsWith('colmillo_') || nombre.startsWith('cuerno_')) return 'cuello';
 

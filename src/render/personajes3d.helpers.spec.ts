@@ -2,7 +2,7 @@
  * Reglas de los personajes 3D que no necesitan WebGL: alturas por clase,
  * traducción de estado y reparto de piezas a articulaciones.
  */
-import { ALTO_POR_CLASE, MODELOS, Z, altoDeClase, estadoDeEntidad, grupoDeNodo, pivoteDe, zonaDeMaterial } from './personajes3d';
+import { ALTO_POR_CLASE, MODELOS, Z, altoDeClase, estadoDeEntidad, grupoDeNodo, pivoteDe, zonaDeMaterial, claveModelo } from './personajes3d';
 import type { IEntidadRPG } from '../types';
 
 let ok = 0;
@@ -113,6 +113,16 @@ assert(pivoteDe('codL', proto)[1] !== pivoteDe('homL', proto)[1], 'codo y hombro
 assert(pivoteDe('cadL', proto)[0] === -proto.caderaMm && pivoteDe('cadR', proto)[0] === proto.caderaMm,
   'las piernas se separan a izquierda y derecha');
 assert(pivoteDe('cuello', proto)[1] > pivoteDe('torso', proto)[1], 'la cabeza va por encima de la cintura');
+
+// --- modelo por género ---------------------------------------------------
+assert(claveModelo('guerrero', 'f') === 'guerrero_f', 'la mujer usa el modelo femenino');
+assert(claveModelo('guerrero', 'm') === 'guerrero', 'el hombre usa el modelo base');
+assert(claveModelo('guerrero') === 'guerrero', 'sin género declarado, el modelo base');
+assert(claveModelo('goblin', 'f') === 'goblin', 'si la clase no tiene versión femenina, cae a la base');
+assert(MODELOS['guerrero_f'] !== undefined && MODELOS['guerrero_f'].url.includes('heroina'),
+  'la clave femenina apunta a su propio GLB');
+assert(grupoDeNodo('labio_sup') === 'cuello', 'los labios van a la cabeza (antes se descartaban)');
+assert(grupoDeNodo('iris_l') === 'cuello', 'el iris va a la cabeza (antes se descartaba)');
 
 console.log(`\n${ok}/${total} comprobaciones`);
 if (ok !== total) {

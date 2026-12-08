@@ -400,7 +400,7 @@ export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'cader
     // El torso pivota en la cintura: si pivotase en el suelo, inclinarse
     // sería girar el cuerpo entero como un bolos.
     case 'torso': case 'petoT': case 'espalda': return [0, y(Z.cintura), 0];
-    case 'cuello': case 'casco': return [0, y(Z.cuello), 0];
+    case 'cuello': case 'casco': case 'pelo': return [0, y(Z.cuello), 0];
     case 'cadL': return [-proto.caderaMm, y(Z.cadera), 0];
     case 'rodL': return [-proto.caderaMm, y(Z.rodilla), 0];
     case 'tobL': return [-proto.caderaMm, y(Z.tobillo), 0];
@@ -416,6 +416,23 @@ export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'cader
     // la vaina cuelga de la cadera: si pivotase en el pecho, al inclinarse
     // hacia delante saldría volando
     case 'vaina': return [0, y(Z.cadera), 0];
+    // Todas las demás piezas van MONTADAS en el nodo de un miembro, así que su
+    // pivote es el de ese nodo. Sin caso caían en el `default` [0,0,0]: la
+    // geometría no se recentraba y la pieza aparecía desplazada hacia arriba
+    // justo la altura del padre — el pelo salía flotando sobre la coronilla.
+    case 'homT': case 'mochila': return [0, y(Z.cintura), 0];
+    case 'faldL': return [-proto.caderaMm, y(Z.cadera), 0];
+    case 'faldR': return [proto.caderaMm, y(Z.cadera), 0];
+    case 'grebL': return [-proto.caderaMm, y(Z.rodilla), 0];
+    case 'grebR': return [proto.caderaMm, y(Z.rodilla), 0];
+    case 'botL': return [-proto.caderaMm, y(Z.tobillo), 0];
+    case 'botR': return [proto.caderaMm, y(Z.tobillo), 0];
+    case 'bracL': return [-proto.hombroMm, y(Z.codo), 0];
+    case 'bracR': return [proto.hombroMm, y(Z.codo), 0];
+    case 'homAL': return [-proto.hombroMm, y(Z.hombro), 0];
+    case 'homAR': return [proto.hombroMm, y(Z.hombro), 0];
+    case 'guantL': return [-proto.hombroMm, y(Z.muneca), 0];
+    case 'guantR': return [proto.hombroMm, y(Z.muneca), 0];
     default: return [0, 0, 0];
   }
 }

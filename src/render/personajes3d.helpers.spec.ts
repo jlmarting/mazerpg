@@ -171,3 +171,19 @@ console.log(`\n${ok}/${total} comprobaciones`);
 if (ok !== total) {
   throw new Error('hay comprobaciones sin pasar');
 }
+
+
+// Todo grupo del rig va montado en un nodo, y ningún nodo está a ras de suelo.
+// El `default` de pivoteDe devolvía [0,0,0]: la geometría no se recentraba y la
+// pieza aparecía desplazada la altura de su nodo — el pelo flotaba sobre la
+// coronilla en el juego.
+const GRUPOS = [
+  'torso', 'cuello', 'casco', 'pelo', 'petoT', 'escL', 'armaR', 'vaina', 'espalda',
+  'cadL', 'cadR', 'rodL', 'rodR', 'tobL', 'tobR', 'homL', 'homR', 'codL', 'codR',
+  'munL', 'munR', 'homT', 'homAL', 'homAR', 'guantL', 'guantR', 'bracL', 'bracR',
+  'faldL', 'faldR', 'grebL', 'grebR', 'botL', 'botR', 'mochila',
+] as const;
+for (const g of GRUPOS) {
+  assert(pivoteDe(g, proto)[1] > 0, g + ' pivota en el suelo: la pieza saldrá desplazada');
+}
+assert(pivoteDe('pelo', proto)[1] === Z.cuello, 'el pelo pivota con la cabeza, como el cuello');

@@ -63,6 +63,7 @@ type GrupoRig =
   | 'homL' | 'homR' | 'codL' | 'codR' | 'munL' | 'munR'
   // piezas de armadura con grupo propio: cuelgan del mismo hueso que el miembro
   // que cubren, para poder apagarlas sin quedarse sin brazo.
+  | 'pelo'
   | 'homT' | 'homAL' | 'homAR' | 'guantL' | 'guantR'
   | 'bracL' | 'bracR' | 'faldL' | 'faldR'
   | 'grebL' | 'grebR' | 'botL' | 'botR' | 'mochila';
@@ -171,6 +172,7 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   // El lado va como token suelto: `bota_l_suela`, `hombrera_r_lame1`, `brazal_l`.
   const lado = (n: string): 'L' | 'R' => (n.split('_').includes('l') ? 'L' : 'R');
   if (nombre === 'gorjal') return 'casco';
+  if (nombre === 'faldar') return 'petoT';
   if (nombre.startsWith('hombrera_')) return 'homT';
   if (nombre.startsWith('rerebrazal_')) return lado(nombre) === 'L' ? 'homAL' : 'homAR';
   if (nombre.startsWith('guantelete_')) return lado(nombre) === 'L' ? 'guantL' : 'guantR';
@@ -187,7 +189,8 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   if (nombre === 'vaina' || nombre.startsWith('vaina_')) return 'vaina';
 
   if (nombre.startsWith('pelo_')) {
-    return !variantes || nombre.startsWith(`pelo_${variantes.pelo}__`) ? 'cuello' : null;
+    // su propio grupo: con el casco puesto no puede asomar por la cúpula
+    return !variantes || nombre.startsWith(`pelo_${variantes.pelo}__`) ? 'pelo' : null;
   }
   if (nombre.startsWith('nariz_')) {
     return !variantes || nombre === `nariz_${variantes.nariz}` ? 'cuello' : null;
@@ -541,7 +544,7 @@ export class Rig {
     montar(this.torso, 'homT'); montar(this.torso, 'mochila');
 
     this.cuello = grupo(0, -mm(Z.cintura - Z.cuello), 0, this.torso);
-    montar(this.cuello, 'cuello'); montar(this.cuello, 'casco');
+    montar(this.cuello, 'cuello'); montar(this.cuello, 'casco'); montar(this.cuello, 'pelo');
 
     this.espaldaG = grupo(0, 0, 0, this.torso);
     montar(this.espaldaG, 'espalda');
@@ -1190,7 +1193,7 @@ export class Rig {
   }): void {
     const deCuerpo = equipo.peto;
     const visibilidad: Array<[GrupoRig, boolean]> = [
-      ['casco', equipo.casco], ['petoT', equipo.peto],
+      ['casco', equipo.casco], ['petoT', equipo.peto], ['pelo', !equipo.casco],
       ['escL', equipo.escudo], ['armaR', equipo.arma],
       ['homT', equipo.hombros ?? deCuerpo],
       ['bracL', equipo.brazos ?? deCuerpo], ['bracR', equipo.brazos ?? deCuerpo],

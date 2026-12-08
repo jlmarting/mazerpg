@@ -60,7 +60,11 @@ export function personajes3dActivos(): boolean {
 type GrupoRig =
   | 'torso' | 'cuello' | 'casco' | 'petoT' | 'escL' | 'armaR' | 'vaina' | 'espalda'
   | 'cadL' | 'cadR' | 'rodL' | 'rodR' | 'tobL' | 'tobR'
-  | 'homL' | 'homR' | 'codL' | 'codR' | 'munL' | 'munR';
+  | 'homL' | 'homR' | 'codL' | 'codR' | 'munL' | 'munR'
+  // piezas de armadura con grupo propio: cuelgan del mismo hueso que el miembro
+  // que cubren, para poder apagarlas sin quedarse sin brazo.
+  | 'homT' | 'bracL' | 'bracR' | 'faldL' | 'faldR'
+  | 'grebL' | 'grebR' | 'botL' | 'botR' | 'mochila';
 
 /**
  * Altura de la figura en celdas. Los NPC pequeños van a la altura de su sprite
@@ -163,6 +167,12 @@ export function estadoDeEntidad(entidad: IEntidadRPG): EstadoPersonaje {
 /** Nombre del nodo del GLB → grupo del rig. `null` = no se dibuja. */
 export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variantes']): GrupoRig | null {
   if (nombre === 'peto') return 'petoT';
+  if (nombre.startsWith('hombrera_')) return 'homT';
+  if (nombre.startsWith('brazal_')) return nombre.endsWith('_l') ? 'bracL' : 'bracR';
+  if (nombre.startsWith('faldon_')) return nombre.endsWith('_l') ? 'faldL' : 'faldR';
+  if (nombre.startsWith('greba_')) return nombre.endsWith('_l') ? 'grebL' : 'grebR';
+  if (nombre.startsWith('bota_')) return nombre.endsWith('_l') ? 'botL' : 'botR';
+  if (nombre.startsWith('mochila')) return 'mochila';
   if (nombre.startsWith('casco_')) return 'casco';
   if (nombre.startsWith('espalda')) return 'espalda';
   if (nombre.startsWith('escudo')) return 'escL';
@@ -521,6 +531,7 @@ export class Rig {
 
     this.torso = grupo(0, -mm(Z.cadera - Z.cintura), 0, this.pelvis);
     montar(this.torso, 'torso'); montar(this.torso, 'petoT');
+    montar(this.torso, 'homT'); montar(this.torso, 'mochila');
 
     this.cuello = grupo(0, -mm(Z.cintura - Z.cuello), 0, this.torso);
     montar(this.cuello, 'cuello'); montar(this.cuello, 'casco');
@@ -540,6 +551,10 @@ export class Rig {
     montar(this.cadL, 'cadL'); montar(this.cadR, 'cadR');
     montar(this.rodL, 'rodL'); montar(this.rodR, 'rodR');
     montar(this.tobL, 'tobL'); montar(this.tobR, 'tobR');
+    // armadura de pierna: grupo propio, mismo hueso (se apaga por separado)
+    montar(this.cadL, 'faldL'); montar(this.cadR, 'faldR');
+    montar(this.rodL, 'grebL'); montar(this.rodR, 'grebR');
+    montar(this.tobL, 'botL'); montar(this.tobR, 'botR');
     for (const g of [this.tobL, this.tobR]) {
       const malla = g.children.find((o): o is THREE.Mesh => (o as THREE.Mesh).isMesh === true);
       if (malla) { malla.geometry.computeBoundingBox(); this.pies.push({ grupo: g, malla }); }
@@ -551,6 +566,7 @@ export class Rig {
     this.codR = grupo(0, -mm(Z.hombro - Z.codo), 0, this.homR);
     montar(this.homL, 'homL'); montar(this.homR, 'homR');
     montar(this.codL, 'codL'); montar(this.codR, 'codR');
+    montar(this.codL, 'bracL'); montar(this.codR, 'bracR');
     const munL = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codL);
     const munR = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codR);
     montar(munL, 'munL');
@@ -1158,10 +1174,21 @@ export class Rig {
   }
 
   /** Enciende o apaga el equipo por piezas. */
-  aplicarEquipo(equipo: { casco: boolean; peto: boolean; escudo: boolean; arma: boolean }): void {
+  aplicarEquipo(equipo: {
+    casco: boolean; peto: boolean; escudo: boolean; arma: boolean;
+    /** Sin indicarlo, la armadura del cuerpo va con el peto: son un juego. */
+    hombros?: boolean; brazos?: boolean; faldon?: boolean; piernas?: boolean; mochila?: boolean;
+  }): void {
+    const deCuerpo = equipo.peto;
     const visibilidad: Array<[GrupoRig, boolean]> = [
       ['casco', equipo.casco], ['petoT', equipo.peto],
       ['escL', equipo.escudo], ['armaR', equipo.arma],
+      ['homT', equipo.hombros ?? deCuerpo],
+      ['bracL', equipo.brazos ?? deCuerpo], ['bracR', equipo.brazos ?? deCuerpo],
+      ['faldL', equipo.faldon ?? deCuerpo], ['faldR', equipo.faldon ?? deCuerpo],
+      ['grebL', equipo.piernas ?? deCuerpo], ['grebR', equipo.piernas ?? deCuerpo],
+      ['botL', equipo.piernas ?? deCuerpo], ['botR', equipo.piernas ?? deCuerpo],
+      ['mochila', equipo.mochila ?? false],
     ];
     // La pose depende del equipo, no solo la visibilidad: puño o filo, escudo
     // o antebrazos.

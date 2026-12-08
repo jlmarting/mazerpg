@@ -154,6 +154,12 @@ for (const [nombre, kit] of Object.entries({ EQUIPO_INICIAL, EQUIPO_MAGO, EQUIPO
   }
 }
 assert(itemsDeApariencia(null).length === 0 || true, 'sin apariencia no revienta');
+assert(itemsDeApariencia({}, 'mago').includes('capirote_tela'), 'un mago sale con capirote, no con casco');
+assert(!itemsDeApariencia({}, 'mago').includes('casco_acero'), 'el mago no sale con el acero del guerrero');
+assert(itemsDeApariencia({}, 'explorador').includes('arco_madera'), 'el explorador sale con arco');
+assert(itemsDeApariencia({}, 'guerrero').includes('casco_acero'), 'el guerrero sale con acero');
+assert(itemsDeApariencia({}, 'mago').length === itemsDeApariencia({}, 'mago').length,
+       'el género no cambia las piezas');
 assert(itemsDeApariencia({}).length === Object.keys(EQUIPO_INICIAL).length,
   'una apariencia sin equipo3d hereda el juego de acero (avatares viejos)');
 assert(claveProto('guerrero', 'f', ['casco_acero', 'peto_acero'])

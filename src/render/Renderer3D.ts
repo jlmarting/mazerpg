@@ -1131,7 +1131,7 @@ export class Renderer3D implements RenderBackend {
 
     // El modelo se elige por clase Y género, y encima se montan los items que
     // lleve puestos: el equipo no es de ninguna clase.
-    this.personajes3d.prepararEquipo(clase, entidad.apariencia?.genero, itemsDeApariencia(entidad.apariencia));
+    this.personajes3d.prepararEquipo(clase, entidad.apariencia?.genero, itemsDeApariencia(entidad.apariencia, clase));
     // `escalaVisual` es el zoom del sprite (1,5 en los enemigos): no es el tamaño
     // del cuerpo. El rig mide lo que diga la tabla de la clase, o los NPCs
     // saldrían un 50 % más altos de lo que dice su clase.

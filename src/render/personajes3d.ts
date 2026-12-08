@@ -18,7 +18,7 @@ import type { GLTFLoader as CargadorGLTF } from 'three/examples/jsm/loaders/GLTF
 import type { mergeGeometries as FusionarGeometrias } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { IEntidadRPG } from '../types';
 import type { RanuraEquipo } from '../core/avatarTintes';
-import { EQUIPO_INICIAL } from '../config/apariencia';
+import { EQUIPO_INICIAL, EQUIPO_POR_CLASE } from '../config/apariencia';
 
 /**
  * Cargador y fusionador se importan en diferido: con la bandera apagada este
@@ -241,8 +241,13 @@ export const ITEMS: Record<string, ItemEquipo> = {
  * Un avatar guardado antes de los items no trae `equipo3d`: se le pone el juego
  * de acero de siempre para que no aparezca desnudo.
  */
-export function itemsDeApariencia(a?: { equipo3d?: Partial<Record<RanuraEquipo, string | null>> } | null): string[] {
-  const puesto = a?.equipo3d ?? EQUIPO_INICIAL;
+export function itemsDeApariencia(
+  a?: { equipo3d?: Partial<Record<RanuraEquipo, string | null>> } | null,
+  clase?: string,
+): string[] {
+  // Sin equipo propio, el de la clase: un mago no sale con la armadura del
+  // guerrero. El género no interviene: mismas piezas, distinto cuerpo.
+  const puesto = a?.equipo3d ?? (clase ? EQUIPO_POR_CLASE[clase] : undefined) ?? EQUIPO_INICIAL;
   return Object.values(puesto).filter((id): id is string => !!id && id in ITEMS).sort();
 }
 
@@ -1440,7 +1445,7 @@ export class Personajes3D {
     const existente = this.rigs.get(entidad);
     if (existente) return existente;
     const genero = entidad.apariencia?.genero;
-    const clave = claveProto(clase, genero, itemsDeApariencia(entidad.apariencia));
+    const clave = claveProto(clase, genero, itemsDeApariencia(entidad.apariencia, clase));
     const base = this.protos.get(clave) ?? this.protos.get(claveModelo(clase, genero));
     if (!base) return null;
     const rig = new Rig(this.protoConAspecto(entidad, clave, base), altoCeldas);

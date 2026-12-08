@@ -66,19 +66,11 @@ export const EQUIPO_MAGO: Partial<Record<RanuraEquipo, string>> = {
   arma: 'baston_madera',
 };
 
-/** Explorador: cuero, capucha y mochila. */
+/**
+ * Explorador: cuero y tela, capucha, carcaj y arco. No hay "arquera": es el
+ * mismo equipo con cuerpo femenino. La clase no está en las piezas.
+ */
 export const EQUIPO_EXPLORADOR: Partial<Record<RanuraEquipo, string>> = {
-  cabeza: 'capucha_cuero',
-  torso: 'tunica_tela',
-  cintura: 'cinturon_cuero',
-  cadera: 'vaina_cuero',
-  pies: 'botas_cuero',
-  espalda: 'mochila_cuero',
-  arma: 'espada_acero',
-};
-
-/** Arquera: cuero, capucha, arco y carcaj. */
-export const EQUIPO_ARQUERA: Partial<Record<RanuraEquipo, string>> = {
   cabeza: 'capucha_cuero',
   torso: 'tunica_tela',
   cintura: 'cinturon_cuero',
@@ -111,6 +103,13 @@ export const APARIENCIA_DEFECTO: Record<string, { formato: 1; zonas: Record<Zona
   explorador: { formato: 1, zonas: { piel: '#f2c9a0', pelo: '#4a301a', torso: '#143c1e', piernas: '#8b5a2b' }, genero: 'm', piezas: { pelo: null, torso: null, piernas: null, casco: null }, equipo3d: { ...EQUIPO_EXPLORADOR } },
   mago: { formato: 1, zonas: { piel: '#f2c9a0', pelo: '#463c5a', torso: '#2d1455', piernas: '#cdcde1' }, genero: 'm', piezas: { pelo: null, torso: null, piernas: null, casco: null }, equipo3d: { ...EQUIPO_MAGO } },
   guerrero: { formato: 1, zonas: { piel: '#f2c9a0', pelo: '#5a2220', torso: '#525b74', piernas: '#d7cfc0' }, genero: 'm', piezas: { pelo: null, torso: null, piernas: null, casco: null }, equipo3d: { ...EQUIPO_INICIAL } },
+};
+
+/** Equipo con el que sale cada clase. El género no cambia las piezas. */
+export const EQUIPO_POR_CLASE: Record<string, Partial<Record<RanuraEquipo, string>>> = {
+  guerrero: EQUIPO_INICIAL,
+  explorador: EQUIPO_EXPLORADOR,
+  mago: EQUIPO_MAGO,
 };
 
 export const UMBRAL_TINTE = 40;

@@ -63,7 +63,8 @@ type GrupoRig =
   | 'homL' | 'homR' | 'codL' | 'codR' | 'munL' | 'munR'
   // piezas de armadura con grupo propio: cuelgan del mismo hueso que el miembro
   // que cubren, para poder apagarlas sin quedarse sin brazo.
-  | 'homT' | 'bracL' | 'bracR' | 'faldL' | 'faldR'
+  | 'homT' | 'homAL' | 'homAR' | 'guantL' | 'guantR'
+  | 'bracL' | 'bracR' | 'faldL' | 'faldR'
   | 'grebL' | 'grebR' | 'botL' | 'botR' | 'mochila';
 
 /**
@@ -167,11 +168,17 @@ export function estadoDeEntidad(entidad: IEntidadRPG): EstadoPersonaje {
 /** Nombre del nodo del GLB → grupo del rig. `null` = no se dibuja. */
 export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variantes']): GrupoRig | null {
   if (nombre === 'peto') return 'petoT';
+  // El lado va como token suelto: `bota_l_suela`, `hombrera_r_lame1`, `brazal_l`.
+  const lado = (n: string): 'L' | 'R' => (n.split('_').includes('l') ? 'L' : 'R');
+  if (nombre === 'gorjal') return 'casco';
   if (nombre.startsWith('hombrera_')) return 'homT';
-  if (nombre.startsWith('brazal_')) return nombre.endsWith('_l') ? 'bracL' : 'bracR';
-  if (nombre.startsWith('faldon_')) return nombre.endsWith('_l') ? 'faldL' : 'faldR';
-  if (nombre.startsWith('greba_')) return nombre.endsWith('_l') ? 'grebL' : 'grebR';
-  if (nombre.startsWith('bota_')) return nombre.endsWith('_l') ? 'botL' : 'botR';
+  if (nombre.startsWith('rerebrazal_')) return lado(nombre) === 'L' ? 'homAL' : 'homAR';
+  if (nombre.startsWith('guantelete_')) return lado(nombre) === 'L' ? 'guantL' : 'guantR';
+  if (nombre.startsWith('brazal_') || nombre.startsWith('codal_')) return lado(nombre) === 'L' ? 'bracL' : 'bracR';
+  if (nombre.startsWith('quijote_') || nombre.startsWith('faldon_')
+      || nombre.startsWith('escarcela_')) return lado(nombre) === 'L' ? 'faldL' : 'faldR';
+  if (nombre.startsWith('greba_') || nombre.startsWith('rodillera_')) return lado(nombre) === 'L' ? 'grebL' : 'grebR';
+  if (nombre.startsWith('bota_')) return lado(nombre) === 'L' ? 'botL' : 'botR';
   if (nombre.startsWith('mochila')) return 'mochila';
   if (nombre.startsWith('casco_')) return 'casco';
   if (nombre.startsWith('espalda')) return 'espalda';
@@ -567,9 +574,11 @@ export class Rig {
     montar(this.homL, 'homL'); montar(this.homR, 'homR');
     montar(this.codL, 'codL'); montar(this.codR, 'codR');
     montar(this.codL, 'bracL'); montar(this.codR, 'bracR');
+    montar(this.homL, 'homAL'); montar(this.homR, 'homAR');
     const munL = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codL);
     const munR = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codR);
     montar(munL, 'munL');
+    montar(munL, 'guantL'); montar(munR, 'guantR');
     // El escudo va en un grupo propio para poder girarlo alrededor del antebrazo
     // (el roll de la muñeca gira la cara del escudo del costado al frente sin
     // tocar la pose del brazo).
@@ -1185,6 +1194,8 @@ export class Rig {
       ['escL', equipo.escudo], ['armaR', equipo.arma],
       ['homT', equipo.hombros ?? deCuerpo],
       ['bracL', equipo.brazos ?? deCuerpo], ['bracR', equipo.brazos ?? deCuerpo],
+      ['homAL', equipo.brazos ?? deCuerpo], ['homAR', equipo.brazos ?? deCuerpo],
+      ['guantL', equipo.brazos ?? deCuerpo], ['guantR', equipo.brazos ?? deCuerpo],
       ['faldL', equipo.faldon ?? deCuerpo], ['faldR', equipo.faldon ?? deCuerpo],
       ['grebL', equipo.piernas ?? deCuerpo], ['grebR', equipo.piernas ?? deCuerpo],
       ['botL', equipo.piernas ?? deCuerpo], ['botR', equipo.piernas ?? deCuerpo],

@@ -445,7 +445,10 @@ export class Renderer3D implements RenderBackend {
       nodo.fogables.push({
         mesh: suelo,
         celdas: mallaSuelo.celdasVertice,
-        base: mallaSuelo.base,
+        // COPIA, no la misma: `aplicarNieblaNodo` escribe el resultado encima
+        // de `base`. Compartiendo el array, cada pasada de niebla multiplicaba
+        // lo ya oscurecido y el suelo acababa en negro absoluto para siempre.
+        base: mallaSuelo.base.slice(),
         esquinas: mallaSuelo.esquinas,
       });
     }
@@ -499,7 +502,7 @@ export class Renderer3D implements RenderBackend {
             mesh.castShadow = true;
             mesh.receiveShadow = true;
             grupo.add(mesh);
-            nodo.fogables.push({ mesh, celdas: parte.celdas, base });
+            nodo.fogables.push({ mesh, celdas: parte.celdas, base: (base as Float32Array).slice() });
             return mesh;
           };
 
@@ -922,10 +925,29 @@ export class Renderer3D implements RenderBackend {
     this.ultimaNieblaMs = ahora;
     const fadeMs = this.persistenciaNiebla ?? config.TIEMPO_DESVANECIMIENTO_NIEBLA;
 
+    const nodoJugador = this.nodoDelJugador();
     for (const nodo of this.nodos.values()) {
-      if (nodo.niebla !== 'viva') continue;
+      // El nodo donde esta el jugador se refresca SIEMPRE, aunque su plan diga
+      // 'bake'. Con la politica de bake la niebla se cocia una vez, en el estado
+      // en que el nodo se creo: si se creo lejos, el suelo quedaba negro para
+      // siempre y solo se veia iluminado el sitio del que venias.
+      const viveAqui = nodo === nodoJugador;
+      if (nodo.niebla !== 'viva' && !viveAqui) continue;
       this.aplicarNieblaNodo(nodo, ahora, fadeMs);
     }
+  }
+
+  /** Nodo del grafo de mundo en el que esta el jugador (o null). */
+  private nodoDelJugador(): Nodo3D | null {
+    const yo = this.entidadLocal;
+    if (!yo) return null;
+    for (const nodo of this.nodos.values()) {
+      const t = nodo.transform;
+      const c = yo.visualColumna - t.dc;
+      const f = yo.visualFila - t.df;
+      if (c >= -0.5 && f >= -0.5 && c < nodo.columnas + 0.5 && f < nodo.filas + 0.5) return nodo;
+    }
+    return null;
   }
 
   /** Una pasada de niebla: cada tick si es `viva`, una sola vez si es `bake`. */
@@ -1237,6 +1259,11 @@ export class Renderer3D implements RenderBackend {
     const pos = this.posicionDeEfecto(x, y, offset);
     const color = typeof proyectil.color === 'string' ? proyectil.color : '#ff8844';
     const yBase = this.alturaEnCelda(y, x);
+    // El proyectil iba a 0,5 fijos sobre el suelo: media celda es la altura de
+    // la cabeza, asi que una bola roja quieta se leia como "algo flota sobre el
+    // personaje". Ahora sube y baja en arco mientras vuela.
+    const pct = typeof proyectil?.pct === 'number' ? Math.min(1, Math.max(0, proyectil.pct)) : 0;
+    const arco = Math.sin(pct * Math.PI) * 0.35;
     const malla = this.efecto(
       proyectil,
       () => ({
@@ -1245,7 +1272,7 @@ export class Renderer3D implements RenderBackend {
       }),
       pos.x,
       pos.z,
-      yBase + 0.5,
+      yBase + 0.40 + arco,
       1,
     );
     // La bola de fuego no debe ser una canica lisa: late como una llama.

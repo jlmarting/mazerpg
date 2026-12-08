@@ -166,6 +166,19 @@ export class Renderer3D implements RenderBackend {
     this.escena = new THREE.Scene();
     this.escena.background = new THREE.Color(0x03050e);
 
+    // Suelo de fondo: los nodos lejanos (o los que aun no tienen malla) no
+    // dibujan suelo, y lo que se veia era el vacio del fondo: manchas negras
+    // que se leian como agujeros en el mapa. Un plano grande por debajo de las
+    // baldosas lo tapa sin tapar nada del juego.
+    const fondoSuelo = new THREE.Mesh(
+      new THREE.PlaneGeometry(400, 400),
+      new THREE.MeshBasicMaterial({ color: 0x1b2536 }),
+    );
+    fondoSuelo.rotation.x = -Math.PI / 2;
+    fondoSuelo.position.y = -0.06;
+    fondoSuelo.renderOrder = -1;
+    this.escena.add(fondoSuelo);
+
     this.camara = new THREE.PerspectiveCamera(FOV, 1, 0.1, 400);
 
     this.ambiental = new THREE.AmbientLight(0xffffff, 1.35);
@@ -732,15 +745,29 @@ export class Renderer3D implements RenderBackend {
       }))
       .sort((a, b) => a.d - b.d)
       .slice(0, this.lucesAntorcha.length);
+    // Las cuatro luces se reasignan a las antorchas mas cercanas al cambiar de
+    // sala. Colocandolas de golpe (lo que hacia antes) la luz saltaba de una
+    // antorcha a otra y la habitacion entera cambiaba de golpe: se veia como si
+    // la iluminacion fuese erratica. Se interpolan posicion e intensidad.
+    const k = 0.14;
     this.lucesAntorcha.forEach((luz, i) => {
       const c = cercanas[i];
       if (!c) {
-        luz.intensity = 0;
+        luz.intensity += (0 - luz.intensity) * k;
         return;
       }
-      luz.position.set(c.v.x + t.dc, c.v.y, c.v.z + t.df);
-      luz.intensity = 22;
+      luz.position.x += (c.v.x + t.dc - luz.position.x) * k;
+      luz.position.y += (c.v.y - luz.position.y) * k;
+      luz.position.z += (c.v.z + t.df - luz.position.z) * k;
+      luz.intensity += (22 - luz.intensity) * k;
     });
+
+    // La direccional viaja con el jugador. Con el frustum de sombra fijo (±26)
+    // y la luz clavada en el origen, al alejarse la sombra se salia del mapa y
+    // las salas se iluminaban de forma distinta segun donde estuvieras.
+    this.direccional.position.set(centro.x - 6, 14, centro.z + 8);
+    this.direccional.target.position.set(centro.x, 0, centro.z);
+    this.direccional.target.updateMatrixWorld();
   }
 
   /** Sombras reales en escritorio; en móvil se quedan en blob por presupuesto. */
@@ -752,10 +779,12 @@ export class Renderer3D implements RenderBackend {
     this.direccional.castShadow = !esMovil;
     this.direccional.shadow.mapSize.set(1024, 1024);
     const camaraSombra = this.direccional.shadow.camera;
-    camaraSombra.left = -26;
-    camaraSombra.right = 26;
-    camaraSombra.top = 26;
-    camaraSombra.bottom = -26;
+    // ±16 y no ±26: la luz sigue al jugador, asi que no hace falta cubrir el
+    // nivel entero y la sombra gana resolucion.
+    camaraSombra.left = -16;
+    camaraSombra.right = 16;
+    camaraSombra.top = 16;
+    camaraSombra.bottom = -16;
     camaraSombra.near = 1;
     camaraSombra.far = 90;
     camaraSombra.updateProjectionMatrix();
@@ -1379,6 +1408,12 @@ export class Renderer3D implements RenderBackend {
     const x = (punto.x * 0.5 + 0.5) * this.canvas.width;
     const y = (-punto.y * 0.5 + 0.5) * this.canvas.height;
     const offset = { colOffset: 0, filaOffset: 0 } as CameraOffset;
+    // La barra del PROPIO jugador flotaba sobre su cabeza como una pastilla
+    // verde suelta (su vida ya esta en el HUD). Las de los demas si se dibujan.
+    if (entidad === this.entidadLocal) {
+      if (debeRotular(entidad, true)) this.hud.dibujarEtiquetaNombre(entidad, x, y, config.TAMANO_CELDA);
+      return;
+    }
     this.hud.dibujarBarraVida(
       entidad,
       offset,

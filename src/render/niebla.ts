@@ -25,7 +25,9 @@ export interface AjustesNiebla {
 export const CLAVE_NIEBLA = 'mazerpg.niebla';
 
 export const NIEBLA_DEFECTO: AjustesNiebla = {
-  noVisto: 1,
+  // 1 dejaba el suelo sin explorar en negro puro y se leia como un agujero en
+  // el mapa. A 0,85 sigue siendo "no lo has visto" pero se adivina la silueta.
+  noVisto: 0.85,
   recordado: 0.42,
   suave: true,
 };

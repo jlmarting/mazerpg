@@ -1,32 +1,20 @@
 /**
  * Desniveles visuales del mundo 3D.
  *
- * La lógica sigue siendo 2D: la altura **no** cambia colisión ni red. Solo
- * cambia la `y` del suelo, de las entidades y de la cámara. Zonas de 12×12
- * celdas comparten altura para que los escalones sean legibles.
+ * El suelo **es plano**. Antes las zonas de 12x12 celdas subian o bajaban hasta
+ * 28 cm, y esos escalones costaban mas de lo que aportaban: entidades que
+ * flotaban o se hundian al cruzar de zona, props apoyados a distinta altura que
+ * su baldosa, una camara que daba tirones y costuras visibles en el suelo.
+ *
+ * Solo queda el agua, que es una depresion real del terreno y no un escalon:
+ * las celdas de agua siguen hundidas.
  */
 import type { Celda } from '../world/Celda';
 
+/** Cunato se hunde una celda de agua respecto al suelo. */
 export const ALTURA_AGUA = -0.45;
-export const ALTURAS_ZONA = [0, 0, 0, 0.28, -0.22] as const;
 
-/** Altura visual de una zona (determinista por nodo). */
-export function alturaDeZona(fila: number, columna: number, semilla: number): number {
-  const zf = Math.floor(fila / 12);
-  const zc = Math.floor(columna / 12);
-  let h = (zf * 73856093) ^ (zc * 19349663) ^ (semilla * 83492791);
-  h = Math.abs(h);
-  return ALTURAS_ZONA[h % ALTURAS_ZONA.length];
-}
-
-/** Altura visual del suelo de una celda. */
-export function alturaDeCelda(
-  celda: Celda,
-  fila: number,
-  columna: number,
-  semilla: number,
-): number {
-  if (celda.tipoTerreno === 'agua') return ALTURA_AGUA;
-  if (!celda.esTransitable) return 0;
-  return alturaDeZona(fila, columna, semilla);
+/** Altura visual del suelo de una celda. Plano salvo el agua, que esta hundida. */
+export function alturaDeCelda(celda: Celda): number {
+  return celda.tipoTerreno === 'agua' ? ALTURA_AGUA : 0;
 }

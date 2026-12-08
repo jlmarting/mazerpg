@@ -416,7 +416,6 @@ export class Renderer3D implements RenderBackend {
       suelo.rotation.x = -Math.PI / 2;
       suelo.position.set(entry.nodo.columnas / 2, 0, entry.nodo.filas / 2);
     } else {
-      const semillaSuelo = semillaDeTexto(entry.nodo.id);
       const mallaSuelo = construirSuelo(
         entry.nodo.filas,
         entry.nodo.columnas,
@@ -426,7 +425,7 @@ export class Renderer3D implements RenderBackend {
         },
         (f, c) => {
           const celda = entry.nodo.celdas[f]?.[c];
-          return celda ? alturaDeCelda(celda, f, c, semillaSuelo) : 0;
+          return celda ? alturaDeCelda(celda) : 0;
         },
       );
       const geometriaSuelo = new THREE.BufferGeometry();
@@ -553,7 +552,7 @@ export class Renderer3D implements RenderBackend {
         const mallaProps = construirProps(props, entry.nodo.columnas);
         const alturaDe = (f: number, c: number): number => {
           const celda = entry.nodo.celdas[f]?.[c];
-          return celda ? alturaDeCelda(celda, f, c, nodo.semilla) : 0;
+          return celda ? alturaDeCelda(celda) : 0;
         };
         const subirAlSuelo = (geometria: THREE.BufferGeometry, celdas: Int32Array): void => {
           const atributo = geometria.getAttribute('position') as THREE.BufferAttribute;
@@ -694,7 +693,7 @@ export class Renderer3D implements RenderBackend {
     const f = Math.round(fila);
     const c = Math.round(columna);
     const celda = nodo.celdas[f]?.[c];
-    return celda ? alturaDeCelda(celda, f, c, nodo.semilla) : 0;
+    return celda ? alturaDeCelda(celda) : 0;
   }
 
   private actualizarCamara(config: GameConfig): void {
@@ -714,7 +713,7 @@ export class Renderer3D implements RenderBackend {
       const f = Math.round(centro.z - nodo.transform.df);
       const c = Math.round(centro.x - nodo.transform.dc);
       const celda = nodo.celdas[f]?.[c];
-      if (celda) alturaObjetivo = alturaDeCelda(celda, f, c, nodo.semilla);
+      if (celda) alturaObjetivo = alturaDeCelda(celda);
     }
     this.alturaCamara += (alturaObjetivo - this.alturaCamara) * 0.12;
 

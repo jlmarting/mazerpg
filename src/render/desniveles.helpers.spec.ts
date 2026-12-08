@@ -1,4 +1,4 @@
-import { ALTURA_AGUA, ALTURAS_ZONA, alturaDeCelda, alturaDeZona } from './desniveles';
+import { ALTURA_AGUA, alturaDeCelda } from './desniveles';
 import { Celda } from '../world/Celda';
 
 let ok = 0;
@@ -21,34 +21,22 @@ function celda(extra: Partial<Celda> = {}): Celda {
 }
 
 function main(): void {
-  const a = alturaDeZona(0, 0, 7);
-  const b = alturaDeZona(0, 0, 7);
-  assert(a === b, 'la altura de zona es determinista');
-  assert((ALTURAS_ZONA as ReadonlyArray<number>).includes(a), 'la altura sale del catálogo');
-
-  // Una zona de 12 celdas comparte altura.
-  assert(alturaDeZona(3, 3, 7) === alturaDeZona(11, 11, 7), 'la zona completa comparte altura');
-  assert(alturaDeZona(3, 3, 99) === alturaDeZona(3, 3, 99), 'la semilla no rompe el determinismo');
-
-  assert(alturaDeCelda(celda({ tipoTerreno: 'agua' }), 0, 0, 1) === ALTURA_AGUA, 'el agua está hundida');
-  assert(alturaDeCelda(celda({ esTransitable: false }), 0, 0, 1) === 0, 'los muros no aportan altura de suelo');
-  assert(alturaDeCelda(celda({ cofre: 'hierro', esTransitable: false }), 0, 0, 1) === 0, 'un cofre se queda a nivel');
-
-  let hayNivel = false;
-  let hayHundido = false;
-  for (let f = 0; f < 80; f += 12) {
-    for (let c = 0; c < 80; c += 12) {
-      const h = alturaDeZona(f, c, 42);
-      if (h > 0) hayNivel = true;
-      if (h < 0) hayHundido = true;
-    }
-  }
-  assert(hayNivel, 'el mundo genera zonas elevadas');
-  assert(hayHundido, 'el mundo genera zonas hundidas');
-
+  // El relieve por zonas se retiro: los escalones de 28 cm hacian flotar o
+  // hundir entidades al cruzar de zona. Este spec lo fija para que no vuelva
+  // sin querer.
   const alturas = new Set<number>();
-  for (let f = 0; f < 80; f += 4) for (let c = 0; c < 80; c += 4) alturas.add(alturaDeZona(f, c, 3));
-  assert(alturas.size >= 2, 'el nodo no es plano: conviven varios niveles');
+  for (let f = 0; f < 80; f += 4) for (let c = 0; c < 80; c += 4) alturas.add(alturaDeCelda(celda()));
+  assert(alturas.size === 1 && alturas.has(0), 'el suelo es plano: no hay zonas elevadas ni hundidas');
+
+  assert(alturaDeCelda(celda({ esTransitable: false })) === 0, 'los muros no aportan altura de suelo');
+  assert(alturaDeCelda(celda({ cofre: 'hierro', esTransitable: false })) === 0, 'un cofre se queda a nivel');
+
+  // El agua sigue siendo una depresion real del terreno, no un escalon.
+  assert(alturaDeCelda(celda({ tipoTerreno: 'agua' })) === ALTURA_AGUA, 'el agua esta hundida');
+
+  // Todas las celdas de una misma zona comparten altura (0), comprobado antes
+  // por el relieve; ahora es trivial pero deja claro que no depende de la fila.
+  assert(alturaDeCelda(celda()) === 0, 'una celda normal esta a nivel del suelo');
 
   console.log(`${ok}/${total} ok`);
 }

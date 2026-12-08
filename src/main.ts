@@ -3593,6 +3593,10 @@ class Game implements IGame {
 
         const curX = b.x + (b.targetX - b.x) * b.pct;
         const curY = b.y + (b.targetY - b.y) * b.pct;
+        // El render dibuja `dibX/dibY`; con `x/y` (el origen del disparo) el
+        // proyectil se quedaba clavado en la celda desde la que salió.
+        b.dibX = curX;
+        b.dibY = curY;
         const f = Math.floor(curY);
         const c = Math.floor(curX);
 

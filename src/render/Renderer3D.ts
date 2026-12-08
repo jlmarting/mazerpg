@@ -1183,7 +1183,7 @@ export class Renderer3D implements RenderBackend {
     z: number,
     y: number,
     escala: number,
-  ): void {
+  ): THREE.Mesh | null {
     let registro = this.efectos.get(dueno);
     if (!registro) {
       const { geometria, material } = crear();
@@ -1195,16 +1195,20 @@ export class Renderer3D implements RenderBackend {
     registro.objeto.position.set(x, y, z);
     registro.objeto.scale.setScalar(escala);
     this.efectosVistos.add(dueno);
+    return registro.objeto instanceof THREE.Mesh ? registro.objeto : null;
   }
 
   dibujarProyectil(proyectil: any, offset: CameraOffset, _config: GameConfig): void {
-    const x = proyectil?.x;
-    const y = proyectil?.y;
+    // `dibX/dibY` los pone el bucle con la posicion interpolada del vuelo: `x/y`
+    // son el origen del disparo y con ellos el proyectil se quedaba clavado en
+    // la celda desde la que salio.
+    const x = proyectil?.dibX ?? proyectil?.x;
+    const y = proyectil?.dibY ?? proyectil?.y;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const pos = this.posicionDeEfecto(x, y, offset);
     const color = typeof proyectil.color === 'string' ? proyectil.color : '#ff8844';
     const yBase = this.alturaEnCelda(y, x);
-    this.efecto(
+    const malla = this.efecto(
       proyectil,
       () => ({
         geometria: new THREE.SphereGeometry(0.18, 8, 6),
@@ -1215,6 +1219,8 @@ export class Renderer3D implements RenderBackend {
       yBase + 0.5,
       1,
     );
+    // La bola de fuego no debe ser una canica lisa: late como una llama.
+    if (malla) malla.scale.setScalar(0.85 + 0.25 * Math.sin(Date.now() / 45 + pos.x * 3));
   }
 
   dibujarFreeze(freeze: any, offset: CameraOffset, _config: GameConfig): void {
@@ -1225,7 +1231,7 @@ export class Renderer3D implements RenderBackend {
     if (restante <= 0) return;
     const pos = this.posicionDeEfecto(x, y, offset);
     const yBase = this.alturaEnCelda(y, x);
-    this.efecto(
+    const malla = this.efecto(
       freeze,
       () => ({
         geometria: new THREE.CircleGeometry(1, 24),
@@ -1241,6 +1247,13 @@ export class Renderer3D implements RenderBackend {
       yBase + 0.04,
       freeze.radio ?? 1,
     );
+    if (malla) {
+      // El circulo nace de pie: CircleGeometry vive en el plano XY y hay que
+      // tumbarlo, o se ve como un aro vertical en mitad de la sala.
+      malla.rotation.x = -Math.PI / 2;
+      const mat = malla.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.min(0.3, restante * 0.3 + 0.05);
+    }
   }
 
   dibujarWhirlwind(whirlwind: any, offset: CameraOffset, _config: GameConfig): void {
@@ -1251,7 +1264,7 @@ export class Renderer3D implements RenderBackend {
     if (restante <= 0) return;
     const pos = this.posicionDeEfecto(x, y, offset);
     const yBase = this.alturaEnCelda(y, x);
-    this.efecto(
+    const malla = this.efecto(
       whirlwind,
       () => ({
         geometria: new THREE.TorusGeometry(0.6, 0.08, 6, 20),
@@ -1262,6 +1275,12 @@ export class Renderer3D implements RenderBackend {
       yBase + 0.5,
       1,
     );
+    if (malla) {
+      malla.rotation.x = -Math.PI / 2;          // tumbado, barriendo el suelo
+      malla.rotation.z += 0.35;                  // gira
+      malla.scale.setScalar(0.6 + (1 - restante) * 1.1);  // se abre
+      (malla.material as THREE.MeshBasicMaterial).opacity = Math.max(0, restante);
+    }
   }
 
   dibujarRadar(radar: any, offset: CameraOffset, _config: GameConfig): void {
@@ -1270,7 +1289,8 @@ export class Renderer3D implements RenderBackend {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const pos = this.posicionDeEfecto(x, y, offset);
     const yBase = this.alturaEnCelda(y, x);
-    this.efecto(
+    const restante = 1 - (Date.now() - (radar.inicio ?? 0)) / Math.max(1, radar.duracion ?? 1000);
+    const malla = this.efecto(
       radar,
       () => ({
         geometria: new THREE.RingGeometry(0.85, 1, 24),
@@ -1287,6 +1307,12 @@ export class Renderer3D implements RenderBackend {
       yBase + 0.04,
       1,
     );
+    if (malla) {
+      malla.rotation.x = -Math.PI / 2;
+      const avance = 1 - Math.max(0, Math.min(1, restante));
+      malla.scale.setScalar(0.4 + avance * 5.5);
+      (malla.material as THREE.MeshBasicMaterial).opacity = 0.55 * Math.max(0, restante);
+    }
   }
 
   // --- UI -----------------------------------------------------------------

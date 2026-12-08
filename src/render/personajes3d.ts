@@ -60,6 +60,7 @@ export function personajes3dActivos(): boolean {
 }
 
 type GrupoRig =
+  | 'pelvis'
   | 'torso' | 'cuello' | 'casco' | 'petoT' | 'escL' | 'armaR' | 'vaina' | 'espalda'
   | 'cadL' | 'cadR' | 'rodL' | 'rodR' | 'tobL' | 'tobR'
   | 'homL' | 'homR' | 'codL' | 'codR' | 'munL' | 'munR'
@@ -353,7 +354,7 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   // la pieza que une las dos caderas. El rig del juego NO tiene grupo 'pelvis'
   // (el banco sí): cuelga del torso hasta que se añada, o la pieza se
   // descarta en silencio y el cuerpo aparece partido por la cadera.
-  if (nombre === 'pelvis') return 'torso';
+  if (nombre === 'pelvis') return 'pelvis';
   if (nombre === 'rotula_cuello' || nombre === 'rotula_cintura' || nombre.startsWith('rotula_cadera_')
     || nombre.startsWith('rotula_hombro_')) return 'torso';
   if (nombre.startsWith('rotula_rodilla_')) return nombre.endsWith('_l') ? 'cadL' : 'cadR';
@@ -406,6 +407,7 @@ export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'cader
   switch (grupo) {
     // El torso pivota en la cintura: si pivotase en el suelo, inclinarse
     // sería girar el cuerpo entero como un bolos.
+    case 'pelvis': return [0, y(Z.cadera), 0];
     case 'torso': case 'petoT': case 'espalda': return [0, y(Z.cintura), 0];
     case 'cuello': case 'casco': case 'pelo': return [0, y(Z.cuello), 0];
     case 'cadL': return [-proto.caderaMm, y(Z.cadera), 0];

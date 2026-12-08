@@ -185,7 +185,9 @@ export class Renderer3D implements RenderBackend {
     this.direccional = new THREE.DirectionalLight(0xfff0d0, 0.45);
     // Linterna del jugador: da calidez y profundidad cerca, y se integra con
     // la penumbra de la niebla.
-    this.linterna = new THREE.PointLight(0xffc27a, 45, 15, 1.5);
+    // 45/15 daba un charco tan corto que casi no se notaba sobre la niebla;
+    // 70/18 lo hace legible sin inundar la escena.
+    this.linterna = new THREE.PointLight(0xffc27a, 70, 18, 1.5);
     this.escena.add(this.linterna);
     for (let i = 0; i < 4; i++) {
       const luz = new THREE.PointLight(0xffa050, 0, 9, 1.6);
@@ -720,7 +722,6 @@ export class Renderer3D implements RenderBackend {
     const posicion = posicionCamara(centro, config.zoom * this.zoomCamara, this.yaw, this.pitch);
     this.camara.position.set(posicion.x, posicion.y + this.alturaCamara, posicion.z);
     this.camara.lookAt(centro.x, this.alturaCamara + 0.35, centro.z);
-    this.linterna.position.set(centro.x, this.alturaCamara + 1.6, centro.z);
     if (this.direccional.castShadow) {
       this.direccional.position.set(centro.x - 10, this.alturaCamara + 20, centro.z + 12);
       this.direccional.target.position.set(centro.x, this.alturaCamara, centro.z);
@@ -1392,6 +1393,15 @@ export class Renderer3D implements RenderBackend {
     this.dibujarBrujula(config);
     this.hud.dibujarUI(game);
     if (this.personajes3dListos) this.personajes3d.actualizar(performance.now());
+
+    // La linterna se coloca AQUI, no en `actualizarCamara`: alli la posicion
+    // visual del heroe todavia es la del fotograma anterior y el charco de luz
+    // se quedaba un paso atras (medido: 1,3 celdas andando). Con la posicion ya
+    // actualizada, el charco nace donde esta el personaje.
+    const heroe = this.entidadLocal;
+    if (heroe) {
+      this.linterna.position.set(heroe.visualColumna, this.alturaCamara + 1.6, heroe.visualFila);
+    }
     this.webgl.render(this.escena, this.camara);
     this.hudCanvas.style.display = this.canvas.style.display === 'none' ? 'none' : 'block';
   }

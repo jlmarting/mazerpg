@@ -129,6 +129,12 @@ assert(!MODELOS['guerrero'].url.includes('guerrero.glb'),
   'el cuerpo del héroe ya no es el GLB con toda la armadura dentro');
 assert(grupoDeNodo('labio_sup') === 'cuello', 'los labios van a la cabeza (antes se descartaban)');
 assert(grupoDeNodo('iris_l') === 'cuello', 'el iris va a la cabeza (antes se descartaba)');
+// items de tela y cuero: si no están en el mapa, no se dibujan
+assert(grupoDeNodo('capirote_copa') === 'casco', 'el capirote va a la cabeza');
+assert(grupoDeNodo('capucha') === 'casco', 'la capucha va a la cabeza');
+assert(grupoDeNodo('tunica') === 'torso', 'la túnica va al torso');
+assert(grupoDeNodo('cinturon') === 'torso', 'el cinturón va al torso');
+assert(grupoDeNodo('baston') === 'armaR', 'el bastón va a la mano');
 
 // --- items: ranuras y equipos por clase ---------------------------------
 assert(Object.keys(ITEMS).length >= 18, 'el catálogo tiene los items del equipo');

@@ -295,6 +295,12 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   if (nombre.startsWith('bota_')) return lado(nombre) === 'L' ? 'botL' : 'botR';
   if (nombre.startsWith('mochila')) return 'mochila';
   if (nombre.startsWith('casco_')) return 'casco';
+  // Items de tela y cuero: sin estas líneas el rig los descarta en silencio y
+  // la pieza no llega a dibujarse (el personaje salía sin capirote ni túnica).
+  if (nombre.startsWith('capirote') || nombre.startsWith('capucha')) return 'casco';
+  if (nombre.startsWith('tunica')) return 'torso';
+  if (nombre.startsWith('cinturon')) return 'torso';
+  if (nombre.startsWith('baston')) return 'armaR';
   if (nombre.startsWith('espalda')) return 'espalda';
   if (nombre.startsWith('escudo')) return 'escL';
   if (nombre.startsWith('arma_') || nombre.startsWith('sword_')) return 'armaR';

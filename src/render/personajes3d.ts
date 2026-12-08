@@ -104,8 +104,11 @@ export const ALTO_POR_CLASE: Readonly<Record<string, number>> = {
 
 /** Alturas de las articulaciones, en unidades de forja (comunes a todos los tipos). */
 export const Z = {
-  tobillo: 1.9, rodilla: 7.3, cadera: 11.7, cintura: 14.2, codo: 13.4,
-  hombro: 18.0, muneca: 9.6, cuello: 19.8,
+  // Esqueleto de 6,5 cabezas: las piernas son la mitad del cuerpo y el cuello
+  // mide 0,3 cabezas. Tiene que coincidir EXACTAMENTE con la Z de la forja o
+  // las piezas se separan de sus huesos.
+  tobillo: 1.05, rodilla: 7.6, cadera: 13.9, cintura: 16.9, codo: 16.3,
+  hombro: 21.7, muneca: 14.0, cuello: 21.9,
 } as const;
 
 interface EsqueletoClase {
@@ -122,7 +125,7 @@ export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
   guerrero: {
     // Cuerpo SIN equipo: el equipo son items aparte (carpeta items/).
     url: 'modelos/cuerpo_m.glb',
-    hombroX: 4.128,
+    hombroX: 3.475,
     caderaX: 1.872,
     variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
   },
@@ -140,7 +143,7 @@ export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
   // equipo inicial. El cuerpo es uno; la clase la define lo que llevas puesto.
   explorador: {
     url: 'modelos/cuerpo_m.glb',
-    hombroX: 4.128,
+    hombroX: 3.475,
     caderaX: 1.872,
     variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
   },
@@ -152,7 +155,7 @@ export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
   },
   mago: {
     url: 'modelos/cuerpo_m.glb',
-    hombroX: 4.128,
+    hombroX: 3.475,
     caderaX: 1.872,
     variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
   },

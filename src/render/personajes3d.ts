@@ -108,7 +108,7 @@ export const Z = {
   // mide 0,3 cabezas. Tiene que coincidir EXACTAMENTE con la Z de la forja o
   // las piezas se separan de sus huesos.
   tobillo: 1.05, rodilla: 7.6, cadera: 13.9, cintura: 16.9, codo: 16.3,
-  hombro: 21.7, muneca: 14.0, cuello: 21.9,
+  hombro: 21.7, muneca: 11.9, cuello: 21.9,
 } as const;
 
 interface EsqueletoClase {

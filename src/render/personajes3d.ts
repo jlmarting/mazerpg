@@ -108,7 +108,7 @@ export const Z = {
   // Esqueleto de 6,5 cabezas: las piernas son la mitad del cuerpo y el cuello
   // mide 0,3 cabezas. Tiene que coincidir EXACTAMENTE con la Z de la forja o
   // las piezas se separan de sus huesos.
-  tobillo: 1.05, rodilla: 7.6, cadera: 13.9, cintura: 16.9, codo: 16.3,
+  tobillo: 1.05, rodilla: 7.6, cadera: 13.9, espina: 14.2, cintura: 16.9, codo: 16.3,
   hombro: 21.7, muneca: 11.9, cuello: 21.9,
 } as const;
 
@@ -411,10 +411,12 @@ export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'cader
   // Cada pieza se centra en SU articulación, no en la del padre: si el
   // antebrazo se centrase en el hombro, la mano quedaría a 4,2 unidades.
   switch (grupo) {
-    // El torso pivota en la cintura: si pivotase en el suelo, inclinarse
-    // sería girar el cuerpo entero como un bolos.
+    // El torso pivota en la ESPINA (la línea de la cadera, 0,3 sobre ella), no
+    // en el punto estrecho de la cintura: ahí es donde dobla una espalda. Con
+    // el pivote en 16,9 el cuerpo giraba por encima de donde debía y el
+    // dobladillo se estiraba en un pliegue que se leía como un corte.
     case 'pelvis': return [0, y(Z.cadera), 0];
-    case 'torso': case 'petoT': case 'espalda': return [0, y(Z.cintura), 0];
+    case 'torso': case 'petoT': case 'espalda': return [0, y(Z.espina), 0];
     case 'cuello': case 'casco': case 'pelo': return [0, y(Z.cuello), 0];
     case 'cadL': return [-proto.caderaMm, y(Z.cadera), 0];
     case 'rodL': return [-proto.caderaMm, y(Z.rodilla), 0];
@@ -435,7 +437,7 @@ export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'cader
     // pivote es el de ese nodo. Sin caso caían en el `default` [0,0,0]: la
     // geometría no se recentraba y la pieza aparecía desplazada hacia arriba
     // justo la altura del padre — el pelo salía flotando sobre la coronilla.
-    case 'homT': case 'mochila': return [0, y(Z.cintura), 0];
+    case 'homT': case 'mochila': return [0, y(Z.espina), 0];
     case 'faldL': return [-proto.caderaMm, y(Z.cadera), 0];
     case 'faldR': return [proto.caderaMm, y(Z.cadera), 0];
     case 'grebL': return [-proto.caderaMm, y(Z.rodilla), 0];
@@ -703,11 +705,15 @@ export class Rig {
     // un agujero. Medido en el arnés: 0 mallas en el grupo.
     montar(this.pelvis, 'pelvis');
 
-    this.torso = grupo(0, -mm(Z.cadera - Z.cintura), 0, this.pelvis);
+    // El eje del tronco es la ESPINA (14,2), no la cintura estrecha (16,9): el
+    // grupo se cuelga a la altura del pivote y sus hijos se miden desde ahí.
+    // Mover UNA de las dos cosas (grupo o recentrado de pivoteDe) salta el
+    // tronco 2,7 unidades: van en pareja.
+    this.torso = grupo(0, -mm(Z.cadera - Z.espina), 0, this.pelvis);
     montar(this.torso, 'torso'); montar(this.torso, 'petoT');
     montar(this.torso, 'homT'); montar(this.torso, 'mochila');
 
-    this.cuello = grupo(0, -mm(Z.cintura - Z.cuello), 0, this.torso);
+    this.cuello = grupo(0, -mm(Z.espina - Z.cuello), 0, this.torso);
     montar(this.cuello, 'cuello'); montar(this.cuello, 'casco'); montar(this.cuello, 'pelo');
 
     this.espaldaG = grupo(0, 0, 0, this.torso);
@@ -734,8 +740,8 @@ export class Rig {
       if (malla) { malla.geometry.computeBoundingBox(); this.pies.push({ grupo: g, malla }); }
     }
 
-    this.homL = grupo(-proto.hombroMm, -mm(Z.cintura - Z.hombro), 0, this.torso);
-    this.homR = grupo(proto.hombroMm, -mm(Z.cintura - Z.hombro), 0, this.torso);
+    this.homL = grupo(-proto.hombroMm, -mm(Z.espina - Z.hombro), 0, this.torso);
+    this.homR = grupo(proto.hombroMm, -mm(Z.espina - Z.hombro), 0, this.torso);
     this.codL = grupo(0, -mm(Z.hombro - Z.codo), 0, this.homL);
     this.codR = grupo(0, -mm(Z.hombro - Z.codo), 0, this.homR);
     montar(this.homL, 'homL'); montar(this.homR, 'homR');

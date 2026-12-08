@@ -107,8 +107,10 @@ assert(pivoteDe('tobL', proto)[1] === Z.tobillo, 'el tobillo pivota en el tobill
 assert(pivoteDe('homL', proto)[1] === Z.hombro, 'el hombro pivota en el hombro');
 assert(pivoteDe('codL', proto)[1] === Z.codo, 'el codo pivota en el codo, no en el hombro');
 assert(pivoteDe('munL', proto)[1] === Z.muneca, 'la muñeca pivota en la muñeca');
-assert(pivoteDe('torso', proto)[1] === Z.cintura,
-  'el torso pivota en la cintura: pivotar en el suelo convierte inclinarse en girar como un bolos');
+assert(pivoteDe('torso', proto)[1] === Z.espina,
+  'el torso pivota en la espina (línea de la cadera), no en el punto estrecho de la cintura');
+assert(Z.espina > Z.cadera && Z.espina < Z.cintura,
+  'la espina va entre la cadera y la cintura: por debajo de la cadera el tronco no dobla');
 assert(pivoteDe('rodL', proto)[1] !== pivoteDe('cadL', proto)[1], 'rodilla y cadera no comparten pivote');
 assert(pivoteDe('codL', proto)[1] !== pivoteDe('homL', proto)[1], 'codo y hombro no comparten pivote');
 assert(pivoteDe('cadL', proto)[0] === -proto.caderaMm && pivoteDe('cadR', proto)[0] === proto.caderaMm,

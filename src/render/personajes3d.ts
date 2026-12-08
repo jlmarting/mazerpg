@@ -690,6 +690,12 @@ export class Rig {
     // pecho gira o el cuerpo baja, los miembros van con él: nada se queda atrás.
     this.cuerpo = grupo(0, 0, 0, this.raiz);
     this.pelvis = grupo(0, mm(Z.cadera), 0, this.cuerpo);
+    // LA MALLA DE LA PELVIS. Faltaba: el grupo existía (el tipo, el pivote y
+    // grupoDeNodo estaban) pero aquí no se montaba nada, así que la geometría
+    // 'pelvis' del GLB se quedaba en el proto sin dueño y el muñeco aparecía
+    // partido por la cadera: entre el dobladillo del torso y los muslos había
+    // un agujero. Medido en el arnés: 0 mallas en el grupo.
+    montar(this.pelvis, 'pelvis');
 
     this.torso = grupo(0, -mm(Z.cadera - Z.cintura), 0, this.pelvis);
     montar(this.torso, 'torso'); montar(this.torso, 'petoT');

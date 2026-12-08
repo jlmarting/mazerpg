@@ -70,7 +70,7 @@ assert(grupoDeNodo('pieza_inventada') === null, 'una pieza desconocida no se dib
 
 // --- variantes de rostro ---------------------------------------------------
 const variantes = { pelo: 'corto', nariz: 'recta', boca: 'neutra' };
-assert(grupoDeNodo('pelo_corto__pelo', variantes) === 'cuello', 'se queda el pelo elegido');
+assert(grupoDeNodo('pelo_corto__pelo', variantes) === 'pelo', 'se queda el pelo elegido, en su grupo (se apaga con el casco)');
 assert(grupoDeNodo('pelo_largo__melena', variantes) === null, 'los peinados no elegidos se tiran');
 assert(grupoDeNodo('nariz_ancha', variantes) === null, 'las narices no elegidas se tiran');
 assert(grupoDeNodo('nariz_recta', variantes) === 'cuello', 'la nariz elegida se queda');

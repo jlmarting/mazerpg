@@ -229,6 +229,8 @@ export const ITEMS: Record<string, ItemEquipo> = {
   botas_cuero: { nombre: 'Botas de cuero', ranura: 'pies', material: 'cuero' },
   espada_acero: { nombre: 'Espada de acero', ranura: 'arma', material: 'acero' },
   baston_madera: { nombre: 'Bastón de madera', ranura: 'arma', material: 'madera' },
+  arco_madera: { nombre: 'Arco de madera', ranura: 'arma', material: 'madera' },
+  carcaj_cuero: { nombre: 'Carcaj de cuero', ranura: 'espalda', material: 'cuero' },
   escudo_acero: { nombre: 'Escudo de acero', ranura: 'escudo', material: 'acero' },
 };
 
@@ -300,7 +302,8 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   if (nombre.startsWith('capirote') || nombre.startsWith('capucha')) return 'casco';
   if (nombre.startsWith('tunica')) return 'torso';
   if (nombre.startsWith('cinturon')) return 'torso';
-  if (nombre.startsWith('baston')) return 'armaR';
+  if (nombre.startsWith('baston') || nombre.startsWith('arco')) return 'armaR';
+  if (nombre.startsWith('carcaj')) return 'mochila';
   if (nombre.startsWith('espalda')) return 'espalda';
   if (nombre.startsWith('escudo')) return 'escL';
   if (nombre.startsWith('arma_') || nombre.startsWith('sword_')) return 'armaR';

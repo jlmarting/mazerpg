@@ -77,6 +77,16 @@ export const EQUIPO_EXPLORADOR: Partial<Record<RanuraEquipo, string>> = {
   arma: 'espada_acero',
 };
 
+/** Arquera: cuero, capucha, arco y carcaj. */
+export const EQUIPO_ARQUERA: Partial<Record<RanuraEquipo, string>> = {
+  cabeza: 'capucha_cuero',
+  torso: 'tunica_tela',
+  cintura: 'cinturon_cuero',
+  pies: 'botas_cuero',
+  espalda: 'carcaj_cuero',
+  arma: 'arco_madera',
+};
+
 /** Guerrero: el juego de acero de siempre. */
 export const EQUIPO_INICIAL: Partial<Record<RanuraEquipo, string>> = {
   cabeza: 'casco_acero',

@@ -135,6 +135,9 @@ assert(grupoDeNodo('capucha') === 'casco', 'la capucha va a la cabeza');
 assert(grupoDeNodo('tunica') === 'torso', 'la túnica va al torso');
 assert(grupoDeNodo('cinturon') === 'torso', 'el cinturón va al torso');
 assert(grupoDeNodo('baston') === 'armaR', 'el bastón va a la mano');
+assert(grupoDeNodo('arco_limbo_sup') === 'armaR', 'el arco va a la mano');
+assert(grupoDeNodo('carcaj') === 'mochila', 'el carcaj va a la espalda');
+assert(!!ITEMS['arco_madera'] && !!ITEMS['carcaj_cuero'], 'arco y carcaj están en el catálogo');
 
 // --- items: ranuras y equipos por clase ---------------------------------
 assert(Object.keys(ITEMS).length >= 18, 'el catálogo tiene los items del equipo');

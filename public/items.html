@@ -46,7 +46,7 @@ const lienzo = document.getElementById('lienzo');
 const escena = new THREE.Scene();
 escena.background = new THREE.Color(0x1b212b);
 const camara = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.02, 60);
-const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -67,7 +67,7 @@ const suelo = new THREE.Mesh(new THREE.CircleGeometry(2.2, 48),
 suelo.rotation.x = -Math.PI / 2;
 escena.add(suelo);
 
-const cargador = new GLTFLoader();
+const cargador = new GLTFLoader(); const SIN_CACHE = '?v=' + Date.now();
 const grupo = new THREE.Group();
 escena.add(grupo);
 
@@ -76,7 +76,7 @@ const cache = new Map();     // 'm/casco_acero' -> scene
 
 async function glb(ruta) {
   if (cache.has(ruta)) return cache.get(ruta);
-  const g = await cargador.loadAsync(ruta);
+  const g = await cargador.loadAsync(ruta + SIN_CACHE);
   const s = g.scene;
   // el exportador ya convierte mm -> m: no hay que reescalar
   s.traverse(o => { if (o.isMesh) { o.material.metalness = Math.min(o.material.metalness ?? 0, 0.35);
@@ -156,6 +156,39 @@ window.__ver = async (cuerpo, conjunto) => {
   await montar();
 };
 window.__cam = (p, t) => { camara.position.set(...p); controles.target.set(...t); controles.update(); };
+
+/**
+ * Cuánto se VE de un item: se renderiza el cuerpo solo y el cuerpo con el item,
+ * y se cuentan los píxeles que cambian. Cero = la pieza está enterrada o tapada;
+ * mucho = se ve. Es la única medida honesta de "el equipo se nota".
+ * Devuelve también los píxeles del cuerpo, para poder dar el porcentaje.
+ */
+window.__pix = async (cuerpo, ranura, id) => {
+  const gl = renderer.getContext();
+  const w = renderer.domElement.width, h = renderer.domElement.height;
+  const leer = () => {
+    renderer.render(escena, camara);
+    const buf = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    return buf;
+  };
+  // se mide SIEMPRE contra el cuerpo desnudo: si no, el "antes" arrastra los
+  // items de la prueba anterior y los números salen idénticos por casta.
+  const conItem = { [ranura]: id };
+  await window.__ver(cuerpo, conItem);
+  const a = leer();
+  await window.__ver(cuerpo, {});
+  const b = leer();
+  let distintos = 0, cuerpo_px = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const ca = a[i] + a[i+1] + a[i+2], cb = b[i] + b[i+1] + b[i+2];
+    if (Math.abs(ca - cb) > 8) distintos++;
+    if (cb > 24) cuerpo_px++;
+  }
+  await window.__ver(cuerpo, conItem);
+  return { item: id, ranura, distintos, cuerpo_px,
+           pct: +(100 * distintos / Math.max(1, cuerpo_px)).toFixed(2) };
+};
 
 renderer.setAnimationLoop(() => { controles.update(); renderer.render(escena, camara); });
 window.__escena = escena; window.__grupo = grupo; window.__listo = true;

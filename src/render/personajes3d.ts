@@ -350,6 +350,10 @@ export function grupoDeNodo(nombre: string, variantes?: EsqueletoClase['variante
   if (nombre === 'hand_r' || nombre === 'pulgar_r') return 'munR';
 
   // Rótulas: la esfera va con el hueso PADRE para que tape la cuña del hijo.
+  // la pieza que une las dos caderas. El rig del juego NO tiene grupo 'pelvis'
+  // (el banco sí): cuelga del torso hasta que se añada, o la pieza se
+  // descarta en silencio y el cuerpo aparece partido por la cadera.
+  if (nombre === 'pelvis') return 'torso';
   if (nombre === 'rotula_cuello' || nombre === 'rotula_cintura' || nombre.startsWith('rotula_cadera_')
     || nombre.startsWith('rotula_hombro_')) return 'torso';
   if (nombre.startsWith('rotula_rodilla_')) return nombre.endsWith('_l') ? 'cadL' : 'cadR';

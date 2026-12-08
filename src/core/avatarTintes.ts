@@ -6,11 +6,21 @@ import { sanearSprite, hashSprite, type SpriteAvatar } from './avatarSprite';
 export type ZonaAvatar = 'piel' | 'pelo' | 'torso' | 'piernas';
 export type RanuraPieza = 'pelo' | 'torso' | 'piernas' | 'casco';
 
+/**
+ * Ranuras del equipo 3D. Dicen DÓNDE va la pieza, no para quién es: un casco
+ * de acero lo lleva igual un guerrero que un mago.
+ */
+export type RanuraEquipo =
+  | 'cabeza' | 'cuello' | 'torso' | 'espalda' | 'hombros' | 'brazos' | 'manos'
+  | 'cintura' | 'cadera' | 'muslo' | 'rodilla' | 'espinilla' | 'pies' | 'arma' | 'escudo';
+
 export interface AparienciaAvatar {
   formato: 1 | 2;
   zonas: Record<ZonaAvatar, string>;
   genero: 'm' | 'f';
   piezas: Record<RanuraPieza, string | null>;
+  /** Items 3D puestos, por ranura: `{ cabeza: 'casco_acero' }`. */
+  equipo3d?: Partial<Record<RanuraEquipo, string | null>>;
   sprite?: SpriteAvatar;
 }
 

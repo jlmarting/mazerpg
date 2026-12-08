@@ -17,6 +17,8 @@ import * as THREE from 'three';
 import type { GLTFLoader as CargadorGLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { mergeGeometries as FusionarGeometrias } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { IEntidadRPG } from '../types';
+import type { RanuraEquipo } from '../core/avatarTintes';
+import { EQUIPO_INICIAL } from '../config/apariencia';
 
 /**
  * Cargador y fusionador se importan en diferido: con la bandera apagada este
@@ -90,6 +92,9 @@ export const ALTO_POR_CLASE: Readonly<Record<string, number>> = {
   guerrero_f: 0.846,
   explorador: 0.92,
   mago: 0.92,
+  // Las versiones femeninas son un 8% más bajas, igual que la heroína.
+  explorador_f: 0.846,
+  mago_f: 0.846,
   goblin: 0.767,
   esqueleto: 0.920,
   orco: 1.104,
@@ -115,7 +120,8 @@ interface EsqueletoClase {
 
 export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
   guerrero: {
-    url: 'modelos/guerrero.glb',
+    // Cuerpo SIN equipo: el equipo son items aparte (carpeta items/).
+    url: 'modelos/cuerpo_m.glb',
     hombroX: 4.128,
     caderaX: 1.872,
     variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
@@ -124,8 +130,34 @@ export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
   // mucho mas grandes, labios llenos, ceja fina, hombros estrechos, cadera
   // ancha y el pelo largo. Se elige por `apariencia.genero`.
   guerrero_f: {
-    url: 'modelos/heroina.glb',
+    url: 'modelos/cuerpo_f.glb',
     // hombros 2,95 × 0,96 y cadera 3,85 × 0,60 del perfil `f` de la forja.
+    hombroX: 2.832,
+    caderaX: 2.31,
+    variantes: { pelo: 'largo', nariz: 'recta', boca: 'neutra' },
+  },
+  // Explorador y mago comparten cuerpo con el héroe: lo que cambia es el
+  // equipo inicial. El cuerpo es uno; la clase la define lo que llevas puesto.
+  explorador: {
+    url: 'modelos/cuerpo_m.glb',
+    hombroX: 4.128,
+    caderaX: 1.872,
+    variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
+  },
+  explorador_f: {
+    url: 'modelos/cuerpo_f.glb',
+    hombroX: 2.832,
+    caderaX: 2.31,
+    variantes: { pelo: 'largo', nariz: 'recta', boca: 'neutra' },
+  },
+  mago: {
+    url: 'modelos/cuerpo_m.glb',
+    hombroX: 4.128,
+    caderaX: 1.872,
+    variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
+  },
+  mago_f: {
+    url: 'modelos/cuerpo_f.glb',
     hombroX: 2.832,
     caderaX: 2.31,
     variantes: { pelo: 'largo', nariz: 'recta', boca: 'neutra' },
@@ -161,6 +193,66 @@ export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
     variantes: { pelo: 'calvo', nariz: 'ancha', boca: 'carnosa' },
   },
 };
+
+
+// ---------------------------------------------------------------- items
+//
+// Un item no es "de guerrero" ni "de mago": es una pieza con RANURA y
+// MATERIAL. Cualquier cuerpo puede llevarla — un guerrero con capirote, un
+// mago con casco de acero. Cada item es un GLB suelto que se monta encima del
+// cuerpo del mismo género (la forja los ajusta a cada silueta).
+
+export interface ItemEquipo {
+  nombre: string;
+  ranura: RanuraEquipo;
+  /** de qué está hecho. El color y el desgaste salen de aquí, no de la clase. */
+  material: 'acero' | 'hierro' | 'oro' | 'cuero' | 'tela' | 'madera';
+}
+
+export const ITEMS: Record<string, ItemEquipo> = {
+  casco_acero: { nombre: 'Casco de acero', ranura: 'cabeza', material: 'acero' },
+  capirote_tela: { nombre: 'Capirote de tela', ranura: 'cabeza', material: 'tela' },
+  capucha_cuero: { nombre: 'Capucha de cuero', ranura: 'cabeza', material: 'cuero' },
+  gorjal_acero: { nombre: 'Gorjal de acero', ranura: 'cuello', material: 'acero' },
+  peto_acero: { nombre: 'Peto de acero', ranura: 'torso', material: 'acero' },
+  tunica_tela: { nombre: 'Túnica de tela', ranura: 'torso', material: 'tela' },
+  espaldar_acero: { nombre: 'Escudo a la espalda', ranura: 'espalda', material: 'acero' },
+  mochila_cuero: { nombre: 'Mochila de cuero', ranura: 'espalda', material: 'cuero' },
+  hombreras_acero: { nombre: 'Hombreras de acero', ranura: 'hombros', material: 'acero' },
+  brazales_acero: { nombre: 'Brazales de acero', ranura: 'brazos', material: 'acero' },
+  guanteletes_acero: { nombre: 'Guanteletes de acero', ranura: 'manos', material: 'acero' },
+  cinturon_cuero: { nombre: 'Cinturón de cuero', ranura: 'cintura', material: 'cuero' },
+  vaina_cuero: { nombre: 'Vaina de cuero', ranura: 'cadera', material: 'cuero' },
+  quijotes_acero: { nombre: 'Quijotes de acero', ranura: 'muslo', material: 'acero' },
+  rodilleras_acero: { nombre: 'Rodilleras de acero', ranura: 'rodilla', material: 'acero' },
+  grebas_acero: { nombre: 'Grebas de acero', ranura: 'espinilla', material: 'acero' },
+  botas_cuero: { nombre: 'Botas de cuero', ranura: 'pies', material: 'cuero' },
+  espada_acero: { nombre: 'Espada de acero', ranura: 'arma', material: 'acero' },
+  baston_madera: { nombre: 'Bastón de madera', ranura: 'arma', material: 'madera' },
+  escudo_acero: { nombre: 'Escudo de acero', ranura: 'escudo', material: 'acero' },
+};
+
+
+
+/**
+ * Items que lleva puesta una apariencia, sin importar el orden.
+ * Un avatar guardado antes de los items no trae `equipo3d`: se le pone el juego
+ * de acero de siempre para que no aparezca desnudo.
+ */
+export function itemsDeApariencia(a?: { equipo3d?: Partial<Record<RanuraEquipo, string | null>> } | null): string[] {
+  const puesto = a?.equipo3d ?? EQUIPO_INICIAL;
+  return Object.values(puesto).filter((id): id is string => !!id && id in ITEMS).sort();
+}
+
+/** URL del GLB de un item: la forja los genera ajustados a cada género. */
+export function urlItem(id: string, genero?: string | null): string {
+  return `modelos/items/${genero === 'f' ? 'f' : 'm'}/${id}.glb`;
+}
+
+/** Clave del prototipo: cuerpo + género + items. */
+export function claveProto(clase: string, genero: string | null | undefined, items: string[]): string {
+  return `${claveModelo(clase, genero)}|${[...items].sort().join(',')}`;
+}
 
 /** Clave del modelo a usar: la clase, o `clase_f` si el avatar es femenino y hay modelo. */
 export function claveModelo(clase: string, genero?: string | null): string {
@@ -1287,13 +1379,62 @@ export class Personajes3D {
     return this.protos.has(clase);
   }
 
-  /** Rig de la entidad, creándolo si toca. `null` mientras el GLB no esté listo. */
+  /**
+   * Carga un cuerpo CON los items puestos y deja el prototipo bajo su clave.
+   * Devuelve la clave; el prototipo se fusiona una sola vez aunque el cuerpo y
+   * los items lleguen en llamadas separadas al cargador.
+   *
+   * Un item que falte no puede dejar al personaje sin cuerpo: se fusiona lo que
+   * haya y la pieza que falta simplemente no se ve.
+   */
+  prepararEquipo(clase: string, genero: string | null | undefined, items: string[]): string {
+    const clave = claveProto(clase, genero, items);
+    if (this.protos.has(clave) || this.cargando.has(clave) || this.fallos.has(clave)) return clave;
+    const esq = MODELOS[claveModelo(clase, genero)];
+    if (!esq) return clave;
+    this.cargando.add(clave);
+    const fallo = () => { this.fallos.add(clave); this.cargando.delete(clave); };
+    void cargarUtilidades().then(({ cargador }) => {
+      const lector = new cargador();
+      lector.load(`${this.base}${esq.url}`, (gltf) => {
+        const raiz = gltf.scene;
+        const puestos = items.filter((id) => id in ITEMS);
+        let quedan = puestos.length;
+        const fusionar = () => {
+          try {
+            this.protos.set(clave, fusionarModelo(raiz, esq));
+          } catch {
+            this.fallos.add(clave);
+          }
+          this.cargando.delete(clave);
+        };
+        if (quedan === 0) { fusionar(); return; }
+        for (const id of puestos) {
+          lector.load(
+            `${this.base}${urlItem(id, genero)}`,
+            (item) => { raiz.add(item.scene); if (--quedan === 0) fusionar(); },
+            undefined,
+            () => { if (--quedan === 0) fusionar(); },
+          );
+        }
+      }, undefined, fallo);
+    }).catch(fallo);
+    return clave;
+  }
+
+  /**
+   * Rig de la entidad, creándolo si toca. `null` mientras el GLB no esté listo.
+   * El cuerpo se busca con los items puestos; si aún no están, se usa el cuerpo
+   * solo (mejor sin el casco que sin personaje).
+   */
   rigPara(entidad: IEntidadRPG, clase: string, altoCeldas: number): Rig | null {
     const existente = this.rigs.get(entidad);
     if (existente) return existente;
-    const base = this.protos.get(clase);
+    const genero = entidad.apariencia?.genero;
+    const clave = claveProto(clase, genero, itemsDeApariencia(entidad.apariencia));
+    const base = this.protos.get(clave) ?? this.protos.get(claveModelo(clase, genero));
     if (!base) return null;
-    const rig = new Rig(this.protoConAspecto(entidad, clase, base), altoCeldas);
+    const rig = new Rig(this.protoConAspecto(entidad, clave, base), altoCeldas);
     this.rigs.set(entidad, rig);
     return rig;
   }

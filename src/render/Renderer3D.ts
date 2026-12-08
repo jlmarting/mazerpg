@@ -24,7 +24,7 @@ import { alturaDeCelda } from './desniveles';
 import { construirProps } from './props3d';
 import { construirArquitectura, detectarArquitectura } from './arquitectura';
 import { esEntidadVisible, resolverClaveSprite, esFantasmaEntidad } from './entidadVisual';
-import { Personajes3D, estadoDeEntidad, altoDeClase, personajes3dActivos, claveModelo } from './personajes3d';
+import { Personajes3D, estadoDeEntidad, altoDeClase, personajes3dActivos, itemsDeApariencia } from './personajes3d';
 import { construirMuros, esCeldaMuro } from './escenaNodo';
 import { estimarMemoriaTextura, estiloDeMuros, planDeNodo, type EstiloMuros, type PlanNodo3d } from './nivelNodo3d';
 import { debeRotular } from './rotulos3d';
@@ -1129,13 +1129,13 @@ export class Renderer3D implements RenderBackend {
     const altoBase = altoDeClase(clase);
     if (altoBase === null) return;
 
-    // El modelo se elige por clase Y género: la heroína tiene su propio GLB.
-    const clave = claveModelo(clase, entidad.apariencia?.genero);
-    this.personajes3d.preparar([clave]);
+    // El modelo se elige por clase Y género, y encima se montan los items que
+    // lleve puestos: el equipo no es de ninguna clase.
+    this.personajes3d.prepararEquipo(clase, entidad.apariencia?.genero, itemsDeApariencia(entidad.apariencia));
     // `escalaVisual` es el zoom del sprite (1,5 en los enemigos): no es el tamaño
     // del cuerpo. El rig mide lo que diga la tabla de la clase, o los NPCs
     // saldrían un 50 % más altos de lo que dice su clase.
-    const rig = this.personajes3d.rigPara(entidad, clave, altoBase);
+    const rig = this.personajes3d.rigPara(entidad, clase, altoBase);
     if (!rig) return; // aún cargando: seguimos con el sprite
 
     if (rig.raiz.parent !== this.escena) this.escena.add(rig.raiz);

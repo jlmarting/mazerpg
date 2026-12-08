@@ -1,4 +1,4 @@
-import type { ZonaAvatar, RanuraPieza } from '../core/avatarTintes';
+import type { ZonaAvatar, RanuraPieza, RanuraEquipo } from '../core/avatarTintes';
 
 /** Paletas cerradas por zona (sin color libre: acota la caché y garantiza armonía). */
 export const PALETAS: Record<ZonaAvatar, string[]> = {
@@ -52,11 +52,55 @@ export function bandasPara(estado: string): Record<ZonaAvatar, [number, number]>
   return BANDAS;
 }
 
+/**
+ * Equipo con el que sale un héroe nuevo: el juego de acero de siempre.
+ * No es "de guerrero": son piezas con ranura y material, y cualquiera puede
+ * llevar otra cosa — un capirote de tela, una túnica, un bastón.
+ */
+/** Mago: tela y madera. Nada de acero. */
+export const EQUIPO_MAGO: Partial<Record<RanuraEquipo, string>> = {
+  cabeza: 'capirote_tela',
+  torso: 'tunica_tela',
+  cintura: 'cinturon_cuero',
+  pies: 'botas_cuero',
+  arma: 'baston_madera',
+};
+
+/** Explorador: cuero, capucha y mochila. */
+export const EQUIPO_EXPLORADOR: Partial<Record<RanuraEquipo, string>> = {
+  cabeza: 'capucha_cuero',
+  torso: 'tunica_tela',
+  cintura: 'cinturon_cuero',
+  cadera: 'vaina_cuero',
+  pies: 'botas_cuero',
+  espalda: 'mochila_cuero',
+  arma: 'espada_acero',
+};
+
+/** Guerrero: el juego de acero de siempre. */
+export const EQUIPO_INICIAL: Partial<Record<RanuraEquipo, string>> = {
+  cabeza: 'casco_acero',
+  cuello: 'gorjal_acero',
+  torso: 'peto_acero',
+  espalda: 'espaldar_acero',
+  hombros: 'hombreras_acero',
+  brazos: 'brazales_acero',
+  manos: 'guanteletes_acero',
+  cintura: 'cinturon_cuero',
+  cadera: 'vaina_cuero',
+  muslo: 'quijotes_acero',
+  rodilla: 'rodilleras_acero',
+  espinilla: 'grebas_acero',
+  pies: 'botas_cuero',
+  arma: 'espada_acero',
+  escudo: 'escudo_acero',
+};
+
 /** Defecto por clase ≡ sprite actual (primeros tonos de ORIGEN; piel = primer hex de su paleta). */
-export const APARIENCIA_DEFECTO: Record<string, { formato: 1; zonas: Record<ZonaAvatar, string>; genero: 'm' | 'f'; piezas: Record<RanuraPieza, string | null> }> = {
-  explorador: { formato: 1, zonas: { piel: '#f2c9a0', pelo: '#4a301a', torso: '#143c1e', piernas: '#8b5a2b' }, genero: 'm', piezas: { pelo: null, torso: null, piernas: null, casco: null } },
-  mago: { formato: 1, zonas: { piel: '#f2c9a0', pelo: '#463c5a', torso: '#2d1455', piernas: '#cdcde1' }, genero: 'm', piezas: { pelo: null, torso: null, piernas: null, casco: null } },
-  guerrero: { formato: 1, zonas: { piel: '#f2c9a0', pelo: '#5a2220', torso: '#525b74', piernas: '#d7cfc0' }, genero: 'm', piezas: { pelo: null, torso: null, piernas: null, casco: null } },
+export const APARIENCIA_DEFECTO: Record<string, { formato: 1; zonas: Record<ZonaAvatar, string>; genero: 'm' | 'f'; piezas: Record<RanuraPieza, string | null>; equipo3d: Partial<Record<RanuraEquipo, string>> }> = {
+  explorador: { formato: 1, zonas: { piel: '#f2c9a0', pelo: '#4a301a', torso: '#143c1e', piernas: '#8b5a2b' }, genero: 'm', piezas: { pelo: null, torso: null, piernas: null, casco: null }, equipo3d: { ...EQUIPO_EXPLORADOR } },
+  mago: { formato: 1, zonas: { piel: '#f2c9a0', pelo: '#463c5a', torso: '#2d1455', piernas: '#cdcde1' }, genero: 'm', piezas: { pelo: null, torso: null, piernas: null, casco: null }, equipo3d: { ...EQUIPO_MAGO } },
+  guerrero: { formato: 1, zonas: { piel: '#f2c9a0', pelo: '#5a2220', torso: '#525b74', piernas: '#d7cfc0' }, genero: 'm', piezas: { pelo: null, torso: null, piernas: null, casco: null }, equipo3d: { ...EQUIPO_INICIAL } },
 };
 
 export const UMBRAL_TINTE = 40;

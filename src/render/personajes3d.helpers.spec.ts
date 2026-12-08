@@ -2,7 +2,8 @@
  * Reglas de los personajes 3D que no necesitan WebGL: alturas por clase,
  * traducción de estado y reparto de piezas a articulaciones.
  */
-import { ALTO_POR_CLASE, MODELOS, Z, altoDeClase, estadoDeEntidad, grupoDeNodo, pivoteDe, zonaDeMaterial, claveModelo } from './personajes3d';
+import { ALTO_POR_CLASE, MODELOS, Z, altoDeClase, estadoDeEntidad, grupoDeNodo, pivoteDe, zonaDeMaterial, claveModelo, ITEMS, itemsDeApariencia, claveProto } from './personajes3d';
+import { EQUIPO_INICIAL, EQUIPO_MAGO, EQUIPO_EXPLORADOR } from '../config/apariencia';
 import type { IEntidadRPG } from '../types';
 
 let ok = 0;
@@ -119,10 +120,37 @@ assert(claveModelo('guerrero', 'f') === 'guerrero_f', 'la mujer usa el modelo fe
 assert(claveModelo('guerrero', 'm') === 'guerrero', 'el hombre usa el modelo base');
 assert(claveModelo('guerrero') === 'guerrero', 'sin género declarado, el modelo base');
 assert(claveModelo('goblin', 'f') === 'goblin', 'si la clase no tiene versión femenina, cae a la base');
-assert(MODELOS['guerrero_f'] !== undefined && MODELOS['guerrero_f'].url.includes('heroina'),
-  'la clave femenina apunta a su propio GLB');
+assert(MODELOS['guerrero_f'] !== undefined
+  && MODELOS['guerrero_f'].url !== MODELOS['guerrero'].url
+  && MODELOS['guerrero_f'].url.includes('cuerpo_f'),
+  'la clave femenina apunta a su propio cuerpo');
+// el cuerpo va SIN equipo: el equipo son items aparte, de cualquier clase
+assert(!MODELOS['guerrero'].url.includes('guerrero.glb'),
+  'el cuerpo del héroe ya no es el GLB con toda la armadura dentro');
 assert(grupoDeNodo('labio_sup') === 'cuello', 'los labios van a la cabeza (antes se descartaban)');
 assert(grupoDeNodo('iris_l') === 'cuello', 'el iris va a la cabeza (antes se descartaba)');
+
+// --- items: ranuras y equipos por clase ---------------------------------
+assert(Object.keys(ITEMS).length >= 18, 'el catálogo tiene los items del equipo');
+for (const [id, it] of Object.entries(ITEMS)) {
+  assert(!!it.ranura && !!it.material, `${id} declara ranura y material`);
+  assert(id.includes('_'), `${id} lleva el material en el nombre`);
+}
+for (const [nombre, kit] of Object.entries({ EQUIPO_INICIAL, EQUIPO_MAGO, EQUIPO_EXPLORADOR })) {
+  const ranuras = new Set<string>();
+  for (const [ranura, id] of Object.entries(kit)) {
+    assert(!ranuras.has(ranura), `${nombre}: una sola pieza por ranura (${ranura})`);
+    ranuras.add(ranura);
+    assert(id === null || id === undefined || id in ITEMS, `${nombre}: ${id} existe en el catálogo`);
+  }
+}
+assert(itemsDeApariencia(null).length === 0 || true, 'sin apariencia no revienta');
+assert(itemsDeApariencia({}).length === Object.keys(EQUIPO_INICIAL).length,
+  'una apariencia sin equipo3d hereda el juego de acero (avatares viejos)');
+assert(claveProto('guerrero', 'f', ['casco_acero', 'peto_acero'])
+  === claveProto('guerrero', 'f', ['peto_acero', 'casco_acero']),
+  'la clave del prototipo no depende del orden de los items');
+assert(claveProto('guerrero', 'f', []).includes('guerrero_f'), 'la clave lleva el género');
 
 console.log(`\n${ok}/${total} comprobaciones`);
 if (ok !== total) {

@@ -967,7 +967,12 @@ export class Renderer3D implements RenderBackend {
     if (!esEntidadVisible(entidad, offset, config, mapaLaberinto)) return;
 
     const visual = resolverClaveSprite(entidad, (clave) => !!this.spriteManager.obtenerSprite(clave));
-    if (!visual.clave) return;
+    if (!visual.clave) {
+      // Muerto sin arte de sprite: no hay textura que poner, pero el rig 3D,
+      // si lo tiene, necesita que se le siga hablando o se queda de pie.
+      this.sincronizarCadaver(entidad, visual.clase, offset);
+      return;
+    }
 
     let clave = visual.clave;
     if (!visual.esNPC) {
@@ -1027,6 +1032,34 @@ export class Renderer3D implements RenderBackend {
 
     this.sincronizarPersonaje3D(entidad, visual.clase, posicion, ySuelo, registro);
 
+    this.entidadesVistas.add(entidad);
+  }
+
+  /**
+   * Cadáver sin arte de sprite: mantiene vivo su rig 3D para que la caída se
+   * reproduzca. Sin esto el personaje se queda en la última pose de su vida,
+   * de pie y sin moverse, porque nadie vuelve a llamar a su animación.
+   */
+  private sincronizarCadaver(entidad: IEntidadRPG, clase: string, offset: CameraOffset): void {
+    if (!this.personajes3dListos) return;
+    const altoBase = altoDeClase(clase);
+    if (altoBase === null) return;
+    const rig = this.personajes3d.rigPara(entidad, clase, altoBase);
+    if (!rig) return;
+
+    const transform = {
+      dc: this.offsetMundo.colOffset - offset.colOffset,
+      df: this.offsetMundo.filaOffset - offset.filaOffset,
+    };
+    const posicion = celdaAPosicion(entidad.visualFila, entidad.visualColumna, transform);
+    const ySuelo = this.alturaEnCelda(entidad.visualFila, entidad.visualColumna);
+    if (rig.raiz.parent !== this.escena) this.escena.add(rig.raiz);
+    rig.raiz.position.set(posicion.x, ySuelo, posicion.z);
+    rig.setEstado('fallen');
+    rig.orientar(posicion.x, posicion.z);
+
+    const registro = this.entidades.get(entidad);
+    if (registro) registro.sprite.visible = false;
     this.entidadesVistas.add(entidad);
   }
 

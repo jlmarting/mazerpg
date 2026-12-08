@@ -3576,10 +3576,11 @@ class Game implements IGame {
         }
     });
 
+    // Los muertos también se dibujan: si se saltan, el motor no vuelve a
+    // sincronizarlos y el cadáver se queda de pie, congelado en la última pose
+    // que tuvo en vida, en vez de caer.
     this.listaDeEnemigos.forEach(e => {
-        if (e.estaVivo) {
-            this.renderer.dibujarEntidad(e, offset, this.config, this.mapaLaberinto);
-        }
+        this.renderer.dibujarEntidad(e, offset, this.config, this.mapaLaberinto);
     });
 
     this.ui.actualizarTextosFlotantes();

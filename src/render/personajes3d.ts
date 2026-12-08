@@ -460,6 +460,8 @@ export class Rig {
   private atk = 0;
   private variante = 0;
   private tCaida = 0;
+  /** Hundimiento al tumbarse, medido una vez (ver `medirHundido`). */
+  private hundido: number | null = null;
   private ultima: { x: number; z: number } | null = null;
   private giroY = 0;
   /** Velocidad real de la entidad en celdas por segundo (se mide, no se supone). */
@@ -608,6 +610,8 @@ export class Rig {
     if (S === 'fallen') {
       const a = easeOutCubic(this.tCaida);
       this.raiz.rotation.x = -Math.PI * 0.5 * a;
+      if (this.hundido === null) this.hundido = this.medirHundido();
+      this.raiz.position.y += this.hundido * a;
     } else {
       this.raiz.rotation.x += (0 - this.raiz.rotation.x) * Math.min(1, dt / 0.12);
     }
@@ -644,6 +648,40 @@ export class Rig {
     }
     // `bajo` viene en unidades de mundo y `cuerpo` está escalado por la raíz.
     if (Number.isFinite(bajo)) this.cuerpo.position.y -= bajo / this.raiz.scale.y;
+  }
+
+  /**
+   * Cuánto se hunde el cuerpo al tumbarse. Girar sobre el eje de los pies deja
+   * media espalda por debajo del suelo (medido: 0,25 en un orco); hay que
+   * subirlo eso mismo. Se mide UNA vez y se guarda: midiéndolo en cada
+   * fotograma la corrección se realimentaba y el cadáver acababa flotando.
+   */
+  private medirHundido(): number {
+    const antes = this.raiz.rotation.x;
+    this.raiz.rotation.x = -Math.PI * 0.5;
+    this.raiz.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    let bajo = Infinity;
+    this.cuerpo.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const geo = o.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const caja = geo.boundingBox;
+      if (!caja) return;
+      for (let i = 0; i < 8; i++) {
+        v.set(
+          i & 1 ? caja.max.x : caja.min.x,
+          i & 2 ? caja.max.y : caja.min.y,
+          i & 4 ? caja.max.z : caja.min.z,
+        );
+        o.localToWorld(v);
+        if (v.y < bajo) bajo = v.y;
+      }
+    });
+    this.raiz.rotation.x = antes;
+    this.raiz.updateMatrixWorld(true);
+    if (!Number.isFinite(bajo)) return 0;
+    return Math.max(0, -bajo - this.raiz.position.y);
   }
 
   /** Pose que pide el estado actual, ya con su tiempo interno. */

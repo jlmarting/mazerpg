@@ -1,5 +1,4 @@
 {
-  "_generated": "mazerpg-lab/contrato.py; no editar a mano",
   "bases": {
     "cuerpo_f": {
       "embedded_equipment": false,
@@ -13,7 +12,7 @@
         "crown": 26.7,
         "elbow": 16.3,
         "eyes": 23.9,
-        "ground": 0.0,
+        "ground": 0,
         "hip": 13.9,
         "knee": 7.6,
         "mouth": 22.3,
@@ -41,7 +40,7 @@
         "crown": 26.7,
         "elbow": 16.3,
         "eyes": 23.9,
-        "ground": 0.0,
+        "ground": 0,
         "hip": 13.9,
         "knee": 7.6,
         "mouth": 22.3,
@@ -69,7 +68,7 @@
         "crown": 26.7,
         "elbow": 16.3,
         "eyes": 23.9,
-        "ground": 0.0,
+        "ground": 0,
         "hip": 13.9,
         "knee": 7.6,
         "mouth": 22.3,
@@ -97,7 +96,7 @@
         "crown": 26.7,
         "elbow": 16.3,
         "eyes": 23.9,
-        "ground": 0.0,
+        "ground": 0,
         "hip": 13.9,
         "knee": 7.6,
         "mouth": 22.3,
@@ -125,7 +124,7 @@
         "crown": 26.7,
         "elbow": 16.3,
         "eyes": 23.9,
-        "ground": 0.0,
+        "ground": 0,
         "hip": 13.9,
         "knee": 7.6,
         "mouth": 22.3,
@@ -160,7 +159,7 @@
         "crown": 26.7,
         "elbow": 16.3,
         "eyes": 23.9,
-        "ground": 0.0,
+        "ground": 0,
         "hip": 13.9,
         "knee": 7.6,
         "mouth": 22.3,
@@ -195,7 +194,7 @@
         "crown": 26.7,
         "elbow": 12.9,
         "eyes": 23.9,
-        "ground": 0.0,
+        "ground": 0,
         "hip": 12.2,
         "knee": 6.3,
         "mouth": 22.3,
@@ -209,7 +208,7 @@
       },
       "parameters": {
         "scale": 0.624,
-        "torso_rotation": 20.0,
+        "torso_rotation": 20,
         "weapon": "daga"
       },
       "shoulder_x": 2.736,
@@ -231,7 +230,7 @@
         "crown": 26.7,
         "elbow": 16.3,
         "eyes": 23.9,
-        "ground": 0.0,
+        "ground": 0,
         "hip": 13.9,
         "knee": 7.6,
         "mouth": 22.3,
@@ -266,7 +265,7 @@
         "crown": 26.7,
         "elbow": 16.3,
         "eyes": 23.9,
-        "ground": 0.0,
+        "ground": 0,
         "hip": 13.9,
         "knee": 7.6,
         "mouth": 22.3,
@@ -292,7 +291,7 @@
   },
   "forge": {
     "compiler": "forma 0.4.6",
-    "git": "219a26c"
+    "git": "842f415"
   },
   "format": "glTF-2.0",
   "items": {
@@ -536,5 +535,6 @@
   "poses": {},
   "schema": 1,
   "units": "forja",
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "_generated": "mazerpg-lab/exportar.py; no editar a mano"
 }

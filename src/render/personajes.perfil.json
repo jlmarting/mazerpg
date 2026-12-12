@@ -6,125 +6,211 @@
     "guerrero": {
       "base": "cuerpo_m",
       "heightCells": 0.92,
-      "url": "modelos/cuerpo_m.glb",
-      "variants": { "pelo": "corto", "nariz": "recta", "boca": "neutra" },
+      "variants": {
+        "pelo": "corto",
+        "nariz": "recta",
+        "boca": "neutra"
+      },
       "attack": "slash",
       "equipment": {
-        "head": "casco_acero", "neck": "gorjal_acero", "torso": "peto_acero",
-        "back": "espaldar_acero", "shoulders": "hombreras_acero", "arms": "brazales_acero",
-        "hands": "guanteletes_acero", "waist": "cinturon_cuero", "hip": "vaina_cuero",
-        "thigh": "quijotes_acero", "knee": "rodilleras_acero", "shin": "grebas_acero",
-        "feet": "botas_cuero", "weapon": "espada_acero", "shield": "escudo_acero"
+        "head": "casco_acero",
+        "neck": "gorjal_acero",
+        "torso": "peto_acero",
+        "back": "espaldar_acero",
+        "shoulders": "hombreras_acero",
+        "arms": "brazales_acero",
+        "hands": "guanteletes_acero",
+        "waist": "cinturon_cuero",
+        "hip": "vaina_cuero",
+        "thigh": "quijotes_acero",
+        "knee": "rodilleras_acero",
+        "shin": "grebas_acero",
+        "feet": "botas_cuero",
+        "weapon": "espada_acero",
+        "shield": "escudo_acero"
       }
     },
     "guerrero_f": {
       "base": "cuerpo_f",
       "heightCells": 0.846,
-      "url": "modelos/cuerpo_f.glb",
-      "variants": { "pelo": "largo", "nariz": "recta", "boca": "neutra" },
+      "variants": {
+        "pelo": "largo",
+        "nariz": "recta",
+        "boca": "neutra"
+      },
       "attack": "slash",
       "equipment": {
-        "head": "casco_acero", "neck": "gorjal_acero", "torso": "peto_acero",
-        "back": "espaldar_acero", "shoulders": "hombreras_acero", "arms": "brazales_acero",
-        "hands": "guanteletes_acero", "waist": "cinturon_cuero", "hip": "vaina_cuero",
-        "thigh": "quijotes_acero", "knee": "rodilleras_acero", "shin": "grebas_acero",
-        "feet": "botas_cuero", "weapon": "espada_acero", "shield": "escudo_acero"
+        "head": "casco_acero",
+        "neck": "gorjal_acero",
+        "torso": "peto_acero",
+        "back": "espaldar_acero",
+        "shoulders": "hombreras_acero",
+        "arms": "brazales_acero",
+        "hands": "guanteletes_acero",
+        "waist": "cinturon_cuero",
+        "hip": "vaina_cuero",
+        "thigh": "quijotes_acero",
+        "knee": "rodilleras_acero",
+        "shin": "grebas_acero",
+        "feet": "botas_cuero",
+        "weapon": "espada_acero",
+        "shield": "escudo_acero"
       }
     },
     "explorador": {
       "base": "cuerpo_m",
       "heightCells": 0.92,
-      "url": "modelos/cuerpo_m.glb",
-      "variants": { "pelo": "corto", "nariz": "recta", "boca": "neutra" },
+      "variants": {
+        "pelo": "corto",
+        "nariz": "recta",
+        "boca": "neutra"
+      },
       "attack": "slash",
       "equipment": {
-        "head": "capucha_cuero", "torso": "tunica_tela", "waist": "cinturon_cuero",
-        "feet": "botas_cuero", "back": "carcaj_cuero", "weapon": "arco_madera"
+        "head": "capucha_cuero",
+        "torso": "tunica_tela",
+        "waist": "cinturon_cuero",
+        "feet": "botas_cuero",
+        "back": "carcaj_cuero",
+        "weapon": "arco_madera"
       }
     },
     "explorador_f": {
       "base": "cuerpo_f",
       "heightCells": 0.846,
-      "url": "modelos/cuerpo_f.glb",
-      "variants": { "pelo": "largo", "nariz": "recta", "boca": "neutra" },
+      "variants": {
+        "pelo": "largo",
+        "nariz": "recta",
+        "boca": "neutra"
+      },
       "attack": "slash",
       "equipment": {
-        "head": "capucha_cuero", "torso": "tunica_tela", "waist": "cinturon_cuero",
-        "feet": "botas_cuero", "back": "carcaj_cuero", "weapon": "arco_madera"
+        "head": "capucha_cuero",
+        "torso": "tunica_tela",
+        "waist": "cinturon_cuero",
+        "feet": "botas_cuero",
+        "back": "carcaj_cuero",
+        "weapon": "arco_madera"
       }
     },
     "mago": {
       "base": "cuerpo_m",
       "heightCells": 0.92,
-      "url": "modelos/cuerpo_m.glb",
-      "variants": { "pelo": "corto", "nariz": "recta", "boca": "neutra" },
+      "variants": {
+        "pelo": "corto",
+        "nariz": "recta",
+        "boca": "neutra"
+      },
       "attack": "slash",
       "equipment": {
-        "head": "capirote_tela", "torso": "tunica_tela", "waist": "cinturon_cuero",
-        "feet": "botas_cuero", "weapon": "baston_madera"
+        "head": "capirote_tela",
+        "torso": "tunica_tela",
+        "waist": "cinturon_cuero",
+        "feet": "botas_cuero",
+        "weapon": "baston_madera"
       }
     },
     "mago_f": {
       "base": "cuerpo_f",
       "heightCells": 0.846,
-      "url": "modelos/cuerpo_f.glb",
-      "variants": { "pelo": "largo", "nariz": "recta", "boca": "neutra" },
+      "variants": {
+        "pelo": "largo",
+        "nariz": "recta",
+        "boca": "neutra"
+      },
       "attack": "slash",
       "equipment": {
-        "head": "capirote_tela", "torso": "tunica_tela", "waist": "cinturon_cuero",
-        "feet": "botas_cuero", "weapon": "baston_madera"
+        "head": "capirote_tela",
+        "torso": "tunica_tela",
+        "waist": "cinturon_cuero",
+        "feet": "botas_cuero",
+        "weapon": "baston_madera"
       }
     },
     "goblin": {
       "base": "npc_goblin",
       "heightCells": 0.767,
-      "url": "modelos/goblin.glb",
-      "variants": { "pelo": "mohawk", "nariz": "respingona", "boca": "carnosa" },
+      "variants": {
+        "pelo": "mohawk",
+        "nariz": "respingona",
+        "boca": "carnosa"
+      },
       "attack": "thrust",
       "equipment": {}
     },
     "esqueleto": {
       "base": "npc_esqueleto",
-      "heightCells": 0.920,
-      "url": "modelos/esqueleto.glb",
-      "variants": { "pelo": "calvo", "nariz": "recta", "boca": "fina" },
+      "heightCells": 0.92,
+      "variants": {
+        "pelo": "calvo",
+        "nariz": "recta",
+        "boca": "fina"
+      },
       "attack": "slash",
       "equipment": {}
     },
     "orco": {
       "base": "npc_orco",
       "heightCells": 1.104,
-      "url": "modelos/orco.glb",
-      "variants": { "pelo": "coleta", "nariz": "ancha", "boca": "carnosa" },
+      "variants": {
+        "pelo": "coleta",
+        "nariz": "ancha",
+        "boca": "carnosa"
+      },
       "attack": "side",
       "equipment": {}
     },
     "minotauro": {
       "base": "npc_minotauro",
       "heightCells": 1.325,
-      "url": "modelos/minotauro.glb",
-      "variants": { "pelo": "calvo", "nariz": "ancha", "boca": "carnosa" },
+      "variants": {
+        "pelo": "calvo",
+        "nariz": "ancha",
+        "boca": "carnosa"
+      },
       "attack": "overhead",
       "equipment": {}
     },
     "balrog": {
       "base": "npc_balrog",
-      "heightCells": 1.590,
-      "url": "modelos/balrog.glb",
-      "variants": { "pelo": "calvo", "nariz": "ancha", "boca": "carnosa" },
+      "heightCells": 1.59,
+      "variants": {
+        "pelo": "calvo",
+        "nariz": "ancha",
+        "boca": "carnosa"
+      },
       "attack": "sweep",
       "equipment": {}
     }
   },
   "slots": {
-    "cabeza": "head", "cuello": "neck", "torso": "torso", "espalda": "back",
-    "hombros": "shoulders", "brazos": "arms", "manos": "hands", "cintura": "waist",
-    "cadera": "hip", "muslo": "thigh", "rodilla": "knee", "espinilla": "shin",
-    "pies": "feet", "arma": "weapon", "escudo": "shield"
+    "cabeza": "head",
+    "cuello": "neck",
+    "torso": "torso",
+    "espalda": "back",
+    "hombros": "shoulders",
+    "brazos": "arms",
+    "manos": "hands",
+    "cintura": "waist",
+    "cadera": "hip",
+    "muslo": "thigh",
+    "rodilla": "knee",
+    "espinilla": "shin",
+    "pies": "feet",
+    "arma": "weapon",
+    "escudo": "shield"
   },
-  "zones": { "piel": "skin", "pelo": "hair", "torso": "torso", "piernas": "legs" },
+  "zones": {
+    "piel": "skin",
+    "pelo": "hair",
+    "torso": "torso",
+    "piernas": "legs"
+  },
   "states": {
-    "idle": "idle", "walking": "walk", "attacking": "attack",
-    "defending": "defend", "fallen": "fallen"
+    "idle": "idle",
+    "walking": "walk",
+    "attacking": "attack",
+    "defending": "defend",
+    "fallen": "fallen"
   }
 }

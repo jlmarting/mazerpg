@@ -19,6 +19,8 @@ import type { mergeGeometries as FusionarGeometrias } from 'three/examples/jsm/u
 import type { IEntidadRPG } from '../types';
 import type { RanuraEquipo } from '../core/avatarTintes';
 import { EQUIPO_INICIAL, EQUIPO_POR_CLASE } from '../config/apariencia';
+import CONTRATO_JSON from './personajes.contract.json';
+import PERFIL_JSON from './personajes.perfil.json';
 
 /**
  * Cargador y fusionador se importan en diferido: con la bandera apagada este
@@ -71,40 +73,16 @@ type GrupoRig =
   | 'bracL' | 'bracR' | 'faldL' | 'faldR'
   | 'grebL' | 'grebR' | 'botL' | 'botR' | 'mochila';
 
-/**
- * Altura de la figura en celdas. Los NPC pequeños van a la altura de su sprite
- * (15 px de 32 ⇒ ≈0,27 celdas); minotauro y balrog se suben por ser jefes.
- * El juego multiplica además por `entidad.escalaVisual`.
- */
-/**
- * Altura REAL de cada clase, en celdas. El héroe mide 0,92 y a partir de ahí
- * cada peldaño de monstruo es un 20 % más alto que el anterior:
- *
- *   goblin 0,767  <  esqueleto 0,920  <  orco 1,104  <  minotauro 1,325  <  balrog 1,590
- *   (0,83×)          (1,00× el héroe)     (1,20× el héroe)  (1,44×)           (1,73×)
- *
- * El orco a 1,20× el héroe es la referencia acordada; el resto sale de la
- * misma regla, no de números elegidos uno a uno.
- */
-export const ALTO_POR_CLASE: Readonly<Record<string, number>> = {
-  guerrero: 0.92,
-  // La heroína es un 8% más baja que el héroe: mismo esqueleto y misma
-  // referencia (0,92 × 0,92), no un número elegido a mano.
-  guerrero_f: 0.846,
-  explorador: 0.92,
-  mago: 0.92,
-  // Las versiones femeninas son un 8% más bajas, igual que la heroína.
-  explorador_f: 0.846,
-  mago_f: 0.846,
-  goblin: 0.767,
-  esqueleto: 0.920,
-  orco: 1.104,
-  minotauro: 1.325,
-  balrog: 1.590,
-};
+/* Las alturas viven en el perfil del consumidor (ver `ALTO_POR_CLASE` más abajo). */
 
-/** Alturas de las articulaciones, en unidades de forja (comunes a todos los tipos). */
-export const Z = {
+/** Articulaciones que el rig necesita, en unidades de forja. */
+export interface Joints {
+  tobillo: number; rodilla: number; cadera: number; espina: number;
+  cintura: number; codo: number; hombro: number; muneca: number; cuello: number;
+}
+
+/** Alturas de las articulaciones, en unidades de forja (global de respaldo). */
+export const Z: Joints = {
   // Esqueleto de 6,5 cabezas: las piernas son la mitad del cuerpo y el cuello
   // mide 0,3 cabezas. Tiene que coincidir EXACTAMENTE con la Z de la forja o
   // las piezas se separan de sus huesos.
@@ -120,83 +98,102 @@ interface EsqueletoClase {
   readonly caderaX: number;
   /** Variantes de rostro que se quedan; el resto se descarta al fusionar. */
   readonly variantes: { pelo: string; nariz: string; boca: string };
+  /** Articulaciones de la base; el goblin no comparte la Z del héroe. */
+  readonly joints: Joints;
 }
 
-export const MODELOS: Readonly<Record<string, EsqueletoClase>> = {
-  guerrero: {
-    // Cuerpo SIN equipo: el equipo son items aparte (carpeta items/).
-    url: 'modelos/cuerpo_m.glb',
-    hombroX: 3.475,
-    caderaX: 1.872,
-    variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
-  },
-  // Mismo rig y mismo alto que el guerrero, pero cara y silueta propias: ojos
-  // mucho mas grandes, labios llenos, ceja fina, hombros estrechos, cadera
-  // ancha y el pelo largo. Se elige por `apariencia.genero`.
-  guerrero_f: {
-    url: 'modelos/cuerpo_f.glb',
-    // hombros 2,95 × 0,96 y cadera 3,85 × 0,60 del perfil `f` de la forja.
-    hombroX: 2.832,
-    caderaX: 2.31,
-    variantes: { pelo: 'largo', nariz: 'recta', boca: 'neutra' },
-  },
-  // Explorador y mago comparten cuerpo con el héroe: lo que cambia es el
-  // equipo inicial. El cuerpo es uno; la clase la define lo que llevas puesto.
-  explorador: {
-    url: 'modelos/cuerpo_m.glb',
-    hombroX: 3.475,
-    caderaX: 1.872,
-    variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
-  },
-  explorador_f: {
-    url: 'modelos/cuerpo_f.glb',
-    hombroX: 2.832,
-    caderaX: 2.31,
-    variantes: { pelo: 'largo', nariz: 'recta', boca: 'neutra' },
-  },
-  mago: {
-    url: 'modelos/cuerpo_m.glb',
-    hombroX: 3.475,
-    caderaX: 1.872,
-    variantes: { pelo: 'corto', nariz: 'recta', boca: 'neutra' },
-  },
-  mago_f: {
-    url: 'modelos/cuerpo_f.glb',
-    hombroX: 2.832,
-    caderaX: 2.31,
-    variantes: { pelo: 'largo', nariz: 'recta', boca: 'neutra' },
-  },
-  goblin: {
-    url: 'modelos/goblin.glb',
-    hombroX: 2.928,
-    caderaX: 1.68,
-    variantes: { pelo: 'mohawk', nariz: 'respingona', boca: 'carnosa' },
-  },
-  esqueleto: {
-    url: 'modelos/esqueleto.glb',
-    hombroX: 3.408,
-    caderaX: 1.68,
-    variantes: { pelo: 'calvo', nariz: 'recta', boca: 'fina' },
-  },
-  orco: {
-    url: 'modelos/orco.glb',
-    hombroX: 4.848,
-    caderaX: 2.07,
-    variantes: { pelo: 'coleta', nariz: 'ancha', boca: 'carnosa' },
-  },
-  minotauro: {
-    url: 'modelos/minotauro.glb',
-    hombroX: 5.232,
-    caderaX: 2.16,
-    variantes: { pelo: 'calvo', nariz: 'ancha', boca: 'carnosa' },
-  },
-  balrog: {
-    url: 'modelos/balrog.glb',
-    hombroX: 5.376,
-    caderaX: 2.1,
-    variantes: { pelo: 'calvo', nariz: 'ancha', boca: 'carnosa' },
-  },
-};
+interface ContratoBase {
+  gender: string | null;
+  glb: string;
+  shoulder_x: number;
+  hip_x: number;
+  joints: Record<string, number>;
+  variants: Record<string, string>;
+  embedded_equipment: boolean;
+}
+interface ContratoItem {
+  slot: string;
+  material: string;
+  pieces: number;
+  glb: { m: string; f: string };
+}
+interface Contrato {
+  schema: number;
+  version: string;
+  format: string;
+  units: string;
+  forge: { git: string; compiler: string };
+  joints: Record<string, string>;
+  bases: Record<string, ContratoBase>;
+  items: Record<string, ContratoItem>;
+  poses: Record<string, unknown>;
+}
+interface PerfilClase {
+  base: string;
+  heightCells: number;
+  url?: string;
+  variants?: { pelo?: string; nariz?: string; boca?: string };
+  equipment?: Record<string, string>;
+  attack?: string;
+}
+interface Perfil {
+  schema: number;
+  consumer: string;
+  bundle: string;
+  classes: Record<string, PerfilClase>;
+  slots: Record<string, string>;
+  zones: Record<string, string>;
+  states: Record<string, string>;
+}
+
+const CONTRATO = CONTRATO_JSON as unknown as Contrato;
+const PERFIL = PERFIL_JSON as unknown as Perfil;
+
+/** Tabla de articulaciones de una base; la Z global es solo el respaldo de los humanos. */
+export function jointsDeBase(base: ContratoBase): Joints {
+  const j = base.joints;
+  return {
+    tobillo: j.ankle ?? Z.tobillo,
+    rodilla: j.knee ?? Z.rodilla,
+    cadera: j.hip ?? Z.cadera,
+    espina: j.spine ?? Z.espina,
+    cintura: j.waist ?? Z.cintura,
+    codo: j.elbow ?? Z.codo,
+    hombro: j.shoulder ?? Z.hombro,
+    muneca: j.wrist ?? Z.muneca,
+    cuello: j.neck ?? Z.cuello,
+  };
+}
+
+/** Altura de cada clase, en celdas, tal como la declara el perfil del consumidor. */
+export const ALTO_POR_CLASE: Readonly<Record<string, number>> = Object.fromEntries(
+  Object.entries(PERFIL.classes).map(([clase, ficha]) => [clase, ficha.heightCells]),
+);
+
+function construirModelos(): Record<string, EsqueletoClase> {
+  const out: Record<string, EsqueletoClase> = {};
+  for (const [clase, ficha] of Object.entries(PERFIL.classes)) {
+    const base = CONTRATO.bases[ficha.base];
+    if (!base) {
+      console.warn(`personajes3d: la clase ${clase} apunta a una base desconocida (${ficha.base})`);
+      continue;
+    }
+    out[clase] = {
+      url: ficha.url ?? base.glb,
+      hombroX: base.shoulder_x,
+      caderaX: base.hip_x,
+      variantes: {
+        pelo: ficha.variants?.pelo ?? base.variants.hair ?? 'corto',
+        nariz: ficha.variants?.nariz ?? base.variants.nose ?? 'recta',
+        boca: ficha.variants?.boca ?? base.variants.mouth ?? 'neutra',
+      },
+      joints: jointsDeBase(base),
+    };
+  }
+  return out;
+}
+
+export const MODELOS: Readonly<Record<string, EsqueletoClase>> = construirModelos();
 
 
 // ---------------------------------------------------------------- items
@@ -213,33 +210,29 @@ export interface ItemEquipo {
   material: 'acero' | 'hierro' | 'oro' | 'cuero' | 'tela' | 'madera';
 }
 
-export const ITEMS: Record<string, ItemEquipo> = {
-  casco_acero: { nombre: 'Casco de acero', ranura: 'cabeza', material: 'acero' },
-  capirote_tela: { nombre: 'Capirote de tela', ranura: 'cabeza', material: 'tela' },
-  capucha_cuero: { nombre: 'Capucha de cuero', ranura: 'cabeza', material: 'cuero' },
-  gorjal_acero: { nombre: 'Gorjal de acero', ranura: 'cuello', material: 'acero' },
-  peto_acero: { nombre: 'Peto de acero', ranura: 'torso', material: 'acero' },
-  tunica_tela: { nombre: 'Túnica de tela', ranura: 'torso', material: 'tela' },
-  gambeson_tela: { nombre: 'Gambesón de tela', ranura: 'torso', material: 'tela' },
-  espaldar_acero: { nombre: 'Escudo a la espalda', ranura: 'espalda', material: 'acero' },
-  mochila_cuero: { nombre: 'Mochila de cuero', ranura: 'espalda', material: 'cuero' },
-  hombreras_acero: { nombre: 'Hombreras de acero', ranura: 'hombros', material: 'acero' },
-  brazales_acero: { nombre: 'Brazales de acero', ranura: 'brazos', material: 'acero' },
-  guanteletes_acero: { nombre: 'Guanteletes de acero', ranura: 'manos', material: 'acero' },
-  cinturon_cuero: { nombre: 'Cinturón de cuero', ranura: 'cintura', material: 'cuero' },
-  vaina_cuero: { nombre: 'Vaina de cuero', ranura: 'cadera', material: 'cuero' },
-  quijotes_acero: { nombre: 'Quijotes de acero', ranura: 'muslo', material: 'acero' },
-  rodilleras_acero: { nombre: 'Rodilleras de acero', ranura: 'rodilla', material: 'acero' },
-  grebas_acero: { nombre: 'Grebas de acero', ranura: 'espinilla', material: 'acero' },
-  botas_cuero: { nombre: 'Botas de cuero', ranura: 'pies', material: 'cuero' },
-  espada_acero: { nombre: 'Espada de acero', ranura: 'arma', material: 'acero' },
-  falchion_acero: { nombre: 'Falchion de acero', ranura: 'arma', material: 'acero' },
-  baston_madera: { nombre: 'Bastón de madera', ranura: 'arma', material: 'madera' },
-  arco_madera: { nombre: 'Arco de madera', ranura: 'arma', material: 'madera' },
-  carcaj_cuero: { nombre: 'Carcaj de cuero', ranura: 'espalda', material: 'cuero' },
-  escudo_acero: { nombre: 'Escudo de acero', ranura: 'escudo', material: 'acero' },
+const MATERIAL_ES: Record<string, ItemEquipo['material']> = {
+  steel: 'acero', iron: 'hierro', gold: 'oro', leather: 'cuero', cloth: 'tela', wood: 'madera',
 };
 
+const SLOT_ES: Record<string, RanuraEquipo> = Object.fromEntries(
+  Object.entries(PERFIL.slots).map(([es, en]) => [en, es as RanuraEquipo]),
+);
+
+function construirItems(): Record<string, ItemEquipo> {
+  const out: Record<string, ItemEquipo> = {};
+  for (const [id, item] of Object.entries(CONTRATO.items)) {
+    const ranura = SLOT_ES[item.slot];
+    const material = MATERIAL_ES[item.material];
+    if (!ranura || !material) {
+      console.warn(`personajes3d: item ${id} con slot/material desconocido (${item.slot}/${item.material})`);
+      continue;
+    }
+    out[id] = { nombre: id, ranura, material };
+  }
+  return out;
+}
+
+export const ITEMS: Record<string, ItemEquipo> = construirItems();
 
 
 /**
@@ -257,8 +250,10 @@ export function itemsDeApariencia(
   return Object.values(puesto).filter((id): id is string => !!id && id in ITEMS).sort();
 }
 
-/** URL del GLB de un item: la forja los genera ajustados a cada género. */
+/** URL del GLB de un item: el contrato la declara por género. */
 export function urlItem(id: string, genero?: string | null): string {
+  const item = CONTRATO.items[id];
+  if (item) return item.glb[genero === 'f' ? 'f' : 'm'];
   return `modelos/items/${genero === 'f' ? 'f' : 'm'}/${id}.glb`;
 }
 
@@ -404,7 +399,7 @@ export function zonaDeMaterial(nombre: string): ZonaColor | null {
 }
 
 /** Origen del pivote en mm: la X la pone el esqueleto, la Y la altura del grupo. */
-export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'caderaMm'>): [number, number, number] {
+export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'caderaMm'>, joints: Joints = Z): [number, number, number] {
   // Unidades de forja: la geometría ya viene ×1000 desde metros, así que aquí
   // no se vuelve a escalar (si se hace, las piezas se van a 19.000 unidades).
   const y = (n: number): number => n;
@@ -415,41 +410,41 @@ export function pivoteDe(grupo: GrupoRig, proto: Pick<Proto, 'hombroMm' | 'cader
     // en el punto estrecho de la cintura: ahí es donde dobla una espalda. Con
     // el pivote en 16,9 el cuerpo giraba por encima de donde debía y el
     // dobladillo se estiraba en un pliegue que se leía como un corte.
-    case 'pelvis': return [0, y(Z.cadera), 0];
-    case 'torso': case 'petoT': case 'espalda': return [0, y(Z.espina), 0];
-    case 'cuello': case 'casco': case 'pelo': return [0, y(Z.cuello), 0];
-    case 'cadL': return [-proto.caderaMm, y(Z.cadera), 0];
-    case 'rodL': return [-proto.caderaMm, y(Z.rodilla), 0];
-    case 'tobL': return [-proto.caderaMm, y(Z.tobillo), 0];
-    case 'cadR': return [proto.caderaMm, y(Z.cadera), 0];
-    case 'rodR': return [proto.caderaMm, y(Z.rodilla), 0];
-    case 'tobR': return [proto.caderaMm, y(Z.tobillo), 0];
-    case 'homL': return [-proto.hombroMm, y(Z.hombro), 0];
-    case 'codL': return [-proto.hombroMm, y(Z.codo), 0];
-    case 'munL': case 'escL': return [-proto.hombroMm, y(Z.muneca), 0];
-    case 'homR': return [proto.hombroMm, y(Z.hombro), 0];
-    case 'codR': return [proto.hombroMm, y(Z.codo), 0];
-    case 'munR': case 'armaR': return [proto.hombroMm, y(Z.muneca), 0];
+    case 'pelvis': return [0, y(joints.cadera), 0];
+    case 'torso': case 'petoT': case 'espalda': return [0, y(joints.espina), 0];
+    case 'cuello': case 'casco': case 'pelo': return [0, y(joints.cuello), 0];
+    case 'cadL': return [-proto.caderaMm, y(joints.cadera), 0];
+    case 'rodL': return [-proto.caderaMm, y(joints.rodilla), 0];
+    case 'tobL': return [-proto.caderaMm, y(joints.tobillo), 0];
+    case 'cadR': return [proto.caderaMm, y(joints.cadera), 0];
+    case 'rodR': return [proto.caderaMm, y(joints.rodilla), 0];
+    case 'tobR': return [proto.caderaMm, y(joints.tobillo), 0];
+    case 'homL': return [-proto.hombroMm, y(joints.hombro), 0];
+    case 'codL': return [-proto.hombroMm, y(joints.codo), 0];
+    case 'munL': case 'escL': return [-proto.hombroMm, y(joints.muneca), 0];
+    case 'homR': return [proto.hombroMm, y(joints.hombro), 0];
+    case 'codR': return [proto.hombroMm, y(joints.codo), 0];
+    case 'munR': case 'armaR': return [proto.hombroMm, y(joints.muneca), 0];
     // la vaina cuelga de la cadera: si pivotase en el pecho, al inclinarse
     // hacia delante saldría volando
-    case 'vaina': return [0, y(Z.cadera), 0];
+    case 'vaina': return [0, y(joints.cadera), 0];
     // Todas las demás piezas van MONTADAS en el nodo de un miembro, así que su
     // pivote es el de ese nodo. Sin caso caían en el `default` [0,0,0]: la
     // geometría no se recentraba y la pieza aparecía desplazada hacia arriba
     // justo la altura del padre — el pelo salía flotando sobre la coronilla.
-    case 'homT': case 'mochila': return [0, y(Z.espina), 0];
-    case 'faldL': return [-proto.caderaMm, y(Z.cadera), 0];
-    case 'faldR': return [proto.caderaMm, y(Z.cadera), 0];
-    case 'grebL': return [-proto.caderaMm, y(Z.rodilla), 0];
-    case 'grebR': return [proto.caderaMm, y(Z.rodilla), 0];
-    case 'botL': return [-proto.caderaMm, y(Z.tobillo), 0];
-    case 'botR': return [proto.caderaMm, y(Z.tobillo), 0];
-    case 'bracL': return [-proto.hombroMm, y(Z.codo), 0];
-    case 'bracR': return [proto.hombroMm, y(Z.codo), 0];
-    case 'homAL': return [-proto.hombroMm, y(Z.hombro), 0];
-    case 'homAR': return [proto.hombroMm, y(Z.hombro), 0];
-    case 'guantL': return [-proto.hombroMm, y(Z.muneca), 0];
-    case 'guantR': return [proto.hombroMm, y(Z.muneca), 0];
+    case 'homT': case 'mochila': return [0, y(joints.espina), 0];
+    case 'faldL': return [-proto.caderaMm, y(joints.cadera), 0];
+    case 'faldR': return [proto.caderaMm, y(joints.cadera), 0];
+    case 'grebL': return [-proto.caderaMm, y(joints.rodilla), 0];
+    case 'grebR': return [proto.caderaMm, y(joints.rodilla), 0];
+    case 'botL': return [-proto.caderaMm, y(joints.tobillo), 0];
+    case 'botR': return [proto.caderaMm, y(joints.tobillo), 0];
+    case 'bracL': return [-proto.hombroMm, y(joints.codo), 0];
+    case 'bracR': return [proto.hombroMm, y(joints.codo), 0];
+    case 'homAL': return [-proto.hombroMm, y(joints.hombro), 0];
+    case 'homAR': return [proto.hombroMm, y(joints.hombro), 0];
+    case 'guantL': return [-proto.hombroMm, y(joints.muneca), 0];
+    case 'guantR': return [proto.hombroMm, y(joints.muneca), 0];
     default: return [0, 0, 0];
   }
 }
@@ -486,7 +481,7 @@ export function fusionarModelo(raiz: THREE.Object3D, esq: EsqueletoClase): Proto
     const grupo = grupoDeNodo(nombre, esq.variantes);
     if (!grupo) continue;
     usadas.add(malla);
-    const [px, py, pz] = pivoteDe(grupo, proto);
+    const [px, py, pz] = pivoteDe(grupo, proto, esq.joints);
     const geo = malla.geometry.clone();
     geo.applyMatrix4(malla.matrixWorld);
     geo.translate(-px, -py, -pz);
@@ -637,6 +632,7 @@ export class Rig {
   readonly raiz = new THREE.Group();
   estado: EstadoPersonaje = 'idle';
   private proto: Proto;
+  private joints: Joints;
   private material: THREE.MeshLambertMaterial;
   private t = 0;
   private fase = 0;
@@ -673,8 +669,9 @@ export class Rig {
   private vainaG: THREE.Group; private espaldaG: THREE.Group; private escudoG: THREE.Group;
   private clavePorte = '';
 
-  constructor(proto: Proto, altoCeldas: number) {
+  constructor(proto: Proto, altoCeldas: number, joints: Joints = Z) {
     this.proto = proto;
+    this.joints = joints;
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.raiz.scale.setScalar(altoCeldas / proto.altoMm);
 
@@ -697,7 +694,7 @@ export class Rig {
     // piernas y columna; del torso cuelgan brazos y cabeza. Así, cuando el
     // pecho gira o el cuerpo baja, los miembros van con él: nada se queda atrás.
     this.cuerpo = grupo(0, 0, 0, this.raiz);
-    this.pelvis = grupo(0, mm(Z.cadera), 0, this.cuerpo);
+    this.pelvis = grupo(0, mm(this.joints.cadera), 0, this.cuerpo);
     // LA MALLA DE LA PELVIS. Faltaba: el grupo existía (el tipo, el pivote y
     // grupoDeNodo estaban) pero aquí no se montaba nada, así que la geometría
     // 'pelvis' del GLB se quedaba en el proto sin dueño y el muñeco aparecía
@@ -709,11 +706,11 @@ export class Rig {
     // grupo se cuelga a la altura del pivote y sus hijos se miden desde ahí.
     // Mover UNA de las dos cosas (grupo o recentrado de pivoteDe) salta el
     // tronco 2,7 unidades: van en pareja.
-    this.torso = grupo(0, -mm(Z.cadera - Z.espina), 0, this.pelvis);
+    this.torso = grupo(0, -mm(this.joints.cadera - this.joints.espina), 0, this.pelvis);
     montar(this.torso, 'torso'); montar(this.torso, 'petoT');
     montar(this.torso, 'homT'); montar(this.torso, 'mochila');
 
-    this.cuello = grupo(0, -mm(Z.espina - Z.cuello), 0, this.torso);
+    this.cuello = grupo(0, -mm(this.joints.espina - this.joints.cuello), 0, this.torso);
     montar(this.cuello, 'cuello'); montar(this.cuello, 'casco'); montar(this.cuello, 'pelo');
 
     this.espaldaG = grupo(0, 0, 0, this.torso);
@@ -724,10 +721,10 @@ export class Rig {
 
     this.cadL = grupo(-proto.caderaMm, 0, 0, this.pelvis);
     this.cadR = grupo(proto.caderaMm, 0, 0, this.pelvis);
-    this.rodL = grupo(0, -mm(Z.cadera - Z.rodilla), 0, this.cadL);
-    this.rodR = grupo(0, -mm(Z.cadera - Z.rodilla), 0, this.cadR);
-    this.tobL = grupo(0, -mm(Z.rodilla - Z.tobillo), 0, this.rodL);
-    this.tobR = grupo(0, -mm(Z.rodilla - Z.tobillo), 0, this.rodR);
+    this.rodL = grupo(0, -mm(this.joints.cadera - this.joints.rodilla), 0, this.cadL);
+    this.rodR = grupo(0, -mm(this.joints.cadera - this.joints.rodilla), 0, this.cadR);
+    this.tobL = grupo(0, -mm(this.joints.rodilla - this.joints.tobillo), 0, this.rodL);
+    this.tobR = grupo(0, -mm(this.joints.rodilla - this.joints.tobillo), 0, this.rodR);
     montar(this.cadL, 'cadL'); montar(this.cadR, 'cadR');
     montar(this.rodL, 'rodL'); montar(this.rodR, 'rodR');
     montar(this.tobL, 'tobL'); montar(this.tobR, 'tobR');
@@ -740,16 +737,16 @@ export class Rig {
       if (malla) { malla.geometry.computeBoundingBox(); this.pies.push({ grupo: g, malla }); }
     }
 
-    this.homL = grupo(-proto.hombroMm, -mm(Z.espina - Z.hombro), 0, this.torso);
-    this.homR = grupo(proto.hombroMm, -mm(Z.espina - Z.hombro), 0, this.torso);
-    this.codL = grupo(0, -mm(Z.hombro - Z.codo), 0, this.homL);
-    this.codR = grupo(0, -mm(Z.hombro - Z.codo), 0, this.homR);
+    this.homL = grupo(-proto.hombroMm, -mm(this.joints.espina - this.joints.hombro), 0, this.torso);
+    this.homR = grupo(proto.hombroMm, -mm(this.joints.espina - this.joints.hombro), 0, this.torso);
+    this.codL = grupo(0, -mm(this.joints.hombro - this.joints.codo), 0, this.homL);
+    this.codR = grupo(0, -mm(this.joints.hombro - this.joints.codo), 0, this.homR);
     montar(this.homL, 'homL'); montar(this.homR, 'homR');
     montar(this.codL, 'codL'); montar(this.codR, 'codR');
     montar(this.codL, 'bracL'); montar(this.codR, 'bracR');
     montar(this.homL, 'homAL'); montar(this.homR, 'homAR');
-    const munL = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codL);
-    const munR = grupo(0, -mm(Z.codo - Z.muneca), 0, this.codR);
+    const munL = grupo(0, -mm(this.joints.codo - this.joints.muneca), 0, this.codL);
+    const munR = grupo(0, -mm(this.joints.codo - this.joints.muneca), 0, this.codR);
     montar(munL, 'munL');
     montar(munL, 'guantL'); montar(munR, 'guantR');
     // El escudo va en un grupo propio para poder girarlo alrededor del antebrazo
@@ -1492,7 +1489,9 @@ export class Personajes3D {
     const clave = claveProto(clase, genero, itemsDeApariencia(entidad.apariencia, clase));
     const base = this.protos.get(clave) ?? this.protos.get(claveModelo(clase, genero));
     if (!base) return null;
-    const rig = new Rig(this.protoConAspecto(entidad, clave, base), altoCeldas);
+    const esq = MODELOS[claveModelo(clase, genero)] ?? MODELOS[clase];
+    if (!esq) return null;
+    const rig = new Rig(this.protoConAspecto(entidad, clave, base), altoCeldas, esq.joints);
     this.rigs.set(entidad, rig);
     return rig;
   }

@@ -16,8 +16,9 @@ export type ModoCamara = 'primera' | 'tercera';
 
 export const ALTURA_OJO = 0.8;
 export const ALTURA_PECHO = 0.58;
-export const ELEVACION_TERCERA = 0.28;
+export const ELEVACION_TERCERA = 0.36;
 export const HOMBRO = 0.2;
+export const LATERAL_CERCANO = 0;
 export const DIST_BASE = 1.9;
 export const DIST_MIN = 0.55;
 export const MARGEN_MURO = 0.18;
@@ -178,10 +179,10 @@ export function actualizarCamara(
 
   // Con el spring arm pegado (pasillos de una celda), la cámara se desplaza al
   // hombro para no mirar la nuca: el avatar queda a un lado y el pasillo libre.
-  const lateral = distancia < 1 ? 0.28 : 0;
+  const lateral = distancia < 1 ? LATERAL_CERCANO : 0;
   const posicion = {
     x: pecho.x - direccion.x * distancia + derechaX * lateral,
-    y: pecho.y - direccion.y * distancia + ELEVACION_TERCERA + Math.max(0, (1.2 - distancia) / 1.2) * 0.45,
+    y: pecho.y - direccion.y * distancia + ELEVACION_TERCERA + Math.max(0, (1.2 - distancia) / 1.2) * 0.35,
     z: pecho.z - direccion.z * distancia + derechaZ * lateral,
   };
 

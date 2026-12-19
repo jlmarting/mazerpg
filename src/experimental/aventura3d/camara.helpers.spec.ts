@@ -4,6 +4,7 @@ import {
   ALTURA_OJO,
   DIST_BASE,
   DIST_MIN,
+  LATERAL_CERCANO,
   MARGEN_MURO,
   PITCH_MAX,
   actualizarCamara,
@@ -108,7 +109,7 @@ function main(): void {
     cam.yaw = Math.PI / 2;
     const vista = actualizarCamara(cam, { x: 1.5, z: 1.5 }, Math.PI / 2, 1 / 60, lab, false);
     const distancia = Math.hypot(vista.posicion.x - 1.5, vista.posicion.z - 1.5);
-    assert(cercano(distancia, DIST_MIN, 1e-6), 'un muro a 0,5 deja la cámara en la distancia mínima');
+    assert(cercano(distancia, Math.hypot(DIST_MIN, LATERAL_CERCANO), 1e-6), 'un muro a 0,5 deja la cámara en la distancia mínima al hombro');
   }
 
   // Tercera persona: sin muro → distancia base

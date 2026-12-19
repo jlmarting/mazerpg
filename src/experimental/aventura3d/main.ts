@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { crearHud } from './hud';
-import { generarLaberinto, type Laberinto } from './laberinto';
+import { generarLaberinto, type Laberinto, type ZonaId } from './laberinto';
 import { construirEscena, type Escena } from './escena';
 import { ControlEntrada } from './entrada';
 import { avanzarJugador, crearJugador, type Jugador } from './jugador';
@@ -24,6 +24,7 @@ import {
 } from './camara';
 import { AvatarJugador, avatarPorDefecto, sanearAvatar, type OpcionesAvatar } from './avatar';
 import { montarEditor, type EditorAvatar } from './editorAvatar';
+import { ESTILOS } from './zonas';
 
 export interface DebugAventura {
   estado: string;
@@ -205,6 +206,15 @@ export function arrancar(): void {
   let ultimoX = 0;
 
   const reloj = new THREE.Clock();
+  const colorTemporal = new THREE.Color();
+  const fondo = new THREE.Color(0x0b0d10);
+  escena.background = fondo;
+  const zonaDe = (x: number, z: number): ZonaId => {
+    const fila = Math.max(0, Math.min(lab.filas - 1, Math.floor(z)));
+    const columna = Math.max(0, Math.min(lab.columnas - 1, Math.floor(x)));
+    return lab.zonas[fila][columna];
+  };
+  hud.setZona(ESTILOS[zonaDe(jugador.x, jugador.z)].nombre);
   let fpsEma = 60;
   let tiempoMs = 0;
 
@@ -384,6 +394,16 @@ export function arrancar(): void {
       }
       avatar?.estado(moviendose ? 'walking' : 'idle');
       avatar?.actualizar(ahora);
+
+      const zona = zonaDe(jugador.x, jugador.z);
+      hud.setZona(ESTILOS[zona].nombre);
+      escenaLaberinto.actualizarAmbiente(zona, dt);
+      escenaLaberinto.actualizarLuces({ x: jugador.x, z: jugador.z });
+      const niebla = escena.fog as THREE.FogExp2;
+      const k = 1 - Math.exp(-3 * dt);
+      niebla.color.lerp(colorTemporal.setHex(ESTILOS[zona].niebla.color), k);
+      niebla.density += (ESTILOS[zona].niebla.densidad - niebla.density) * k;
+      fondo.lerp(colorTemporal, k * 0.8);
     }
 
     renderer.render(escena, camara);

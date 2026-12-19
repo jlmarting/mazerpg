@@ -76,6 +76,22 @@ function main(): void {
   const impar = generarLaberinto({ filas: 18, columnas: 18, semilla: 5 });
   assert(impar.filas % 2 === 1 && impar.columnas % 2 === 1, 'dimensiones pares se ajustan a impares');
 
+  // Conectividad total y criterio de salida sobre varias semillas
+  for (const semilla of [1, 2, 3, 2026, 9999]) {
+    const l = generarLaberinto({ semilla });
+    const dd = bfsDistancias(l, l.entrada);
+    let todas = true;
+    for (let f = 0; f < l.filas; f++) {
+      for (let c = 0; c < l.columnas; c++) {
+        if (l.celdas[f][c].esTransitable && dd[f][c] < 0) todas = false;
+      }
+    }
+    assert(todas, `semilla ${semilla}: todas las celdas transitables son alcanzables`);
+    assert(l.umbral === Math.floor(0.6 * (l.diametro ?? 0)), `semilla ${semilla}: umbral = 60 % del diámetro`);
+    assert(l.distancia >= (l.umbral ?? 0), `semilla ${semilla}: la salida supera el umbral`);
+    assert(l.degradado === false, `semilla ${semilla}: sin degradado`);
+  }
+
   console.log(`${ok}/${total} ok`);
 }
 

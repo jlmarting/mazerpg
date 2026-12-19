@@ -52,7 +52,12 @@ function main(): void {
 
   const escena = construirEscena(lab);
   assert(escena.raiz.children.length >= 8, 'la escena tiene al menos suelo y muros por zona');
-  assert(typeof escena.disposar === 'function', 'la escena se puede liberar');
+
+  let luces = 0;
+  escena.raiz.traverse((nodo) => {
+    if ((nodo as { isPointLight?: boolean }).isPointLight) luces++;
+  });
+  assert(luces <= 8, 'como máximo 8 luces puntuales');
 
   let mallas = 0;
   escena.raiz.traverse((nodo) => {
@@ -60,6 +65,7 @@ function main(): void {
   });
   assert(mallas >= 8, 'hay al menos ocho mallas (suelo y muro para cada zona)');
   escena.disposar();
+  assert(escena.raiz.children.length === 0, 'disposar vacía la escena');
 
   console.log(`${ok}/${total} ok`);
 }

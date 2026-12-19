@@ -31,6 +31,12 @@ export interface Laberinto {
   salida: CeldaCoord;
   distancia: number;
   zonas: ZonaId[][];
+  /** Diámetro real del árbol antes de abrir la salida. */
+  diametro?: number;
+  /** 60 % del diámetro: umbral que debe superar la salida. */
+  umbral?: number;
+  /** true si ningún intento alcanzó el umbral y se devolvió el mejor. */
+  degradado?: boolean;
 }
 
 export interface OpcionesLaberinto {
@@ -154,36 +160,131 @@ function bfs(
   return distancias;
 }
 
-/**
- * Elige la salida: la celda de corredor de la última línea (fila o columna
- * `n-2`) más lejana por BFS. Abrir su borde añade una hoja y no puede crear
- * un ciclo.
- */
-function elegirSalida(
+interface SalidaConTunel {
+  interior: CeldaCoord;
+  exterior: CeldaCoord;
+  /** Celdas a excavar, incluida la del borde. */
+  tunel: CeldaCoord[];
+}
+
+/** Excava un túnel recto hasta el borde; `null` si cruza un corredor. */
+function tunelHaciaBorde(
+  celdas: Celda[][],
   filas: number,
   columnas: number,
-  distancia: number[][],
-): CeldaCoord {
+  desde: CeldaCoord,
+  df: number,
+  dc: number,
+): CeldaCoord[] | null {
+  const tunel: CeldaCoord[] = [];
+  let f = desde.fila + df;
+  let c = desde.columna + dc;
+  while (f >= 0 && c >= 0 && f < filas && c < columnas) {
+    if (celdas[f][c].esTransitable) return null;
+    tunel.push({ fila: f, columna: c });
+    if (f === 0 || f === filas - 1 || c === 0 || c === columnas - 1) return tunel;
+    f += df;
+    c += dc;
+  }
+  return null;
+}
+
+/**
+ * Salida: la celda más lejana por BFS desde la entrada que tenga un túnel
+ * recto hasta el borde sin cruzar otro corredor. El túnel añade hojas, así que
+ * el laberinto sigue siendo un árbol.
+ */
+function elegirSalidaConTunel(
+  celdas: Celda[][],
+  filas: number,
+  columnas: number,
+  distancias: number[][],
+): SalidaConTunel | null {
+  const candidatos: Array<CeldaCoord & { d: number }> = [];
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      if (!celdas[f][c].esTransitable) continue;
+      candidatos.push({ fila: f, columna: c, d: distancias[f][c] });
+    }
+  }
+  candidatos.sort((a, b) => (b.d - a.d) || (a.fila - b.fila) || (a.columna - b.columna));
+
+  const direcciones: Array<[number, number]> = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  for (const candidato of candidatos) {
+    for (const [df, dc] of direcciones) {
+      const tunel = tunelHaciaBorde(celdas, filas, columnas, candidato, df, dc);
+      if (!tunel) continue;
+      return {
+        interior: { fila: candidato.fila, columna: candidato.columna },
+        exterior: tunel[tunel.length - 1],
+        tunel,
+      };
+    }
+  }
+  return null;
+}
+
+/** Salida directa al borde más cercano; respaldo si ningún túnel es válido. */
+function salidaDeBorde(
+  celdas: Celda[][],
+  filas: number,
+  columnas: number,
+  distancias: number[][],
+): SalidaConTunel {
   let mejor: CeldaCoord = { fila: filas - 2, columna: columnas - 2 };
   let mejorDistancia = -1;
   for (let f = 1; f < filas - 1; f += 2) {
     for (let c = 1; c < columnas - 1; c += 2) {
-      if (!esCorredor(f, c)) continue;
+      if (!esCorredor(f, c) || !celdas[f][c].esTransitable) continue;
       if (f !== filas - 2 && c !== columnas - 2) continue;
-      const d = distancia[f][c];
+      const d = distancias[f][c];
       if (d > mejorDistancia) {
         mejorDistancia = d;
         mejor = { fila: f, columna: c };
       }
     }
   }
-  return mejor;
+  const exterior = mejor.fila === filas - 2
+    ? { fila: filas - 1, columna: mejor.columna }
+    : { fila: mejor.fila, columna: columnas - 1 };
+  return { interior: mejor, exterior, tunel: [exterior] };
 }
 
-/** Convierte la celda interior de salida en su celda de borde. */
-function bordeDeSalida(interior: CeldaCoord, filas: number, columnas: number): CeldaCoord {
-  if (interior.fila === filas - 2) return { fila: filas - 1, columna: interior.columna };
-  return { fila: interior.fila, columna: columnas - 1 };
+function abrirTunel(celdas: Celda[][], salida: SalidaConTunel): void {
+  let previa = salida.interior;
+  for (const celda of salida.tunel) {
+    celdas[celda.fila][celda.columna].esTransitable = true;
+    eliminarMurosEntre(celdas[previa.fila][previa.columna], celdas[celda.fila][celda.columna]);
+    previa = celda;
+  }
+}
+
+/** Diámetro del árbol: dos BFS (desde la entrada, y desde la celda más lejana). */
+function diametroDe(
+  celdas: Celda[][],
+  filas: number,
+  columnas: number,
+  desde: CeldaCoord,
+): number {
+  const primera = bfs(celdas, filas, columnas, desde);
+  let lejana = desde;
+  let maxima = -1;
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      if (primera[f][c] > maxima) {
+        maxima = primera[f][c];
+        lejana = { fila: f, columna: c };
+      }
+    }
+  }
+  const segunda = bfs(celdas, filas, columnas, lejana);
+  let diametro = 0;
+  for (let f = 0; f < filas; f++) {
+    for (let c = 0; c < columnas; c++) {
+      if (segunda[f][c] > diametro) diametro = segunda[f][c];
+    }
+  }
+  return diametro;
 }
 
 function corredores(celdas: Celda[][], filas: number, columnas: number): CeldaCoord[] {
@@ -283,13 +384,13 @@ export function contarPasillos(lab: Laberinto): { transitables: number; pasillos
 export function generarLaberinto(opciones: OpcionesLaberinto = {}): Laberinto {
   const filas = ajustarDimension(opciones.filas);
   const columnas = ajustarDimension(opciones.columnas);
-  const umbral = Math.floor(0.6 * (filas + columnas));
   const semillaInicial = Number.isFinite(opciones.semilla)
     ? (opciones.semilla as number) >>> 0
     : (Math.random() * 0x100000000) >>> 0;
 
   let semilla = semillaInicial;
-  let resultado: Laberinto | null = null;
+  let mejor: Laberinto | null = null;
+  let mejorRatio = -1;
 
   for (let intento = 0; intento < INTENTOS_MAXIMOS; intento++) {
     const rng = mulberry32(semilla);
@@ -302,28 +403,49 @@ export function generarLaberinto(opciones: OpcionesLaberinto = {}): Laberinto {
     sincronizarMuros(celdas, filas, columnas);
 
     const distanciasEntrada = bfs(celdas, filas, columnas, entrada);
-    const salidaInterior = elegirSalida(filas, columnas, distanciasEntrada);
-    const salida = bordeDeSalida(salidaInterior, filas, columnas);
-    abrirBorde(celdas, salidaInterior, salida);
+    const diametro = diametroDe(celdas, filas, columnas, entrada);
+    const umbral = Math.floor(0.6 * diametro);
+    const elegida =
+      elegirSalidaConTunel(celdas, filas, columnas, distanciasEntrada) ??
+      salidaDeBorde(celdas, filas, columnas, distanciasEntrada);
+    abrirTunel(celdas, elegida);
     sincronizarMuros(celdas, filas, columnas);
 
     const distancias = bfs(celdas, filas, columnas, entrada);
-    const distancia = distancias[salida.fila][salida.columna];
+    const distancia = Math.max(0, distancias[elegida.exterior.fila][elegida.exterior.columna]);
 
-    resultado = {
+    const resultado: Laberinto = {
       filas,
       columnas,
       semilla,
       celdas,
       entrada,
-      salida,
-      distancia: Math.max(0, distancia),
+      salida: elegida.exterior,
+      distancia,
       zonas: asignarZonas(celdas, semilla),
+      diametro,
+      umbral,
+      degradado: false,
     };
 
+    const ratio = umbral > 0 ? distancia / umbral : 1;
+    if (ratio > mejorRatio) {
+      mejor = resultado;
+      mejorRatio = ratio;
+    }
     if (distancia >= umbral) return resultado;
+
     semilla = (Math.imul(semilla, 1664525) + 1013904223) >>> 0;
   }
 
-  return resultado as Laberinto;
+  if (mejor) {
+    mejor.degradado = true;
+    console.warn(
+      `laberinto: ningún intento alcanzó el 60 % del diámetro; se devuelve el mejor (${mejor.distancia}/${mejor.umbral})`,
+    );
+    return mejor;
+  }
+
+  // Geométricamente no debería ocurrir: siempre hay una salida directa al borde.
+  throw new Error('laberinto: no se pudo abrir una salida');
 }

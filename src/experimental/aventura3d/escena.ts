@@ -340,8 +340,10 @@ export function construirEscena(lab: Laberinto): Escena {
       const pos = posicionDeProp(prop);
       const giro = pos.giro;
       if (prop.tipo === 'pilar') {
-        const malla = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 1.6, 10), matPiedra);
-        malla.position.set(prop.columna + 0.5, 0.8, prop.fila + 0.5);
+        // Pilar adosado a la cara abierta; antes iba en el centro de la celda
+        // sólida y quedaba enterrado en el bloque de piedra.
+        const malla = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, ALTO_MURO_AVENTURA, 10), matPiedra);
+        malla.position.set(pos.x, ALTO_MURO_AVENTURA / 2, pos.z);
         malla.name = `pilar-${prop.fila}-${prop.columna}`;
         anadir(malla);
       } else if (prop.tipo === 'nicho') {
@@ -359,12 +361,12 @@ export function construirEscena(lab: Laberinto): Escena {
         llama.name = 'llama';
         anadir(llama);
       } else if (prop.tipo === 'barril') {
-        const malla = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.5, 12), matMadera);
+        const malla = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.5, 12), matMadera);
         malla.position.set(pos.x, 0.25, pos.z);
         malla.name = 'barril';
         anadir(malla);
         for (const y of [0.12, 0.38]) {
-          const aro = new THREE.Mesh(new THREE.TorusGeometry(0.163, 0.012, 6, 16), matHierro);
+          const aro = new THREE.Mesh(new THREE.TorusGeometry(0.113, 0.012, 6, 16), matHierro);
           aro.rotation.x = Math.PI / 2;
           aro.position.set(pos.x, y, pos.z);
           anadir(aro);
@@ -444,7 +446,8 @@ export function construirEscena(lab: Laberinto): Escena {
       prop.tipo === 'hongo' ? 0x7ad48a : prop.tipo === 'brasas' ? 0xff7a2a : 0xffc36a;
     puntosLuz.push({ prop, posicion: new THREE.Vector3(pos.x, 0.55, pos.z), color });
   }
-  const pool = Array.from({ length: 8 }, () => {
+  // 7 del pool + la luz de salida = 8 puntuales activas (presupuesto §9).
+  const pool = Array.from({ length: 7 }, () => {
     const luz = new THREE.PointLight(0xffc36a, 0, 5.5, 2);
     luz.visible = false;
     raiz.add(luz);

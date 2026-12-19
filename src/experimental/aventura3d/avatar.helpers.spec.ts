@@ -61,7 +61,7 @@ function main(): void {
   const deClase = equipoPorClase('mago_f');
   assert(Object.keys(deClase).length > 0, 'el equipo de clase cae al de su variante masculina');
 
-  assert(RANURAS_EDITOR.every((r) => itemsPorRanura(r).length >= 0), 'las ranuras del editor se pueden listar');
+  assert(RANURAS_EDITOR.length === 15, 'el editor declara las 15 ranuras');
   for (const ranura of RANURAS_EDITOR) {
     const ids = itemsPorRanura(ranura);
     assert(ids.every((id) => ITEMS[id].ranura === ranura), `los items de ${ranura} respetan su ranura`);

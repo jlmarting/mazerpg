@@ -213,6 +213,16 @@ async function main() {
     const tiempo1 = await evaluar(cdp, sessionId, `__aventura3d.tiempoMs`);
     comprobar(tiempo1 > 0, 'el cronómetro arranca con el primer movimiento', `t=${tiempo1}`);
 
+    await cdp.comando('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Escape', key: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId);
+    await cdp.comando('Input.dispatchKeyEvent', { type: 'keyUp', code: 'Escape', key: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId);
+    await esperar(cdp, sessionId, `__aventura3d.estado === 'pausa'`, 6000, 'pausa');
+    const pausa1 = await evaluar(cdp, sessionId, `__aventura3d.tiempoMs`);
+    await SLEEP(700);
+    const pausa2 = await evaluar(cdp, sessionId, `__aventura3d.tiempoMs`);
+    comprobar(pausa1 === pausa2, 'la pausa detiene el cronómetro', `${pausa1} vs ${pausa2}`);
+    await evaluar(cdp, sessionId, `document.getElementById('btn-reanudar').click()`);
+    await esperar(cdp, sessionId, `__aventura3d.estado === 'jugando'`, 6000, 'reanudar');
+
     const camAntes = await evaluar(cdp, sessionId, `__aventura3d.modoCamara`);
     await cdp.comando('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyV', key: 'v', windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86 }, sessionId);
     await cdp.comando('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyV', key: 'v', windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86 }, sessionId);
@@ -223,7 +233,7 @@ async function main() {
 
     const fps = await evaluar(cdp, sessionId, `__aventura3d.fps`);
     const draw = await evaluar(cdp, sessionId, `__aventura3d.drawCalls`);
-    comprobar(fps > 0, 'el bucle reporta FPS (software en headless)', `fps=${Number(fps).toFixed(0)}`);
+    comprobar(fps >= 5, 'el bucle reporta FPS (software en headless)', `fps=${Number(fps).toFixed(0)}`);
     comprobar(draw <= 150, 'draw calls dentro del presupuesto', `draw=${draw}`);
 
     await evaluar(cdp, sessionId, `__aventura3d.irASalida(); true`);

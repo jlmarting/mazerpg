@@ -1,5 +1,5 @@
 import { Celda } from '../../world/Celda';
-import type { Laberinto, ZonaId } from './laberinto';
+import { generarLaberinto, type Laberinto, type ZonaId } from './laberinto';
 import {
   ACELERACION,
   RADIO_JUGADOR,
@@ -134,6 +134,17 @@ function main(): void {
     const x0 = jugador.x;
     for (let i = 0; i < 60; i++) avanzarJugador(lab, jugador, entradaQuieta, 0, 1 / 60);
     assert(Math.abs(jugador.x - x0) < 1e-9, 'sin input el jugador se queda quieto');
+  }
+
+  // Rumbo inicial
+  {
+    const generado = generarLaberinto({ semilla: 1234 });
+    const jugador = crearJugador(generado);
+    const f = generado.entrada.fila;
+    const c = generado.entrada.columna + 1;
+    const nx = Math.round(Math.sin(jugador.rumbo));
+    const nz = Math.round(Math.cos(jugador.rumbo));
+    assert(generado.celdas[f + nz][c + nx].esTransitable, 'el rumbo inicial apunta a una salida real');
   }
 
   // Radio de salida

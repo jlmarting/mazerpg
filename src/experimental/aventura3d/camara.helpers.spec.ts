@@ -1,0 +1,170 @@
+import { Celda } from '../../world/Celda';
+import type { Laberinto, ZonaId } from './laberinto';
+import {
+  ALTURA_OJO,
+  DIST_BASE,
+  DIST_MIN,
+  MARGEN_MURO,
+  PITCH_MAX,
+  actualizarCamara,
+  alternarModo,
+  crearEstadoCamara,
+  distanciaAMuro,
+  mirar,
+  type EstadoCamara,
+} from './camara';
+
+let ok = 0;
+let total = 0;
+
+function assert(condicion: boolean, mensaje: string): void {
+  total++;
+  if (!condicion) throw new Error(`FALLO: ${mensaje}`);
+  ok++;
+  console.log(`ok ${total} - ${mensaje}`);
+}
+
+function cercano(a: number, b: number, eps = 1e-6): boolean {
+  return Math.abs(a - b) <= eps;
+}
+
+function labAbierto(filas: number, columnas: number): Laberinto {
+  const celdas: Celda[][] = [];
+  const zonas: ZonaId[][] = [];
+  for (let f = 0; f < filas; f++) {
+    celdas[f] = [];
+    zonas[f] = [];
+    for (let c = 0; c < columnas; c++) {
+      const celda = new Celda(f, c);
+      celda.esTransitable = true;
+      celdas[f][c] = celda;
+      zonas[f][c] = 0;
+    }
+  }
+  return {
+    filas,
+    columnas,
+    semilla: 1,
+    celdas,
+    entrada: { fila: 1, columna: 0 },
+    salida: { fila: filas - 1, columna: columnas - 1 },
+    distancia: 0,
+    zonas,
+  };
+}
+
+function solidas(lab: Laberinto, celdas: Array<[number, number]>): void {
+  for (const [f, c] of celdas) lab.celdas[f][c].esTransitable = false;
+}
+
+function actualizarMuchas(
+  cam: EstadoCamara,
+  rumbo: number,
+  lab: Laberinto,
+  pasos: number,
+  dt: number,
+  moviendose: boolean,
+): void {
+  for (let i = 0; i < pasos; i++) {
+    actualizarCamara(cam, { x: 1.5, z: 1.5 }, rumbo, dt, lab, moviendose);
+  }
+}
+
+function main(): void {
+  // Pitch acotado
+  {
+    const cam = crearEstadoCamara();
+    mirar(cam, 0, -100000, 0.01);
+    assert(cercano(cam.pitch, PITCH_MAX), 'el pitch se acota al máximo de 85°');
+    mirar(cam, 0, 200000, 0.01);
+    assert(cercano(cam.pitch, -PITCH_MAX), 'el pitch se acota al mínimo de -85°');
+  }
+
+  // Yaw normalizado
+  {
+    const cam = crearEstadoCamara();
+    mirar(cam, 100000, 0, 0.01);
+    assert(Math.abs(cam.yaw) <= Math.PI + 1e-9, 'el yaw se mantiene en [-π, π]');
+    mirar(cam, -200000, 0, 0.01);
+    assert(Math.abs(cam.yaw) <= Math.PI + 1e-9, 'el yaw sigue normalizado tras girar al otro lado');
+  }
+
+  // DDA
+  {
+    const lab = labAbierto(5, 5);
+    solidas(lab, [[1, 2]]);
+    const d = distanciaAMuro(lab, 1.5, 1.5, 1, 0, 5);
+    assert(cercano(d, 0.5 - MARGEN_MURO, 1e-6), 'el rayo se detiene en el muro menos el margen');
+    const abierto = distanciaAMuro(lab, 2.5, 2.5, 1, 0, 1);
+    assert(cercano(abierto, 1, 1e-6), 'sin muro el rayo llega al máximo');
+  }
+
+  // Tercera persona: muro muy cerca → distancia mínima
+  {
+    const lab = labAbierto(5, 5);
+    solidas(lab, [[1, 0]]);
+    const cam = crearEstadoCamara();
+    cam.modo = 'tercera';
+    cam.yaw = Math.PI / 2;
+    const vista = actualizarCamara(cam, { x: 1.5, z: 1.5 }, Math.PI / 2, 1 / 60, lab, false);
+    const distancia = Math.hypot(vista.posicion.x - 1.5, vista.posicion.z - 1.5);
+    assert(cercano(distancia, DIST_MIN, 1e-6), 'un muro a 0,5 deja la cámara en la distancia mínima');
+  }
+
+  // Tercera persona: sin muro → distancia base
+  {
+    const lab = labAbierto(9, 9);
+    const cam = crearEstadoCamara();
+    cam.modo = 'tercera';
+    cam.yaw = Math.PI / 2;
+    const vista = actualizarCamara(cam, { x: 4.5, z: 4.5 }, Math.PI / 2, 1 / 60, lab, false);
+    const distancia = Math.hypot(vista.posicion.x - 4.5, vista.posicion.z - 4.5);
+    assert(cercano(distancia, DIST_BASE, 1e-6), 'sin obstáculos la cámara usa la distancia base');
+  }
+
+  // Autoalineado
+  {
+    const lab = labAbierto(9, 9);
+    const cam = crearEstadoCamara();
+    cam.modo = 'tercera';
+    cam.yaw = Math.PI / 2;
+    actualizarMuchas(cam, 0, lab, 200, 1 / 60, true);
+    assert(Math.abs(cam.yaw) < 0.01, 'el autoalineado acaba mirando al rumbo de avance');
+  }
+
+  // El ratón cancela el autoalineado
+  {
+    const lab = labAbierto(9, 9);
+    const cam = crearEstadoCamara();
+    cam.modo = 'tercera';
+    cam.yaw = Math.PI / 2;
+    mirar(cam, 10, 0, 0.01);
+    const yawTrasRaton = cam.yaw;
+    actualizarMuchas(cam, 0, lab, 30, 1 / 60, true);
+    assert(cercano(cam.yaw, yawTrasRaton), 'mover el ratón cancela el autoalineado');
+  }
+
+  // Primera persona
+  {
+    const lab = labAbierto(9, 9);
+    const cam = crearEstadoCamara();
+    const vista = actualizarCamara(cam, { x: 4.5, z: 4.5 }, 0, 1 / 60, lab, false);
+    assert(cercano(vista.posicion.y, ALTURA_OJO), 'la cámara de primera persona está a la altura del ojo');
+    assert(cercano(vista.mira.y, ALTURA_OJO), 'con pitch 0 la mirada queda horizontal');
+    assert(cercano(vista.posicion.x, 4.5) && cercano(vista.posicion.z, 4.5), 'la cámara sigue al jugador');
+  }
+
+  // Alternancia
+  {
+    const cam = crearEstadoCamara();
+    assert(cam.modo === 'primera', 'la cámara nace en primera persona');
+    alternarModo(cam);
+    assert(cam.modo === 'tercera', 'alternar pasa a tercera persona');
+    alternarModo(cam);
+    assert(cam.modo === 'primera', 'alternar vuelve a primera persona');
+  }
+
+  console.log(`${ok}/${total} ok`);
+}
+
+main();

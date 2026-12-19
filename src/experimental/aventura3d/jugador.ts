@@ -99,13 +99,34 @@ export function resolverMovimiento(
   return { x, z };
 }
 
+/** Primer rumbo con salida desde la celda interior de la entrada. */
+function rumboInicial(lab: Laberinto): number {
+  const fila = lab.entrada.fila;
+  const columna = lab.entrada.columna + 1;
+  const candidatos: Array<[number, number, number]> = [
+    [0, 1, Math.PI / 2],
+    [1, 0, 0],
+    [-1, 0, Math.PI],
+  ];
+  for (const [df, dc, rumbo] of candidatos) {
+    const f = fila + df;
+    const c = columna + dc;
+    if (f >= 0 && c >= 0 && f < lab.filas && c < lab.columnas && lab.celdas[f][c].esTransitable) {
+      return rumbo;
+    }
+  }
+  return Math.PI / 2;
+}
+
 export function crearJugador(lab: Laberinto): Jugador {
+  // Se aparece en la celda interior de la entrada, no en el umbral del borde:
+  // así la primera vista es el pasillo y no el canto de un muro.
   return {
-    x: lab.entrada.columna + 0.5,
+    x: lab.entrada.columna + 1.5,
     z: lab.entrada.fila + 0.5,
     velX: 0,
     velZ: 0,
-    rumbo: Math.PI / 2,
+    rumbo: rumboInicial(lab),
   };
 }
 

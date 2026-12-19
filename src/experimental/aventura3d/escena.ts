@@ -174,18 +174,17 @@ export function construirEscena(lab: Laberinto): Escena {
     }
   }
 
-  // Balizas provisionales de entrada y salida (la fase de estética las sustituye).
+  // Baliza de salida (la fase de estética la sustituye por un arco).
   const baliza = (celda: { fila: number; columna: number }, color: number, nombre: string): void => {
-    const geo = new THREE.SphereGeometry(0.16, 12, 8);
+    const geo = new THREE.SphereGeometry(0.12, 12, 8);
     const mat = new THREE.MeshBasicMaterial({ color });
     const malla = new THREE.Mesh(geo, mat);
-    malla.position.set(celda.columna + 0.5, 0.5, celda.fila + 0.5);
+    malla.position.set(celda.columna + 0.5, 0.35, celda.fila + 0.5);
     malla.name = nombre;
     raiz.add(malla);
     geometrias.push(geo);
     materiales.push(mat);
   };
-  baliza(lab.entrada, 0x7fd0ff, 'baliza-entrada');
   baliza(lab.salida, 0xffd166, 'baliza-salida');
 
   const luzSalida = new THREE.PointLight(0xffc966, 6, 9, 2);
@@ -193,10 +192,10 @@ export function construirEscena(lab: Laberinto): Escena {
   luzSalida.name = 'luz-salida';
   raiz.add(luzSalida);
 
-  raiz.add(new THREE.HemisphereLight(0x8fa3b8, 0x1a1410, 0.5));
-  const ambiente = new THREE.AmbientLight(0xffffff, 0.18);
+  raiz.add(new THREE.HemisphereLight(0x8fa3b8, 0x2a2016, 0.75));
+  const ambiente = new THREE.AmbientLight(0xffffff, 0.32);
   raiz.add(ambiente);
-  const direccional = new THREE.DirectionalLight(0xffe2b0, 0.55);
+  const direccional = new THREE.DirectionalLight(0xffe2b0, 0.7);
   direccional.position.set(8, 16, 6);
   raiz.add(direccional);
 

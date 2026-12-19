@@ -10,6 +10,16 @@ import { generarLaberinto, type Laberinto } from './laberinto';
 import { construirEscena, type Escena } from './escena';
 import { ControlEntrada } from './entrada';
 import { avanzarJugador, crearJugador, type Jugador } from './jugador';
+import {
+  FOV_PRIMERA,
+  FOV_TERCERA,
+  TRANSICION,
+  actualizarCamara,
+  alternarModo,
+  crearEstadoCamara,
+  mirar,
+  type EstadoCamara,
+} from './camara';
 
 export interface DebugAventura {
   estado: string;
@@ -29,9 +39,7 @@ declare global {
   }
 }
 
-const ALTURA_OJO = 0.8;
 const SENSIBILIDAD_BASE = 0.0022;
-const PITCH_MAX = (85 * Math.PI) / 180;
 
 interface Arranque {
   hud: ReturnType<typeof crearHud>;
@@ -58,6 +66,7 @@ function crearRenderer(lienzo: HTMLCanvasElement): THREE.WebGLRenderer {
 function prepararArranque(): Arranque {
   const lienzo = document.getElementById('lienzo') as HTMLCanvasElement | null;
   if (!lienzo) throw new Error('Falta el canvas #lienzo');
+  const parametros = new URLSearchParams(window.location.search);
 
   const hud = crearHud();
   const renderer = crearRenderer(lienzo);
@@ -68,9 +77,11 @@ function prepararArranque(): Arranque {
   const escena = new THREE.Scene();
   escena.fog = new THREE.FogExp2(0x0b0d10, 0.035);
 
-  const camara = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 60);
+  const camara = new THREE.PerspectiveCamera(FOV_PRIMERA, window.innerWidth / window.innerHeight, 0.05, 60);
 
-  const lab = generarLaberinto();
+  const semilla = parametros.has('seed') ? Number(parametros.get('seed')) : undefined;
+  const tamano = parametros.has('size') ? Number(parametros.get('size')) : undefined;
+  const lab = generarLaberinto({ semilla, filas: tamano, columnas: tamano });
   const escenaLaberinto = construirEscena(lab);
   escena.add(escenaLaberinto.raiz);
 
@@ -84,11 +95,6 @@ function prepararArranque(): Arranque {
   return { hud, renderer, escena, camara, lab, escenaLaberinto, lienzo };
 }
 
-function direccionDeVista(yaw: number, pitch: number): THREE.Vector3 {
-  const cos = Math.cos(pitch);
-  return new THREE.Vector3(Math.sin(yaw) * cos, Math.sin(pitch), Math.cos(yaw) * cos);
-}
-
 export function arrancar(): void {
   const { hud, renderer, escena, camara, lab, lienzo } = prepararArranque();
   hud.setFase('cargando');
@@ -96,17 +102,18 @@ export function arrancar(): void {
 
   const control = new ControlEntrada(lienzo, { sensibilidad: 1, invertirY: false });
   const jugador: Jugador = crearJugador(lab);
-  let yaw = Math.PI / 2;
-  let pitch = 0;
+  const estadoCamara: EstadoCamara = crearEstadoCamara();
+  estadoCamara.yaw = jugador.rumbo;
+  if (new URLSearchParams(window.location.search).get('cam') === 'tercera') {
+    alternarModo(estadoCamara);
+  }
 
   const reloj = new THREE.Clock();
   let fpsEma = 60;
   let tiempoMs = 0;
 
-  const colocarCamara = (): void => {
-    camara.position.set(jugador.x, ALTURA_OJO, jugador.z);
-    const destino = direccionDeVista(yaw, pitch).add(camara.position);
-    camara.lookAt(destino);
+  const ajustarReticula = (): void => {
+    hud.setReticula(control.estaBloqueado && estadoCamara.modo === 'primera');
   };
 
   const debug: DebugAventura = {
@@ -116,7 +123,9 @@ export function arrancar(): void {
     get tiempoMs() {
       return tiempoMs;
     },
-    modoCamara: 'primera',
+    get modoCamara() {
+      return estadoCamara.modo;
+    },
     get drawCalls() {
       return renderer.info.render.calls;
     },
@@ -124,7 +133,7 @@ export function arrancar(): void {
       return fpsEma;
     },
     irAEntrada() {
-      jugador.x = lab.entrada.columna + 0.5;
+      jugador.x = lab.entrada.columna + 1.5;
       jugador.z = lab.entrada.fila + 0.5;
       jugador.velX = 0;
       jugador.velZ = 0;
@@ -138,17 +147,21 @@ export function arrancar(): void {
   };
   window.__aventura3d = debug;
 
+  control.onAccion('camara', () => {
+    alternarModo(estadoCamara);
+    ajustarReticula();
+  });
+
   control.onBloqueo((bloqueado) => {
-    hud.setReticula(bloqueado);
+    ajustarReticula();
     hud.setAviso(bloqueado ? null : 'Ratón liberado — haz clic para seguir');
   });
 
   hud.setZona('Cripta');
   hud.setCargando(1, 'Listo');
   hud.setFase('jugando');
-  hud.setAviso('Haz clic para capturar el ratón y moverte con WASD');
+  hud.setAviso('Haz clic para capturar el ratón y moverte con WASD · V cambia de cámara');
   debug.estado = 'jugando';
-  colocarCamara();
 
   const bucle = (): void => {
     const dt = Math.min(0.05, reloj.getDelta());
@@ -158,19 +171,34 @@ export function arrancar(): void {
     const raton = control.consumirRaton();
     if (raton.dx !== 0 || raton.dy !== 0) {
       const sensibilidad = SENSIBILIDAD_BASE * control.sensibilidad;
-      yaw -= raton.dx * sensibilidad;
-      pitch -= raton.dy * sensibilidad * (control.invertirY ? -1 : 1);
-      pitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, pitch));
+      mirar(
+        estadoCamara,
+        raton.dx,
+        raton.dy * (control.invertirY ? -1 : 1),
+        sensibilidad,
+      );
     }
 
-    avanzarJugador(lab, jugador, control.entrada(), yaw, dt);
-    colocarCamara();
+    avanzarJugador(lab, jugador, control.entrada(), estadoCamara.yaw, dt);
+    const moviendose = Math.hypot(jugador.velX, jugador.velZ) > 0.02;
+    const vista = actualizarCamara(estadoCamara, jugador, jugador.rumbo, dt, lab, moviendose);
+    camara.position.set(vista.posicion.x, vista.posicion.y, vista.posicion.z);
+    camara.lookAt(vista.mira.x, vista.mira.y, vista.mira.z);
+
+    const fovObjetivo = estadoCamara.modo === 'primera' ? FOV_PRIMERA : FOV_TERCERA;
+    if (Math.abs(camara.fov - fovObjetivo) > 0.05) {
+      const paso = Math.min(1, dt / TRANSICION);
+      camara.fov += (fovObjetivo - camara.fov) * paso;
+      camara.updateProjectionMatrix();
+    }
+
     renderer.render(escena, camara);
 
     if (new URLSearchParams(window.location.search).get('debug') === '1') {
       hud.setDebug(
         `fps ${fpsEma.toFixed(0)}\ndraw ${renderer.info.render.calls}\n` +
-          `x ${jugador.x.toFixed(2)} z ${jugador.z.toFixed(2)}\nestado ${debug.estado}`,
+          `x ${jugador.x.toFixed(2)} z ${jugador.z.toFixed(2)}\n` +
+          `cam ${estadoCamara.modo} d ${estadoCamara.distancia.toFixed(2)}\nestado ${debug.estado}`,
       );
     }
 

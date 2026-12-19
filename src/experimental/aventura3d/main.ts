@@ -6,8 +6,10 @@
  */
 import * as THREE from 'three';
 import { crearHud } from './hud';
-import { generarLaberinto } from './laberinto';
+import { generarLaberinto, type Laberinto } from './laberinto';
 import { construirEscena, type Escena } from './escena';
+import { ControlEntrada } from './entrada';
+import { avanzarJugador, crearJugador, type Jugador } from './jugador';
 
 export interface DebugAventura {
   estado: string;
@@ -27,13 +29,18 @@ declare global {
   }
 }
 
+const ALTURA_OJO = 0.8;
+const SENSIBILIDAD_BASE = 0.0022;
+const PITCH_MAX = (85 * Math.PI) / 180;
+
 interface Arranque {
   hud: ReturnType<typeof crearHud>;
   renderer: THREE.WebGLRenderer;
   escena: THREE.Scene;
   camara: THREE.PerspectiveCamera;
-  lab: ReturnType<typeof generarLaberinto>;
+  lab: Laberinto;
   escenaLaberinto: Escena;
+  lienzo: HTMLCanvasElement;
 }
 
 function crearRenderer(lienzo: HTMLCanvasElement): THREE.WebGLRenderer {
@@ -66,8 +73,6 @@ function prepararArranque(): Arranque {
   const lab = generarLaberinto();
   const escenaLaberinto = construirEscena(lab);
   escena.add(escenaLaberinto.raiz);
-  camara.position.set(lab.entrada.columna + 0.5, 0.8, lab.entrada.fila + 0.5);
-  camara.lookAt(lab.entrada.columna + 2.5, 0.8, lab.entrada.fila + 0.5);
 
   window.addEventListener('resize', () => {
     camara.aspect = window.innerWidth / window.innerHeight;
@@ -76,23 +81,38 @@ function prepararArranque(): Arranque {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  return { hud, renderer, escena, camara, lab, escenaLaberinto };
+  return { hud, renderer, escena, camara, lab, escenaLaberinto, lienzo };
+}
+
+function direccionDeVista(yaw: number, pitch: number): THREE.Vector3 {
+  const cos = Math.cos(pitch);
+  return new THREE.Vector3(Math.sin(yaw) * cos, Math.sin(pitch), Math.cos(yaw) * cos);
 }
 
 export function arrancar(): void {
-  const { hud, renderer, escena, camara, lab } = prepararArranque();
+  const { hud, renderer, escena, camara, lab, lienzo } = prepararArranque();
   hud.setFase('cargando');
   hud.setCargando(0.1, 'Preparando la escena…');
+
+  const control = new ControlEntrada(lienzo, { sensibilidad: 1, invertirY: false });
+  const jugador: Jugador = crearJugador(lab);
+  let yaw = Math.PI / 2;
+  let pitch = 0;
 
   const reloj = new THREE.Clock();
   let fpsEma = 60;
   let tiempoMs = 0;
-  const posicion = { x: lab.entrada.columna + 0.5, z: lab.entrada.fila + 0.5 };
+
+  const colocarCamara = (): void => {
+    camara.position.set(jugador.x, ALTURA_OJO, jugador.z);
+    const destino = direccionDeVista(yaw, pitch).add(camara.position);
+    camara.lookAt(destino);
+  };
 
   const debug: DebugAventura = {
     estado: 'cargando',
     semilla: lab.semilla,
-    posicion,
+    posicion: jugador,
     get tiempoMs() {
       return tiempoMs;
     },
@@ -103,30 +123,60 @@ export function arrancar(): void {
     get fps() {
       return fpsEma;
     },
-    irAEntrada() {},
-    irASalida() {},
+    irAEntrada() {
+      jugador.x = lab.entrada.columna + 0.5;
+      jugador.z = lab.entrada.fila + 0.5;
+      jugador.velX = 0;
+      jugador.velZ = 0;
+    },
+    irASalida() {
+      jugador.x = lab.salida.columna + 0.5;
+      jugador.z = lab.salida.fila + 0.5;
+      jugador.velX = 0;
+      jugador.velZ = 0;
+    },
   };
   window.__aventura3d = debug;
 
+  control.onBloqueo((bloqueado) => {
+    hud.setReticula(bloqueado);
+    hud.setAviso(bloqueado ? null : 'Ratón liberado — haz clic para seguir');
+  });
+
   hud.setZona('Cripta');
+  hud.setCargando(1, 'Listo');
+  hud.setFase('jugando');
+  hud.setAviso('Haz clic para capturar el ratón y moverte con WASD');
+  debug.estado = 'jugando';
+  colocarCamara();
 
   const bucle = (): void => {
     const dt = Math.min(0.05, reloj.getDelta());
     if (dt > 0) fpsEma = fpsEma * 0.92 + (1 / dt) * 0.08;
     tiempoMs += dt * 1000;
 
+    const raton = control.consumirRaton();
+    if (raton.dx !== 0 || raton.dy !== 0) {
+      const sensibilidad = SENSIBILIDAD_BASE * control.sensibilidad;
+      yaw -= raton.dx * sensibilidad;
+      pitch -= raton.dy * sensibilidad * (control.invertirY ? -1 : 1);
+      pitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, pitch));
+    }
+
+    avanzarJugador(lab, jugador, control.entrada(), yaw, dt);
+    colocarCamara();
     renderer.render(escena, camara);
 
     if (new URLSearchParams(window.location.search).get('debug') === '1') {
-      hud.setDebug(`fps ${fpsEma.toFixed(0)}\ndraw ${renderer.info.render.calls}\nestado ${debug.estado}`);
+      hud.setDebug(
+        `fps ${fpsEma.toFixed(0)}\ndraw ${renderer.info.render.calls}\n` +
+          `x ${jugador.x.toFixed(2)} z ${jugador.z.toFixed(2)}\nestado ${debug.estado}`,
+      );
     }
 
     requestAnimationFrame(bucle);
   };
 
-  hud.setCargando(1, 'Listo');
-  hud.setFase('jugando');
-  debug.estado = 'jugando';
   requestAnimationFrame(bucle);
 }
 

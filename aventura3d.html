@@ -91,7 +91,13 @@
     #victoria .tiempo-final { font-family: Consolas, monospace; font-size: 44px; color: var(--oro); letter-spacing: 2px; margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
     #victoria .meta { font-size: 12px; letter-spacing: 2px; color: var(--apagado); text-transform: uppercase; }
 
-    #pausa .tarjeta { width: min(420px, calc(100vw - 40px)); text-align: center; }
+    #pausa .tarjeta { width: min(460px, calc(100vw - 40px)); text-align: center; }
+    #pausa .ajustes { margin: 4px 0 18px; display: grid; gap: 10px; text-align: left; font-size: 12px; color: var(--apagado); }
+    #pausa .ajustes label { display: grid; gap: 4px; }
+    #pausa .ajustes input[type="range"] { width: 100%; accent-color: var(--oro); }
+    #pausa .ajustes label.casilla { display: flex; align-items: center; gap: 8px; }
+    #mapa-victoria { display: block; max-width: 100%; margin: 18px auto 0; border: 1px solid var(--borde); border-radius: 8px; image-rendering: pixelated; }
+    #mapa-victoria[hidden] { display: none; }
 
     /* El editor de avatar vive a la izquierda para no tapar la peana. */
     #editor.panel {
@@ -138,6 +144,12 @@
       <h2>Pausa</h2>
       <h1>El laberinto espera</h1>
       <p>El cronómetro está detenido.</p>
+      <div class="ajustes">
+        <label>Sensibilidad del ratón
+          <input id="ajuste-sensibilidad" type="range" min="0.5" max="2" step="0.1" value="1" />
+        </label>
+        <label class="casilla"><input id="ajuste-invertir" type="checkbox" /> Invertir el eje Y</label>
+      </div>
       <div class="fila" style="justify-content: center;">
         <button id="btn-reanudar" class="boton principal" type="button">Reanudar</button>
       </div>
@@ -156,6 +168,7 @@
         <button id="btn-misma" class="boton" type="button">Misma semilla</button>
         <button id="btn-mapa" class="boton" type="button">Ver mapa</button>
       </div>
+      <canvas id="mapa-victoria" hidden></canvas>
     </div>
   </div>
 

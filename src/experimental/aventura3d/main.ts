@@ -4,14 +4,14 @@
  * Entrada completamente aislada del juego principal: no importa nada de
  * `main.ts` ni del renderer cenital. Este fichero es el arranque y el bucle.
  *
- * Fases: personalizando (avatar sobre peana) → jugando (laberinto).
+ * Fases: personalizando (avatar sobre peana) → jugando ⇄ pausa → victoria.
  */
 import * as THREE from 'three';
 import { crearHud } from './hud';
 import { generarLaberinto, type Laberinto, type ZonaId } from './laberinto';
 import { construirEscena, type Escena } from './escena';
 import { ControlEntrada } from './entrada';
-import { avanzarJugador, crearJugador, type Jugador } from './jugador';
+import { avanzarJugador, crearJugador, enRadioDeSalida, type Jugador } from './jugador';
 import {
   FOV_PRIMERA,
   FOV_TERCERA,
@@ -25,6 +25,18 @@ import {
 import { AvatarJugador, avatarPorDefecto, sanearAvatar, type OpcionesAvatar } from './avatar';
 import { montarEditor, type EditorAvatar } from './editorAvatar';
 import { ESTILOS } from './zonas';
+import {
+  avanzarCronometro,
+  arrancarCronometro,
+  detenerCronometro,
+  guardarRecord,
+  leerOpcionesDeUrl,
+  leerRecord,
+  nuevoCronometro,
+  pausarCronometro,
+  reanudarCronometro,
+} from './estado';
+import { dibujarMapa, type PasoRuta } from './mapa';
 
 export interface DebugAventura {
   estado: string;
@@ -34,9 +46,12 @@ export interface DebugAventura {
   modoCamara: string;
   drawCalls: number;
   fps: number;
+  frames: number;
   irAEntrada(): void;
   irASalida(): void;
   entrar(): void;
+  pausar(): void;
+  reanudar(): void;
 }
 
 declare global {
@@ -49,6 +64,8 @@ const SENSIBILIDAD_BASE = 0.0022;
 const CLAVE_AVATAR = 'mazerpg.aventura3d.avatar';
 const CLAVE_SENSIBILIDAD = 'mazerpg.aventura3d.sensibilidad';
 const CLAVE_INVERTIR = 'mazerpg.aventura3d.invertirY';
+
+type Fase = 'personalizando' | 'jugando' | 'pausa' | 'victoria';
 
 interface Arranque {
   hud: ReturnType<typeof crearHud>;
@@ -111,7 +128,6 @@ function leerNumero(clave: string, defecto: number): number {
 function prepararArranque(): Arranque {
   const lienzo = document.getElementById('lienzo') as HTMLCanvasElement | null;
   if (!lienzo) throw new Error('Falta el canvas #lienzo');
-  const parametros = new URLSearchParams(window.location.search);
 
   const hud = crearHud();
   const renderer = crearRenderer(lienzo);
@@ -124,8 +140,7 @@ function prepararArranque(): Arranque {
 
   const camara = new THREE.PerspectiveCamera(FOV_PRIMERA, window.innerWidth / window.innerHeight, 0.05, 60);
 
-  const semilla = parametros.has('seed') ? Number(parametros.get('seed')) : undefined;
-  const tamano = parametros.has('size') ? Number(parametros.get('size')) : undefined;
+  const { semilla, tamano } = leerOpcionesDeUrl(window.location.search);
   const lab = generarLaberinto({ semilla, filas: tamano, columnas: tamano });
   const escenaLaberinto = construirEscena(lab);
   escena.add(escenaLaberinto.raiz);
@@ -177,6 +192,13 @@ function crearPreview(escena: THREE.Scene): THREE.Group {
   return preview;
 }
 
+function recargarConSemilla(semilla: number, tamano: number): void {
+  const parametros = new URLSearchParams(window.location.search);
+  parametros.set('seed', String(semilla));
+  parametros.set('size', String(tamano));
+  window.location.search = parametros.toString();
+}
+
 export function arrancar(): void {
   const { hud, renderer, escena, camara, lab, escenaLaberinto, lienzo } = prepararArranque();
   hud.setFase('cargando');
@@ -195,7 +217,7 @@ export function arrancar(): void {
 
   const preview = crearPreview(escena);
   preview.visible = false;
-  let fase: 'personalizando' | 'jugando' = 'personalizando';
+  let fase: Fase = 'personalizando';
   let opciones = cargarOpcionesGuardadas();
   let avatar: AvatarJugador | null = null;
   let raizAvatar: THREE.Object3D | null = null;
@@ -209,14 +231,19 @@ export function arrancar(): void {
   const colorTemporal = new THREE.Color();
   const fondo = new THREE.Color(0x0b0d10);
   escena.background = fondo;
+  const cronometro = nuevoCronometro();
+  const ruta: PasoRuta[] = [];
+  let ultimaCelda = '';
+  let fpsEma = 60;
+  let frames = 0;
+
   const zonaDe = (x: number, z: number): ZonaId => {
     const fila = Math.max(0, Math.min(lab.filas - 1, Math.floor(z)));
     const columna = Math.max(0, Math.min(lab.columnas - 1, Math.floor(x)));
     return lab.zonas[fila][columna];
   };
   hud.setZona(ESTILOS[zonaDe(jugador.x, jugador.z)].nombre);
-  let fpsEma = 60;
-  let tiempoMs = 0;
+  hud.setTiempo(0);
 
   const editor: EditorAvatar = montarEditor(
     document.getElementById('editor') as HTMLElement,
@@ -259,10 +286,9 @@ export function arrancar(): void {
   }
 
   function entrar(): void {
-    if (fase === 'jugando') return;
+    if (fase !== 'personalizando') return;
     fase = 'jugando';
     editor.disponer();
-    document.getElementById('editor')?.classList.remove('visible');
     preview.visible = false;
     escenaLaberinto.raiz.visible = true;
     if (raizAvatar) {
@@ -277,6 +303,42 @@ export function arrancar(): void {
     debug.estado = 'jugando';
   }
 
+  function pausar(): void {
+    if (fase !== 'jugando') return;
+    fase = 'pausa';
+    pausarCronometro(cronometro);
+    hud.setFase('pausa');
+    hud.setAviso(null);
+    control.liberarBloqueo();
+    debug.estado = 'pausa';
+  }
+
+  function reanudar(): void {
+    if (fase !== 'pausa') return;
+    fase = 'jugando';
+    reanudarCronometro(cronometro);
+    hud.setFase('jugando');
+    control.solicitarBloqueo();
+    debug.estado = 'jugando';
+  }
+
+  function ganar(): void {
+    if (fase !== 'jugando') return;
+    fase = 'victoria';
+    detenerCronometro(cronometro);
+    const anterior = leerRecord(localStorage, lab.filas);
+    const nuevoRecord = guardarRecord(localStorage, cronometro.ms, lab.filas);
+    hud.setAviso(null);
+    control.liberarBloqueo();
+    hud.mostrarVictoria({
+      tiempoMs: cronometro.ms,
+      recordMs: nuevoRecord ? cronometro.ms : anterior,
+      semilla: lab.semilla,
+      nuevoRecord,
+    });
+    debug.estado = 'victoria';
+  }
+
   const ajustarReticula = (): void => {
     hud.setReticula(control.estaBloqueado && estadoCamara.modo === 'primera' && fase === 'jugando');
   };
@@ -286,7 +348,7 @@ export function arrancar(): void {
     semilla: lab.semilla,
     posicion: jugador,
     get tiempoMs() {
-      return tiempoMs;
+      return cronometro.ms;
     },
     get modoCamara() {
       return estadoCamara.modo;
@@ -296,6 +358,9 @@ export function arrancar(): void {
     },
     get fps() {
       return fpsEma;
+    },
+    get frames() {
+      return frames;
     },
     irAEntrada() {
       jugador.x = lab.entrada.columna + 1.5;
@@ -310,6 +375,8 @@ export function arrancar(): void {
       jugador.velZ = 0;
     },
     entrar,
+    pausar,
+    reanudar,
   };
   window.__aventura3d = debug;
 
@@ -319,10 +386,71 @@ export function arrancar(): void {
     ajustarReticula();
   });
 
+  control.onAccion('pausa', () => {
+    if (fase === 'jugando') pausar();
+    else if (fase === 'pausa') reanudar();
+  });
+
+  control.onAccion('reiniciar', () => {
+    if (fase === 'jugando' || fase === 'pausa') recargarConSemilla(lab.semilla, lab.filas);
+  });
+
   control.onBloqueo((bloqueado) => {
+    if (fase === 'jugando' && !bloqueado) {
+      pausar();
+      return;
+    }
     ajustarReticula();
     if (fase === 'jugando') hud.setAviso(bloqueado ? null : 'Ratón liberado — haz clic para seguir');
   });
+
+  // Botones del panel de victoria y de pausa.
+  document.getElementById('btn-reanudar')?.addEventListener('click', reanudar);
+  document.getElementById('btn-otra')?.addEventListener('click', () => {
+    recargarConSemilla((Math.random() * 0x100000000) >>> 0, lab.filas);
+  });
+  document.getElementById('btn-misma')?.addEventListener('click', () => {
+    recargarConSemilla(lab.semilla, lab.filas);
+  });
+  document.getElementById('btn-mapa')?.addEventListener('click', () => {
+    const lienzoMapa = document.getElementById('mapa-victoria') as HTMLCanvasElement | null;
+    const boton = document.getElementById('btn-mapa');
+    if (!lienzoMapa) return;
+    if (lienzoMapa.hidden) {
+      dibujarMapa(lienzoMapa, lab, ruta);
+      lienzoMapa.hidden = false;
+      if (boton) boton.textContent = 'Ocultar mapa';
+    } else {
+      lienzoMapa.hidden = true;
+      if (boton) boton.textContent = 'Ver mapa';
+    }
+  });
+
+  // Ajustes de ratón (persistidos).
+  const rangoSensibilidad = document.getElementById('ajuste-sensibilidad') as HTMLInputElement | null;
+  const casillaInvertir = document.getElementById('ajuste-invertir') as HTMLInputElement | null;
+  if (rangoSensibilidad) {
+    rangoSensibilidad.value = String(control.sensibilidad);
+    rangoSensibilidad.addEventListener('input', () => {
+      control.sensibilidad = Number(rangoSensibilidad.value) || 1;
+      try {
+        localStorage.setItem(CLAVE_SENSIBILIDAD, String(control.sensibilidad));
+      } catch {
+        // Sin almacenamiento.
+      }
+    });
+  }
+  if (casillaInvertir) {
+    casillaInvertir.checked = control.invertirY;
+    casillaInvertir.addEventListener('change', () => {
+      control.invertirY = casillaInvertir.checked;
+      try {
+        localStorage.setItem(CLAVE_INVERTIR, control.invertirY ? '1' : '0');
+      } catch {
+        // Sin almacenamiento.
+      }
+    });
+  }
 
   // Arrastre para girar el avatar en el editor.
   const alPulsar = (e: PointerEvent): void => {
@@ -357,7 +485,7 @@ export function arrancar(): void {
     const ahora = performance.now();
     const dt = Math.min(0.05, reloj.getDelta());
     if (dt > 0) fpsEma = fpsEma * 0.92 + (1 / dt) * 0.08;
-    tiempoMs += dt * 1000;
+    frames++;
 
     if (fase === 'personalizando') {
       if (!arrastrando) giroAvatar += dt * 0.35;
@@ -365,14 +493,23 @@ export function arrancar(): void {
       avatar?.actualizar(ahora);
       camara.position.set(-0.45, 0.78, 1.75);
       camara.lookAt(-0.45, 0.46, 0);
-    } else {
+    } else if (fase === 'jugando') {
+      const entradaActual = control.entrada();
+      if (
+        cronometro.fase === 'listo' &&
+        (entradaActual.adelante || entradaActual.atras || entradaActual.izquierda || entradaActual.derecha)
+      ) {
+        arrancarCronometro(cronometro);
+      }
+      avanzarCronometro(cronometro, dt * 1000);
+      hud.setTiempo(cronometro.ms);
+
       const raton = control.consumirRaton();
       if (raton.dx !== 0 || raton.dy !== 0) {
         const sensibilidad = SENSIBILIDAD_BASE * control.sensibilidad;
         mirar(estadoCamara, raton.dx, raton.dy * (control.invertirY ? -1 : 1), sensibilidad);
       }
 
-      const entradaActual = control.entrada();
       avanzarJugador(lab, jugador, entradaActual, estadoCamara.yaw, dt);
       const moviendose = Math.hypot(jugador.velX, jugador.velZ) > 0.02;
       const alinear = moviendose && entradaActual.adelante && !entradaActual.izquierda && !entradaActual.derecha;
@@ -404,6 +541,14 @@ export function arrancar(): void {
       niebla.color.lerp(colorTemporal.setHex(ESTILOS[zona].niebla.color), k);
       niebla.density += (ESTILOS[zona].niebla.densidad - niebla.density) * k;
       fondo.lerp(colorTemporal, k * 0.8);
+
+      const celda = `${Math.floor(jugador.z)}:${Math.floor(jugador.x)}`;
+      if (celda !== ultimaCelda) {
+        ultimaCelda = celda;
+        ruta.push({ fila: Math.floor(jugador.z), columna: Math.floor(jugador.x) });
+      }
+
+      if (enRadioDeSalida(lab, jugador)) ganar();
     }
 
     renderer.render(escena, camara);
@@ -412,7 +557,7 @@ export function arrancar(): void {
       hud.setDebug(
         `fps ${fpsEma.toFixed(0)}\ndraw ${renderer.info.render.calls}\n` +
           `x ${jugador.x.toFixed(2)} z ${jugador.z.toFixed(2)}\n` +
-          `cam ${estadoCamara.modo} d ${estadoCamara.distancia.toFixed(2)}\nfase ${fase}`,
+          `cam ${estadoCamara.modo} d ${estadoCamara.distancia.toFixed(2)}\nfase ${fase} t ${cronometro.ms.toFixed(0)}`,
       );
     }
 

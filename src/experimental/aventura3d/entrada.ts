@@ -74,8 +74,10 @@ export class ControlEntrada {
     });
 
     escuchar(document, 'pointerlockerror', () => {
+      // El navegador rechazó la captura (p. ej. sin gesto de usuario o en
+      // headless): no es una pérdida de control, así que no se avisa de
+      // bloqueo perdido. El jugador puede reintentar con un clic.
       this.bloqueado = false;
-      for (const cb of this.alCambiarBloqueo) cb(false);
     });
 
     const alPulsar = (): void => {

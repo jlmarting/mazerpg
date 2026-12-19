@@ -5,6 +5,8 @@
  * de juego solo llama a estos métodos; aquí no hay lógica de partida.
  */
 
+import { formatearTiempo } from './estado';
+
 export type FaseHud = 'cargando' | 'personalizando' | 'jugando' | 'pausa' | 'victoria';
 
 export interface DatosVictoria {
@@ -32,14 +34,7 @@ function porId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-export function formatearTiempo(ms: number): string {
-  const total = Math.max(0, Math.floor(ms));
-  const minutos = Math.floor(total / 60000);
-  const segundos = Math.floor((total % 60000) / 1000);
-  const centesimas = Math.floor((total % 1000) / 10);
-  const dos = (n: number): string => String(n).padStart(2, '0');
-  return `${dos(minutos)}:${dos(segundos)}.${dos(centesimas)}`;
-}
+export { formatearTiempo } from './estado';
 
 export function crearHud(): HudAventura {
   const hud = porId('hud');

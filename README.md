@@ -18,6 +18,13 @@ Un **RPG de laberinto multijugador** en tiempo real que se ejecuta directamente 
 - **Herramienta de desarrollo `structor`**: Editor visual para mapear spritesheets (segunda entrada de Vite).
 - **Documentación técnica**: `docs/` contiene píldoras formativas LEARN, propuestas y análisis del proyecto.
 
+## Experimental: aventura 3D
+
+Página **aislada** `aventura3d.html` (rama `experimental/aventura3d`): laberinto
+perfecto por semilla, primera y tercera persona, avatar customizable, cuatro
+zonas visuales y cronómetro de entrada a salida. No forma parte del flujo del
+juego ni del multijugador. Detalle y controles: `docs/aventura3d.md`.
+
 ## Stack Tecnológico
 
 | Capa | Tecnología |

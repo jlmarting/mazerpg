@@ -326,8 +326,17 @@ export function arrancar(): void {
     if (fase !== 'jugando') return;
     fase = 'victoria';
     detenerCronometro(cronometro);
-    const anterior = leerRecord(localStorage, lab.filas);
-    const nuevoRecord = guardarRecord(localStorage, cronometro.ms, lab.filas);
+    let anterior: number | null = null;
+    let nuevoRecord = false;
+    try {
+      // La referencia global a `localStorage` también puede lanzar en un
+      // contexto opaco; si falla, la victoria se muestra sin récord.
+      anterior = leerRecord(window.localStorage, lab.filas);
+      nuevoRecord = guardarRecord(window.localStorage, cronometro.ms, lab.filas);
+    } catch {
+      anterior = null;
+      nuevoRecord = false;
+    }
     hud.setAviso(null);
     control.liberarBloqueo();
     hud.mostrarVictoria({

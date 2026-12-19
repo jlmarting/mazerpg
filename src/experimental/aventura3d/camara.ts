@@ -20,7 +20,8 @@ export const ELEVACION_TERCERA = 0.36;
 export const HOMBRO = 0.2;
 export const LATERAL_CERCANO = 0;
 export const DIST_BASE = 1.9;
-export const DIST_MIN = 0.55;
+/** Mínimo absoluto para no quedar en el pecho del avatar; 0,55 es confort. */
+export const DIST_MIN = 0.05;
 export const MARGEN_MURO = 0.18;
 export const PITCH_MAX = (85 * Math.PI) / 180;
 export const TIEMPO_AUTO = 0.9;
@@ -174,7 +175,9 @@ export function actualizarCamara(
   const horizontalDeseada = DIST_BASE * Math.cos(cam.pitch);
   const choque = distanciaAMuro(lab, pecho.x, pecho.z, haciaAtrasX, haciaAtrasZ, Math.max(0.01, horizontalDeseada));
   const cosPitch = Math.max(0.05, Math.cos(cam.pitch));
-  const distancia = Math.max(DIST_MIN, Math.min(DIST_BASE, choque / cosPitch));
+  // El choque manda: si el muro está más cerca que 0,55, la cámara se pega a
+  // él en vez de entrar en la roca. El avatar se oculta por debajo de 0,5.
+  const distancia = Math.min(DIST_BASE, Math.max(DIST_MIN, choque / cosPitch));
   cam.distancia = distancia;
 
   // Con el spring arm pegado (pasillos de una celda), la cámara se desplaza al

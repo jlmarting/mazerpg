@@ -1,4 +1,6 @@
-import { MODELOS } from '../../render/personajes3d';
+import { BufferGeometry } from 'three';
+import { MODELOS, liberarProto } from '../../render/personajes3d';
+import type { Proto } from '../../render/runtime/personajes-runtime';
 import {
   CLASES_JUGABLES,
   RANURAS_EDITOR,
@@ -64,6 +66,12 @@ function main(): void {
     const ids = itemsPorRanura(ranura);
     assert(ids.every((id) => ITEMS[id].ranura === ranura), `los items de ${ranura} respetan su ranura`);
   }
+
+  const geometria = new BufferGeometry();
+  let dispuestas = 0;
+  geometria.addEventListener('dispose', () => { dispuestas++; });
+  liberarProto({ altoMm: 1, hombroMm: 1, caderaMm: 1, grupos: { torso: geometria }, zonas: {} } as Proto);
+  assert(dispuestas === 1, 'liberarProto dispone las geometrías del proto');
 
   console.log(`${ok}/${total} ok`);
 }

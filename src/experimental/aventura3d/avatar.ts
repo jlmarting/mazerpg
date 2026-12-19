@@ -248,7 +248,7 @@ export class AvatarJugador {
   }
 
   liberar(): void {
-    this.personajes.liberar(this.entidad);
+    this.personajes.dispose();
     this.rig = null;
   }
 }

@@ -133,7 +133,6 @@ async function main() {
   try {
     await esperarPuerto(PUERTO, 'preview');
 
-    const inicio = Date.now();
     const binarioNavegador = localizarNavegador();
     console.log(`  navegador: ${binarioNavegador}`);
     navegador = spawn(binarioNavegador, [
@@ -152,6 +151,7 @@ async function main() {
       });
     });
 
+    const inicio = Date.now();
     const cdp = new Cdp(await conectarWs(wsUrl));
     const { targetId } = await cdp.comando('Target.createTarget', {
       url: `http://localhost:${PUERTO}/aventura3d.html?debug=1&seed=1234&cam=tercera`,

@@ -265,6 +265,15 @@ export function estadoDeEntidad(entidad: IEntidadRPG): EstadoPersonaje {
   return 'idle';
 }
 
+/**
+ * Libera las geometrías fusionadas de un proto. El `Rig` solo dispone su
+ * material porque las geometrías son compartidas entre rigs; el dueño del
+ * proto es quien debe soltarlas.
+ */
+export function liberarProto(proto: Proto): void {
+  for (const geometria of Object.values(proto.grupos)) geometria?.dispose();
+}
+
 /** Gestiona carga, cache y ciclo de vida de los rigs de la escena. */
 export class Personajes3D {
   private protos = new Map<string, Proto>();
@@ -273,6 +282,7 @@ export class Personajes3D {
   private rigs = new Map<IEntidadRPG, Rig>();
   private cargando = new Set<string>();
   private fallos = new Set<string>();
+  private desmontado = false;
   private ultimo = 0;
   private base: string;
 
@@ -292,7 +302,9 @@ export class Personajes3D {
           `${this.base}${esq.url}`,
           (gltf) => {
             try {
-              this.protos.set(clase, fusionarModelo(gltf.scene, esq, fusionar));
+              const proto = fusionarModelo(gltf.scene, esq, fusionar);
+              if (this.desmontado) liberarProto(proto);
+              else this.protos.set(clase, proto);
             } catch {
               this.fallos.add(clase);
             }
@@ -333,7 +345,9 @@ export class Personajes3D {
         let quedan = puestos.length;
         const fusionarProto = () => {
           try {
-            this.protos.set(clave, fusionarModelo(raiz, esq, fusionar));
+            const proto = fusionarModelo(raiz, esq, fusionar);
+            if (this.desmontado) liberarProto(proto);
+            else this.protos.set(clave, proto);
           } catch {
             this.fallos.add(clave);
           }
@@ -395,6 +409,23 @@ export class Personajes3D {
     if (!rig) return;
     rig.dispose();
     this.rigs.delete(entidad);
+  }
+
+  /**
+   * Libera rigs, protos y tintados de esta instancia. Una instancia desmontada
+   * no se reutiliza; el consumidor crea otra. Las cargas en vuelo que terminen
+   * después se descartan y se liberan al llegar.
+   */
+  dispose(): void {
+    this.desmontado = true;
+    for (const rig of this.rigs.values()) rig.dispose();
+    this.rigs.clear();
+    for (const proto of this.protos.values()) liberarProto(proto);
+    this.protos.clear();
+    for (const proto of this.tintados.values()) liberarProto(proto);
+    this.tintados.clear();
+    this.cargando.clear();
+    this.fallos.clear();
   }
 
   /** Avanza todas las animaciones con el reloj del juego. */

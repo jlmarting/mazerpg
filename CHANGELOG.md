@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Aventura 3D — cámara y ritmo**: tercera persona con tres distancias de rueda (lejos 2,2, medio 1,1 y nariz 0,06), altura acotada al techo (1,18) y manos provisionales en primera persona y en el nivel nariz; marcha a 1,1 celdas/s y carrera a 2,2 (el doble). Cámara 28/28, suite 79/79 y smoke 17/17.
+- **Aventura 3D — cámara y ritmo**: tercera persona con tres distancias de rueda (lejos 2,2, medio 1,1 y nariz 0,06), altura acotada al techo (1,18) y **cuerpo real sin cabeza** en primera persona y en el nivel nariz (sin manos postizas); marcha a 1,1 celdas/s y carrera a 2,2 (el doble). Cámara 28/28, suite 79/79 y smoke 17/17.
 
 ### Fixed
 - **Aventura 3D — segunda tanda del contraste (H3/H5/H8)**: la salida es la celda más lejana por BFS con túnel recto al borde (el árbol se conserva) y el umbral es el 60 % del diámetro real; tras 24 intentos se devuelve el mejor con aviso. Tests de conectividad, luces ≤8, `disposar`, 15 ranuras, pausa/reanudación y FPS mínimo 5 en software. Pilares adosados a la cara abierta, barril reducido y pool de 7 + salida = 8 luces. Laberinto 36/36, escena 17/17, smoke 17/17.

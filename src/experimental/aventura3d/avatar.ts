@@ -243,6 +243,15 @@ export class AvatarJugador {
     this.rig?.setEstado(estado);
   }
 
+  /**
+   * Oculta la cabeza y el pelo/casco en primera persona y en el nivel nariz:
+   * la cámara está dentro del cráneo y el cuerpo real sigue visible.
+   */
+  ocultarCabeza(ocultar: boolean): void {
+    const cuello = this.rig?.joint('cuello');
+    if (cuello) cuello.visible = !ocultar;
+  }
+
   actualizar(ahoraMs: number): void {
     this.personajes.actualizar(ahoraMs);
   }

@@ -84,7 +84,9 @@ En la pantalla de avatar, arrastra sobre la escena para girarlo.
 - La **tercera persona** es estrecha: los pasillos miden una celda y la cámara
   se pega al muro cuando no cabe. El nivel **lejos** solo enseña el personaje
   entero en pasillos rectos con sitio detrás; el **medio** es cintura arriba y
-  el **nariz** es casi primera persona, con manos provisionales. La cámara se
+  el **nariz** es casi primera persona. En primera persona y en nariz se dibuja
+  el **cuerpo real** del avatar con la cabeza oculta (la cámara está dentro); no
+  hay manos postizas: el torso y los brazos se ven al mirar abajo. La cámara se
   acota al techo (1,18) y nunca entra en la roca.
 - El realismo es **ligero**: proporciones humanas, PBR sencillo, luces y niebla;
   no es fotorrealismo.

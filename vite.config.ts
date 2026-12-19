@@ -61,7 +61,8 @@ export default defineConfig({
       input: {
         main: './index.html',
         structor: './structor.html',
-        artista: './artista.html'
+        artista: './artista.html',
+        aventura3d: './aventura3d.html'
       }
     }
   }

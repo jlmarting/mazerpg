@@ -93,6 +93,17 @@
 
     #pausa .tarjeta { width: min(420px, calc(100vw - 40px)); text-align: center; }
 
+    /* El editor de avatar vive a la izquierda para no tapar la peana. */
+    #editor.panel {
+      place-items: center start;
+      padding-left: 24px;
+      background: linear-gradient(90deg, rgba(4, 6, 9, 0.85), rgba(4, 6, 9, 0.3) 45%, transparent 70%);
+      backdrop-filter: none;
+    }
+    @media (max-width: 720px) {
+      #editor.panel { place-items: center; padding-left: 0; background: rgba(4, 6, 9, 0.8); }
+    }
+
     @media (max-width: 640px) {
       #cronometro { font-size: 22px; }
       #zona { font-size: 10px; letter-spacing: 2px; }

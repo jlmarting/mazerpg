@@ -3,6 +3,8 @@
  *
  * Entrada completamente aislada del juego principal: no importa nada de
  * `main.ts` ni del renderer cenital. Este fichero es el arranque y el bucle.
+ *
+ * Fases: personalizando (avatar sobre peana) → jugando (laberinto).
  */
 import * as THREE from 'three';
 import { crearHud } from './hud';
@@ -20,6 +22,8 @@ import {
   mirar,
   type EstadoCamara,
 } from './camara';
+import { AvatarJugador, avatarPorDefecto, sanearAvatar, type OpcionesAvatar } from './avatar';
+import { montarEditor, type EditorAvatar } from './editorAvatar';
 
 export interface DebugAventura {
   estado: string;
@@ -31,6 +35,7 @@ export interface DebugAventura {
   fps: number;
   irAEntrada(): void;
   irASalida(): void;
+  entrar(): void;
 }
 
 declare global {
@@ -40,6 +45,9 @@ declare global {
 }
 
 const SENSIBILIDAD_BASE = 0.0022;
+const CLAVE_AVATAR = 'mazerpg.aventura3d.avatar';
+const CLAVE_SENSIBILIDAD = 'mazerpg.aventura3d.sensibilidad';
+const CLAVE_INVERTIR = 'mazerpg.aventura3d.invertirY';
 
 interface Arranque {
   hud: ReturnType<typeof crearHud>;
@@ -60,6 +68,42 @@ function crearRenderer(lienzo: HTMLCanvasElement): THREE.WebGLRenderer {
     });
   } catch {
     throw new Error('Este navegador no puede crear un contexto WebGL para la aventura 3D.');
+  }
+}
+
+function cargarOpcionesGuardadas(): OpcionesAvatar {
+  try {
+    const crudo = localStorage.getItem(CLAVE_AVATAR);
+    if (!crudo) return avatarPorDefecto();
+    return sanearAvatar(JSON.parse(crudo));
+  } catch {
+    return avatarPorDefecto();
+  }
+}
+
+function guardarOpciones(opciones: OpcionesAvatar): void {
+  try {
+    localStorage.setItem(CLAVE_AVATAR, JSON.stringify(opciones));
+  } catch {
+    // Sin almacenamiento: la partida sigue con el avatar en memoria.
+  }
+}
+
+function leerBooleano(clave: string, defecto: boolean): boolean {
+  try {
+    const valor = localStorage.getItem(clave);
+    return valor === null ? defecto : valor === '1';
+  } catch {
+    return defecto;
+  }
+}
+
+function leerNumero(clave: string, defecto: number): number {
+  try {
+    const valor = Number(localStorage.getItem(clave));
+    return Number.isFinite(valor) && valor > 0 ? valor : defecto;
+  } catch {
+    return defecto;
   }
 }
 
@@ -95,12 +139,52 @@ function prepararArranque(): Arranque {
   return { hud, renderer, escena, camara, lab, escenaLaberinto, lienzo };
 }
 
+function crearCapsula(opciones: OpcionesAvatar): THREE.Group {
+  const grupo = new THREE.Group();
+  const cuerpo = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.19, 0.46, 6, 14),
+    new THREE.MeshStandardMaterial({ color: opciones.zonas.torso, roughness: 0.85 }),
+  );
+  cuerpo.position.y = 0.45;
+  const cabeza = new THREE.Mesh(
+    new THREE.SphereGeometry(0.15, 16, 12),
+    new THREE.MeshStandardMaterial({ color: opciones.zonas.piel, roughness: 0.7 }),
+  );
+  cabeza.position.y = 0.85;
+  grupo.add(cuerpo, cabeza);
+  return grupo;
+}
+
+function crearPreview(escena: THREE.Scene): THREE.Group {
+  const preview = new THREE.Group();
+  preview.name = 'preview-avatar';
+
+  const peana = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.72, 0.86, 0.1, 40),
+    new THREE.MeshStandardMaterial({ color: 0x24262d, roughness: 0.7, metalness: 0.2 }),
+  );
+  peana.position.y = -0.05;
+  preview.add(peana);
+
+  const luzClave = new THREE.PointLight(0xffd9a0, 10, 9, 2);
+  luzClave.position.set(1.6, 2.3, 1.8);
+  const luzRelleno = new THREE.PointLight(0x6f9fd8, 6, 9, 2);
+  luzRelleno.position.set(-1.8, 1.6, -1.2);
+  preview.add(luzClave, luzRelleno);
+
+  escena.add(preview);
+  return preview;
+}
+
 export function arrancar(): void {
-  const { hud, renderer, escena, camara, lab, lienzo } = prepararArranque();
+  const { hud, renderer, escena, camara, lab, escenaLaberinto, lienzo } = prepararArranque();
   hud.setFase('cargando');
   hud.setCargando(0.1, 'Preparando la escena…');
 
-  const control = new ControlEntrada(lienzo, { sensibilidad: 1, invertirY: false });
+  const control = new ControlEntrada(lienzo, {
+    sensibilidad: leerNumero(CLAVE_SENSIBILIDAD, 1),
+    invertirY: leerBooleano(CLAVE_INVERTIR, false),
+  });
   const jugador: Jugador = crearJugador(lab);
   const estadoCamara: EstadoCamara = crearEstadoCamara();
   estadoCamara.yaw = jugador.rumbo;
@@ -108,16 +192,87 @@ export function arrancar(): void {
     alternarModo(estadoCamara);
   }
 
+  const preview = crearPreview(escena);
+  preview.visible = false;
+  let fase: 'personalizando' | 'jugando' = 'personalizando';
+  let opciones = cargarOpcionesGuardadas();
+  let avatar: AvatarJugador | null = null;
+  let raizAvatar: THREE.Object3D | null = null;
+  let cargaAvatar = 0;
+  let temporizadorAvatar = 0;
+  let giroAvatar = 0;
+  let arrastrando = false;
+  let ultimoX = 0;
+
   const reloj = new THREE.Clock();
   let fpsEma = 60;
   let tiempoMs = 0;
 
+  const editor: EditorAvatar = montarEditor(
+    document.getElementById('editor') as HTMLElement,
+    opciones,
+    (nuevas) => {
+      opciones = nuevas;
+      guardarOpciones(opciones);
+      editor.setEstadoCarga('Cargando avatar…');
+      window.clearTimeout(temporizadorAvatar);
+      temporizadorAvatar = window.setTimeout(() => {
+        void cargarAvatar(opciones);
+      }, 180);
+    },
+    () => entrar(),
+  );
+
+  async function cargarAvatar(nuevas: OpcionesAvatar): Promise<void> {
+    const id = ++cargaAvatar;
+    const siguiente = new AvatarJugador();
+    const rig = await siguiente.cargar(nuevas);
+    if (id !== cargaAvatar) {
+      siguiente.liberar();
+      return;
+    }
+
+    if (raizAvatar) raizAvatar.removeFromParent();
+    avatar?.liberar();
+    avatar = siguiente;
+    raizAvatar = rig?.raiz ?? crearCapsula(nuevas);
+
+    if (fase === 'personalizando') {
+      preview.add(raizAvatar);
+      raizAvatar.rotation.y = giroAvatar;
+      editor.setEstadoCarga(rig ? null : 'Modelo 3D no disponible: se usa una figura provisional.');
+    } else {
+      escena.add(raizAvatar);
+      raizAvatar.position.set(jugador.x, 0, jugador.z);
+      raizAvatar.rotation.y = jugador.rumbo;
+    }
+  }
+
+  function entrar(): void {
+    if (fase === 'jugando') return;
+    fase = 'jugando';
+    editor.disponer();
+    document.getElementById('editor')?.classList.remove('visible');
+    preview.visible = false;
+    escenaLaberinto.raiz.visible = true;
+    if (raizAvatar) {
+      raizAvatar.removeFromParent();
+      escena.add(raizAvatar);
+      raizAvatar.position.set(jugador.x, 0, jugador.z);
+      raizAvatar.rotation.y = jugador.rumbo;
+    }
+    hud.setFase('jugando');
+    hud.setAviso('Haz clic para capturar el ratón y moverte con WASD · V cambia de cámara');
+    control.solicitarBloqueo();
+    debug.estado = 'jugando';
+  }
+
   const ajustarReticula = (): void => {
-    hud.setReticula(control.estaBloqueado && estadoCamara.modo === 'primera');
+    hud.setReticula(control.estaBloqueado && estadoCamara.modo === 'primera' && fase === 'jugando');
   };
 
   const debug: DebugAventura = {
-    estado: 'cargando',
+    estado: 'personalizando',
     semilla: lab.semilla,
     posicion: jugador,
     get tiempoMs() {
@@ -144,52 +299,91 @@ export function arrancar(): void {
       jugador.velX = 0;
       jugador.velZ = 0;
     },
+    entrar,
   };
   window.__aventura3d = debug;
 
   control.onAccion('camara', () => {
+    if (fase !== 'jugando') return;
     alternarModo(estadoCamara);
     ajustarReticula();
   });
 
   control.onBloqueo((bloqueado) => {
     ajustarReticula();
-    hud.setAviso(bloqueado ? null : 'Ratón liberado — haz clic para seguir');
+    if (fase === 'jugando') hud.setAviso(bloqueado ? null : 'Ratón liberado — haz clic para seguir');
   });
 
-  hud.setZona('Cripta');
-  hud.setCargando(1, 'Listo');
-  hud.setFase('jugando');
-  hud.setAviso('Haz clic para capturar el ratón y moverte con WASD · V cambia de cámara');
-  debug.estado = 'jugando';
+  // Arrastre para girar el avatar en el editor.
+  const alPulsar = (e: PointerEvent): void => {
+    if (fase !== 'personalizando') return;
+    arrastrando = true;
+    ultimoX = e.clientX;
+  };
+  const alMover = (e: PointerEvent): void => {
+    if (!arrastrando) return;
+    giroAvatar -= (e.clientX - ultimoX) * 0.012;
+    ultimoX = e.clientX;
+    if (raizAvatar) raizAvatar.rotation.y = giroAvatar;
+  };
+  const alSoltar = (): void => {
+    arrastrando = false;
+  };
+  lienzo.addEventListener('pointerdown', alPulsar);
+  window.addEventListener('pointermove', alMover);
+  window.addEventListener('pointerup', alSoltar);
+
+  escenaLaberinto.raiz.visible = false;
+  preview.visible = true;
+  camara.fov = 45;
+  camara.updateProjectionMatrix();
+  camara.position.set(-0.45, 0.78, 1.75);
+  camara.lookAt(-0.45, 0.46, 0);
+  hud.setFase('personalizando');
+  hud.setCargando(0, '');
+  void cargarAvatar(opciones);
 
   const bucle = (): void => {
+    const ahora = performance.now();
     const dt = Math.min(0.05, reloj.getDelta());
     if (dt > 0) fpsEma = fpsEma * 0.92 + (1 / dt) * 0.08;
     tiempoMs += dt * 1000;
 
-    const raton = control.consumirRaton();
-    if (raton.dx !== 0 || raton.dy !== 0) {
-      const sensibilidad = SENSIBILIDAD_BASE * control.sensibilidad;
-      mirar(
-        estadoCamara,
-        raton.dx,
-        raton.dy * (control.invertirY ? -1 : 1),
-        sensibilidad,
-      );
-    }
+    if (fase === 'personalizando') {
+      if (!arrastrando) giroAvatar += dt * 0.35;
+      if (raizAvatar) raizAvatar.rotation.y = giroAvatar;
+      avatar?.actualizar(ahora);
+      camara.position.set(-0.45, 0.78, 1.75);
+      camara.lookAt(-0.45, 0.46, 0);
+    } else {
+      const raton = control.consumirRaton();
+      if (raton.dx !== 0 || raton.dy !== 0) {
+        const sensibilidad = SENSIBILIDAD_BASE * control.sensibilidad;
+        mirar(estadoCamara, raton.dx, raton.dy * (control.invertirY ? -1 : 1), sensibilidad);
+      }
 
-    avanzarJugador(lab, jugador, control.entrada(), estadoCamara.yaw, dt);
-    const moviendose = Math.hypot(jugador.velX, jugador.velZ) > 0.02;
-    const vista = actualizarCamara(estadoCamara, jugador, jugador.rumbo, dt, lab, moviendose);
-    camara.position.set(vista.posicion.x, vista.posicion.y, vista.posicion.z);
-    camara.lookAt(vista.mira.x, vista.mira.y, vista.mira.z);
+      const entradaActual = control.entrada();
+      avanzarJugador(lab, jugador, entradaActual, estadoCamara.yaw, dt);
+      const moviendose = Math.hypot(jugador.velX, jugador.velZ) > 0.02;
+      const alinear = moviendose && entradaActual.adelante && !entradaActual.izquierda && !entradaActual.derecha;
+      const vista = actualizarCamara(estadoCamara, jugador, jugador.rumbo, dt, lab, alinear);
+      camara.position.set(vista.posicion.x, vista.posicion.y, vista.posicion.z);
+      camara.lookAt(vista.mira.x, vista.mira.y, vista.mira.z);
 
-    const fovObjetivo = estadoCamara.modo === 'primera' ? FOV_PRIMERA : FOV_TERCERA;
-    if (Math.abs(camara.fov - fovObjetivo) > 0.05) {
-      const paso = Math.min(1, dt / TRANSICION);
-      camara.fov += (fovObjetivo - camara.fov) * paso;
-      camara.updateProjectionMatrix();
+      const fovObjetivo = estadoCamara.modo === 'primera' ? FOV_PRIMERA : FOV_TERCERA;
+      if (Math.abs(camara.fov - fovObjetivo) > 0.05) {
+        const paso = Math.min(1, dt / TRANSICION);
+        camara.fov += (fovObjetivo - camara.fov) * paso;
+        camara.updateProjectionMatrix();
+      }
+
+      if (raizAvatar) {
+        raizAvatar.position.set(jugador.x, 0, jugador.z);
+        raizAvatar.rotation.y = jugador.rumbo;
+        raizAvatar.visible = estadoCamara.modo === 'tercera' && estadoCamara.distancia > 0.5;
+      }
+      avatar?.estado(moviendose ? 'walking' : 'idle');
+      avatar?.actualizar(ahora);
     }
 
     renderer.render(escena, camara);
@@ -198,7 +392,7 @@ export function arrancar(): void {
       hud.setDebug(
         `fps ${fpsEma.toFixed(0)}\ndraw ${renderer.info.render.calls}\n` +
           `x ${jugador.x.toFixed(2)} z ${jugador.z.toFixed(2)}\n` +
-          `cam ${estadoCamara.modo} d ${estadoCamara.distancia.toFixed(2)}\nestado ${debug.estado}`,
+          `cam ${estadoCamara.modo} d ${estadoCamara.distancia.toFixed(2)}\nfase ${fase}`,
       );
     }
 

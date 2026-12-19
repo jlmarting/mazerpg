@@ -16,7 +16,7 @@ export type ModoCamara = 'primera' | 'tercera';
 
 export const ALTURA_OJO = 0.8;
 export const ALTURA_PECHO = 0.58;
-export const ELEVACION_TERCERA = 0.3;
+export const ELEVACION_TERCERA = 0.28;
 export const HOMBRO = 0.2;
 export const DIST_BASE = 1.9;
 export const DIST_MIN = 0.55;
@@ -176,17 +176,21 @@ export function actualizarCamara(
   const distancia = Math.max(DIST_MIN, Math.min(DIST_BASE, choque / cosPitch));
   cam.distancia = distancia;
 
+  // Con el spring arm pegado (pasillos de una celda), la cámara se desplaza al
+  // hombro para no mirar la nuca: el avatar queda a un lado y el pasillo libre.
+  const lateral = distancia < 1 ? 0.28 : 0;
   const posicion = {
-    x: pecho.x - direccion.x * distancia,
-    y: pecho.y - direccion.y * distancia + ELEVACION_TERCERA + Math.max(0, (1.2 - distancia) / 1.2) * 0.5,
-    z: pecho.z - direccion.z * distancia,
+    x: pecho.x - direccion.x * distancia + derechaX * lateral,
+    y: pecho.y - direccion.y * distancia + ELEVACION_TERCERA + Math.max(0, (1.2 - distancia) / 1.2) * 0.45,
+    z: pecho.z - direccion.z * distancia + derechaZ * lateral,
   };
 
-  // El hombro desplaza el punto de mira, no la cámara: el avatar queda a un lado.
+  // La mirada va por delante del avatar, no a su nuca: así la cámara ve el
+  // pasillo por encima de la cabeza incluso cuando el spring arm está pegado.
   const mira = {
-    x: pecho.x + derechaX * HOMBRO,
-    y: pecho.y,
-    z: pecho.z + derechaZ * HOMBRO,
+    x: pecho.x + direccion.x * 1.8 + derechaX * (HOMBRO + lateral * 0.4),
+    y: pecho.y + 0.05,
+    z: pecho.z + direccion.z * 1.8 + derechaZ * (HOMBRO + lateral * 0.4),
   };
 
   return { posicion, mira };

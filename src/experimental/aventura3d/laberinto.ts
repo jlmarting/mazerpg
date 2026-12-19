@@ -160,7 +160,6 @@ function bfs(
  * un ciclo.
  */
 function elegirSalida(
-  celdas: Celda[][],
   filas: number,
   columnas: number,
   distancia: number[][],
@@ -303,7 +302,7 @@ export function generarLaberinto(opciones: OpcionesLaberinto = {}): Laberinto {
     sincronizarMuros(celdas, filas, columnas);
 
     const distanciasEntrada = bfs(celdas, filas, columnas, entrada);
-    const salidaInterior = elegirSalida(celdas, filas, columnas, distanciasEntrada);
+    const salidaInterior = elegirSalida(filas, columnas, distanciasEntrada);
     const salida = bordeDeSalida(salidaInterior, filas, columnas);
     abrirBorde(celdas, salidaInterior, salida);
     sincronizarMuros(celdas, filas, columnas);

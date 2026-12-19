@@ -6,6 +6,8 @@
  */
 import * as THREE from 'three';
 import { crearHud } from './hud';
+import { generarLaberinto } from './laberinto';
+import { construirEscena, type Escena } from './escena';
 
 export interface DebugAventura {
   estado: string;
@@ -30,6 +32,8 @@ interface Arranque {
   renderer: THREE.WebGLRenderer;
   escena: THREE.Scene;
   camara: THREE.PerspectiveCamera;
+  lab: ReturnType<typeof generarLaberinto>;
+  escenaLaberinto: Escena;
 }
 
 function crearRenderer(lienzo: HTMLCanvasElement): THREE.WebGLRenderer {
@@ -58,19 +62,12 @@ function prepararArranque(): Arranque {
   escena.fog = new THREE.FogExp2(0x0b0d10, 0.035);
 
   const camara = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 60);
-  camara.position.set(0, 1.7, 5);
 
-  const suelo = new THREE.Mesh(
-    new THREE.PlaneGeometry(40, 40),
-    new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.95 }),
-  );
-  suelo.rotation.x = -Math.PI / 2;
-  escena.add(suelo);
-
-  escena.add(new THREE.HemisphereLight(0x8fa3b8, 0x1a1410, 0.55));
-  const direccional = new THREE.DirectionalLight(0xffe2b0, 0.6);
-  direccional.position.set(6, 12, 8);
-  escena.add(direccional);
+  const lab = generarLaberinto();
+  const escenaLaberinto = construirEscena(lab);
+  escena.add(escenaLaberinto.raiz);
+  camara.position.set(lab.entrada.columna + 0.5, 0.8, lab.entrada.fila + 0.5);
+  camara.lookAt(lab.entrada.columna + 2.5, 0.8, lab.entrada.fila + 0.5);
 
   window.addEventListener('resize', () => {
     camara.aspect = window.innerWidth / window.innerHeight;
@@ -79,22 +76,22 @@ function prepararArranque(): Arranque {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  return { hud, renderer, escena, camara };
+  return { hud, renderer, escena, camara, lab, escenaLaberinto };
 }
 
 export function arrancar(): void {
-  const { hud, renderer, escena, camara } = prepararArranque();
+  const { hud, renderer, escena, camara, lab } = prepararArranque();
   hud.setFase('cargando');
   hud.setCargando(0.1, 'Preparando la escena…');
 
   const reloj = new THREE.Clock();
   let fpsEma = 60;
   let tiempoMs = 0;
-  const posicion = { x: 0, z: 5 };
+  const posicion = { x: lab.entrada.columna + 0.5, z: lab.entrada.fila + 0.5 };
 
   const debug: DebugAventura = {
     estado: 'cargando',
-    semilla: 0,
+    semilla: lab.semilla,
     posicion,
     get tiempoMs() {
       return tiempoMs;
@@ -110,6 +107,8 @@ export function arrancar(): void {
     irASalida() {},
   };
   window.__aventura3d = debug;
+
+  hud.setZona('Cripta');
 
   const bucle = (): void => {
     const dt = Math.min(0.05, reloj.getDelta());

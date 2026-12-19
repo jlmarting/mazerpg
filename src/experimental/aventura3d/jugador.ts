@@ -10,8 +10,8 @@ import type { Laberinto } from './laberinto';
 
 export const RADIO_JUGADOR = 0.26;
 export const RADIO_SALIDA = 0.8;
-export const VEL_ANDAR = 0.55;
-export const VEL_CORRER = 1.1;
+export const VEL_ANDAR = 1.1;
+export const VEL_CORRER = 2.2;
 export const ACELERACION = 8;
 const SUBPASO = 0.2;
 

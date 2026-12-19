@@ -35,9 +35,10 @@ npm run preview
 | Tecla | Acción |
 |---|---|
 | `W A S D` / flechas | Moverse |
-| `Shift` | Correr |
+| `Shift` | Correr (2,2 celdas/s; andar 1,1) |
 | Ratón (clic para capturar) | Mirar |
 | `V` | Alternar primera / tercera persona |
+| Rueda | En tercera persona: lejos (2,2), medio (1,1) y nariz (0,06) |
 | `Esc` | Pausa (el cronómetro se detiene) |
 | `R` | Reiniciar con la misma semilla |
 
@@ -81,8 +82,10 @@ En la pantalla de avatar, arrastra sobre la escena para girarlo.
 - **Escritorio** con teclado y ratón; no hay controles táctiles.
 - **Sin multijugador, enemigos, cofres ni sonido.**
 - La **tercera persona** es estrecha: los pasillos miden una celda y la cámara
-  se queda a 0,55 celdas del jugador, sobre el hombro. La primera persona es la
-  vista principal; la tercera se ofrece para verse el avatar y cambiar de tono.
+  se pega al muro cuando no cabe. El nivel **lejos** solo enseña el personaje
+  entero en pasillos rectos con sitio detrás; el **medio** es cintura arriba y
+  el **nariz** es casi primera persona, con manos provisionales. La cámara se
+  acota al techo (1,18) y nunca entra en la roca.
 - El realismo es **ligero**: proporciones humanas, PBR sencillo, luces y niebla;
   no es fotorrealismo.
 - El mapa solo se muestra al terminar la partida.

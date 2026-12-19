@@ -67,7 +67,7 @@ function dentroDeSolida(lab: Laberinto, x: number, z: number, radio: number): bo
 
 function main(): void {
   assert(RADIO_JUGADOR === 0.26, 'el radio del jugador es 0,26');
-  assert(VEL_ANDAR === 0.55, 'la velocidad de andar es 0,55 celdas/s');
+  assert(VEL_ANDAR === 1.1, 'la velocidad de andar es 1,1 celdas/s');
   assert(ACELERACION === 8, 'la aceleración es 8/s');
 
   // Pared frontal

@@ -1,12 +1,17 @@
 import { Celda } from '../../world/Celda';
 import type { Laberinto, ZonaId } from './laberinto';
 import {
+  ALTURA_NARIZ,
   ALTURA_OJO,
+  ALTURA_TECHO,
   DIST_BASE,
   MARGEN_MURO,
+  MARGEN_TECHO,
   PITCH_MAX,
+  ZOOM_DISTANCIAS,
   actualizarCamara,
   alternarModo,
+  cambiarZoom,
   crearEstadoCamara,
   distanciaAMuro,
   mirar,
@@ -122,15 +127,60 @@ function main(): void {
     assert(vista.posicion.x > 1, 'con el jugador a 0,26 del muro la cámara sigue fuera');
   }
 
-  // Tercera persona: sin muro → distancia base
+  // Tercera persona: sin muro → distancia base (zoom lejos)
   {
     const lab = labAbierto(9, 9);
     const cam = crearEstadoCamara();
     cam.modo = 'tercera';
+    cam.zoom = 0;
     cam.yaw = Math.PI / 2;
     const vista = actualizarCamara(cam, { x: 4.5, z: 4.5 }, Math.PI / 2, 1 / 60, lab, false);
     const distancia = Math.hypot(vista.posicion.x - 4.5, vista.posicion.z - 4.5);
     assert(cercano(distancia, DIST_BASE, 1e-6), 'sin obstáculos la cámara usa la distancia base');
+  }
+
+  // Tres niveles de zoom
+  {
+    const lab = labAbierto(9, 9);
+    const cam = crearEstadoCamara();
+    cam.modo = 'tercera';
+    const medir = (zoom: 0 | 1 | 2) => {
+      cam.zoom = zoom;
+      const vista = actualizarCamara(cam, { x: 4.5, z: 4.5 }, Math.PI / 2, 1 / 60, lab, false);
+      return { vista, distancia: Math.hypot(vista.posicion.x - 4.5, vista.posicion.z - 4.5) };
+    };
+    assert(cercano(medir(0).distancia, ZOOM_DISTANCIAS[0], 1e-6), 'zoom lejos = personaje entero');
+    assert(cercano(medir(1).distancia, ZOOM_DISTANCIAS[1], 1e-6), 'zoom medio = cintura para arriba');
+    const cerca = medir(2).vista;
+    assert(cercano(cerca.posicion.x, 4.5) && cercano(cerca.posicion.y, ALTURA_NARIZ), 'zoom nariz = la cámara en la cabeza');
+  }
+
+  // Techo
+  {
+    const lab = labAbierto(9, 9);
+    const cam = crearEstadoCamara();
+    cam.modo = 'tercera';
+    cam.zoom = 0;
+    cam.pitch = -0.8;
+    const vista = actualizarCamara(cam, { x: 4.5, z: 4.5 }, 0, 1 / 60, lab, false);
+    assert(vista.posicion.y <= ALTURA_TECHO - MARGEN_TECHO + 1e-9, 'la cámara no supera el techo');
+  }
+
+  // Rueda
+  {
+    const cam = crearEstadoCamara();
+    assert(cam.zoom === 1, 'el zoom nace en medio');
+    cambiarZoom(cam, -1);
+    assert(cam.zoom === 2, 'la rueda hacia arriba acerca');
+    cambiarZoom(cam, 1);
+    assert(cam.zoom === 1, 'la rueda hacia abajo aleja');
+    cambiarZoom(cam, 1);
+    assert(cam.zoom === 0, 'se puede alejar hasta el máximo');
+    cambiarZoom(cam, 1);
+    assert(cam.zoom === 0, 'el zoom no baja de lejos');
+    cambiarZoom(cam, -1);
+    cambiarZoom(cam, -1);
+    assert(cam.zoom === 2, 'el zoom no sube de la nariz');
   }
 
   // Autoalineado

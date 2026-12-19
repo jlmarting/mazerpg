@@ -19,6 +19,7 @@ export class ControlEntrada {
   private deltaY = 0;
   private bloqueado = false;
   private acciones = new Map<Accion, Set<() => void>>();
+  private alZoom = new Set<(delta: number) => void>();
   private alCambiarBloqueo = new Set<(bloqueado: boolean) => void>();
   private quitar: Array<() => void> = [];
 
@@ -89,6 +90,13 @@ export class ControlEntrada {
     escuchar(document, 'contextmenu', (e) => {
       if (this.bloqueado) e.preventDefault();
     });
+
+    const alRueda = (e: WheelEvent): void => {
+      e.preventDefault();
+      for (const cb of this.alZoom) cb(e.deltaY);
+    };
+    this.lienzo.addEventListener('wheel', alRueda, { passive: false });
+    this.quitar.push(() => this.lienzo.removeEventListener('wheel', alRueda));
   }
 
   onAccion(accion: Accion, cb: () => void): void {
@@ -98,6 +106,10 @@ export class ControlEntrada {
 
   onBloqueo(cb: (bloqueado: boolean) => void): void {
     this.alCambiarBloqueo.add(cb);
+  }
+
+  onZoom(cb: (delta: number) => void): void {
+    this.alZoom.add(cb);
   }
 
   entrada(): EntradaJugador {
@@ -142,6 +154,7 @@ export class ControlEntrada {
     for (const quitar of this.quitar) quitar();
     this.quitar = [];
     this.acciones.clear();
+    this.alZoom.clear();
     this.alCambiarBloqueo.clear();
     this.teclas.clear();
   }

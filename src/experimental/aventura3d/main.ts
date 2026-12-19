@@ -18,6 +18,7 @@ import {
   TRANSICION,
   actualizarCamara,
   alternarModo,
+  cambiarZoom,
   crearEstadoCamara,
   mirar,
   type EstadoCamara,
@@ -192,6 +193,50 @@ function crearPreview(escena: THREE.Scene): THREE.Group {
   return preview;
 }
 
+function crearManos(opciones: OpcionesAvatar): {
+  grupo: THREE.Group;
+  piel: THREE.MeshStandardMaterial;
+  manga: THREE.MeshStandardMaterial;
+} {
+  const grupo = new THREE.Group();
+  grupo.name = 'manos-primera-persona';
+  const piel = new THREE.MeshStandardMaterial({
+    color: opciones.zonas.piel, roughness: 0.7,
+    emissive: opciones.zonas.piel, emissiveIntensity: 0.25,
+  });
+  const manga = new THREE.MeshStandardMaterial({
+    color: opciones.zonas.torso, roughness: 0.85,
+    emissive: opciones.zonas.torso, emissiveIntensity: 0.15,
+  });
+  for (const lado of [-1, 1]) {
+    const mano = new THREE.Group();
+    // Palma cerca de la cámara y manga hacia abajo: la cámara ve la mano, no
+    // el tapón del cilindro.
+    const palma = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.11), piel);
+    mano.add(palma);
+    for (let i = 0; i < 4; i++) {
+      const dedo = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.05, 3, 6), piel);
+      dedo.rotation.x = Math.PI / 2;
+      dedo.position.set(-0.033 + i * 0.022, 0, -0.075);
+      mano.add(dedo);
+    }
+    const pulgar = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.04, 3, 6), piel);
+    pulgar.rotation.x = Math.PI / 2;
+    pulgar.rotation.z = lado * 0.5;
+    pulgar.position.set(lado * 0.05, 0.005, -0.03);
+    mano.add(pulgar);
+    const brazo = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.2, 8), manga);
+    brazo.position.set(lado * 0.01, -0.1, 0.03);
+    brazo.rotation.x = -0.2;
+    mano.add(brazo);
+    mano.position.set(lado * 0.18, -0.25, -0.4);
+    mano.rotation.x = -0.1;
+    mano.rotation.y = lado * -0.1;
+    grupo.add(mano);
+  }
+  return { grupo, piel, manga };
+}
+
 function recargarConSemilla(semilla: number, tamano: number): void {
   const parametros = new URLSearchParams(window.location.search);
   parametros.set('seed', String(semilla));
@@ -219,6 +264,10 @@ export function arrancar(): void {
   preview.visible = false;
   let fase: Fase = 'personalizando';
   let opciones = cargarOpcionesGuardadas();
+  const manos = crearManos(opciones);
+  manos.grupo.visible = false;
+  camara.add(manos.grupo);
+  escena.add(camara);
   let avatar: AvatarJugador | null = null;
   let raizAvatar: THREE.Object3D | null = null;
   let cargaAvatar = 0;
@@ -262,6 +311,10 @@ export function arrancar(): void {
 
   async function cargarAvatar(nuevas: OpcionesAvatar): Promise<void> {
     const id = ++cargaAvatar;
+    manos.piel.color.set(nuevas.zonas.piel);
+    manos.piel.emissive.set(nuevas.zonas.piel);
+    manos.manga.color.set(nuevas.zonas.torso);
+    manos.manga.emissive.set(nuevas.zonas.torso);
     const siguiente = new AvatarJugador();
     const rig = await siguiente.cargar(nuevas);
     if (id !== cargaAvatar) {
@@ -298,7 +351,7 @@ export function arrancar(): void {
       raizAvatar.rotation.y = jugador.rumbo;
     }
     hud.setFase('jugando');
-    hud.setAviso('Haz clic para capturar el ratón y moverte con WASD · V cambia de cámara');
+    hud.setAviso('Haz clic para capturar el ratón · WASD · V cámara · rueda: zoom');
     control.solicitarBloqueo();
     debug.estado = 'jugando';
   }
@@ -393,6 +446,11 @@ export function arrancar(): void {
     if (fase !== 'jugando') return;
     alternarModo(estadoCamara);
     ajustarReticula();
+  });
+
+  control.onZoom((delta) => {
+    if (fase !== 'jugando' || estadoCamara.modo !== 'tercera') return;
+    cambiarZoom(estadoCamara, delta);
   });
 
   control.onAccion('pausa', () => {
@@ -560,13 +618,17 @@ export function arrancar(): void {
       if (enRadioDeSalida(lab, jugador)) ganar();
     }
 
+    manos.grupo.visible =
+      fase === 'jugando' &&
+      (estadoCamara.modo === 'primera' || (estadoCamara.modo === 'tercera' && estadoCamara.zoom === 2));
+
     renderer.render(escena, camara);
 
     if (new URLSearchParams(window.location.search).get('debug') === '1') {
       hud.setDebug(
         `fps ${fpsEma.toFixed(0)}\ndraw ${renderer.info.render.calls}\n` +
           `x ${jugador.x.toFixed(2)} z ${jugador.z.toFixed(2)}\n` +
-          `cam ${estadoCamara.modo} d ${estadoCamara.distancia.toFixed(2)}\nfase ${fase} t ${cronometro.ms.toFixed(0)}`,
+          `cam ${estadoCamara.modo} zoom ${estadoCamara.zoom} d ${estadoCamara.distancia.toFixed(2)}\nfase ${fase} t ${cronometro.ms.toFixed(0)}`,
       );
     }
 

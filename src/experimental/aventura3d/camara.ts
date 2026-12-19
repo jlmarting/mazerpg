@@ -19,8 +19,14 @@ export const ALTURA_PECHO = 0.58;
 export const ELEVACION_TERCERA = 0.36;
 export const HOMBRO = 0.2;
 export const LATERAL_CERCANO = 0;
-export const DIST_BASE = 1.9;
-/** Mínimo absoluto para no quedar en el pecho del avatar; 0,55 es confort. */
+export const ALTURA_TECHO = 1.3; // coincide con ALTO_MURO_AVENTURA
+export const MARGEN_TECHO = 0.12;
+export const ALTURA_NARIZ = 0.78;
+/** Lejos, medio y nariz. La rueda cambia de nivel en tercera persona. */
+export const ZOOM_DISTANCIAS: readonly [number, number, number] = [2.2, 1.1, 0.06];
+export type NivelZoom = 0 | 1 | 2;
+export const DIST_BASE = ZOOM_DISTANCIAS[0];
+/** Mínimo absoluto para no quedar en el pecho del avatar. */
 export const DIST_MIN = 0.05;
 export const MARGEN_MURO = 0.18;
 export const PITCH_MAX = (85 * Math.PI) / 180;
@@ -34,6 +40,8 @@ export interface EstadoCamara {
   modo: ModoCamara;
   yaw: number;
   pitch: number;
+  /** 0 lejos, 1 medio, 2 nariz. Solo se usa en tercera persona. */
+  zoom: NivelZoom;
   /** Distancia efectiva del último fotograma (para depuración y transición). */
   distancia: number;
   /** Segundos desde el último movimiento de ratón. */
@@ -62,7 +70,8 @@ export function crearEstadoCamara(): EstadoCamara {
     modo: 'primera',
     yaw: Math.PI / 2,
     pitch: 0,
-    distancia: DIST_BASE,
+    zoom: 1,
+    distancia: ZOOM_DISTANCIAS[1],
     desdeRaton: 0,
   };
 }
@@ -77,6 +86,13 @@ export function mirar(cam: EstadoCamara, dx: number, dy: number, sensibilidad: n
 export function alternarModo(cam: EstadoCamara): void {
   cam.modo = cam.modo === 'primera' ? 'tercera' : 'primera';
   cam.desdeRaton = 0;
+}
+
+/** Rueda: hacia arriba (delta negativo) acerca; hacia abajo aleja. */
+export function cambiarZoom(cam: EstadoCamara, delta: number): void {
+  if (!Number.isFinite(delta) || delta === 0) return;
+  const paso = delta < 0 ? 1 : -1;
+  cam.zoom = Math.max(0, Math.min(2, cam.zoom + paso)) as NivelZoom;
 }
 
 export function direccionDeVista(yaw: number, pitch: number): { x: number; y: number; z: number } {
@@ -169,15 +185,30 @@ export function actualizarCamara(
   const derechaZ = -Math.sin(cam.yaw);
   const pecho = { x: objetivo.x, y: ALTURA_PECHO, z: objetivo.z };
 
+  // Nivel nariz: la cámara está en la punta de la nariz y el ratón mueve la
+  // cabeza. Es «casi primera persona»; el avatar se oculta y se ven las manos.
+  if (cam.zoom === 2) {
+    const posicion = { x: objetivo.x, y: ALTURA_NARIZ, z: objetivo.z };
+    cam.distancia = ZOOM_DISTANCIAS[2];
+    return {
+      posicion,
+      mira: {
+        x: posicion.x + direccion.x,
+        y: posicion.y + direccion.y,
+        z: posicion.z + direccion.z,
+      },
+    };
+  }
+
+  const objetivoDistancia = ZOOM_DISTANCIAS[cam.zoom];
   // El rayo de colisión va del pecho hacia atrás, en horizontal.
   const haciaAtrasX = -Math.sin(cam.yaw);
   const haciaAtrasZ = -Math.cos(cam.yaw);
-  const horizontalDeseada = DIST_BASE * Math.cos(cam.pitch);
+  const horizontalDeseada = objetivoDistancia * Math.cos(cam.pitch);
   const choque = distanciaAMuro(lab, pecho.x, pecho.z, haciaAtrasX, haciaAtrasZ, Math.max(0.01, horizontalDeseada));
   const cosPitch = Math.max(0.05, Math.cos(cam.pitch));
-  // El choque manda: si el muro está más cerca que 0,55, la cámara se pega a
-  // él en vez de entrar en la roca. El avatar se oculta por debajo de 0,5.
-  const distancia = Math.min(DIST_BASE, Math.max(DIST_MIN, choque / cosPitch));
+  // El choque manda: la cámara se pega al muro en vez de entrar en la roca.
+  const distancia = Math.min(objetivoDistancia, Math.max(DIST_MIN, choque / cosPitch));
   cam.distancia = distancia;
 
   // Con el spring arm pegado (pasillos de una celda), la cámara se desplaza al
@@ -188,6 +219,8 @@ export function actualizarCamara(
     y: pecho.y - direccion.y * distancia + ELEVACION_TERCERA + Math.max(0, (1.2 - distancia) / 1.2) * 0.35,
     z: pecho.z - direccion.z * distancia + derechaZ * lateral,
   };
+  // El techo manda: la cámara nunca puede quedar por encima de la losa.
+  posicion.y = Math.min(posicion.y, ALTURA_TECHO - MARGEN_TECHO);
 
   // La mirada va por delante del avatar, no a su nuca: así la cámara ve el
   // pasillo por encima de la cabeza incluso cuando el spring arm está pegado.

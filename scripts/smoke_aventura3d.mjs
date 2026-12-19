@@ -6,6 +6,9 @@
  * el resto de smokes del repo; si no hay Chromium de Playwright, cae a Brave.
  *
  * Uso: node scripts/smoke_aventura3d.mjs [--keep]
+ *
+ * Navegador: SMOKE_BROWSER=<ruta> fuerza un Chromium concreto; si no, se
+ * prueban el de Playwright, Brave y los del sistema.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,6 +23,13 @@ const KEEP = process.argv.includes('--keep');
 const CAPTURAS = process.env.CAPTURAS_DIR || '/tmp/opencode/capturas-aventura3d';
 
 function localizarNavegador() {
+  const forzado = process.env.SMOKE_BROWSER;
+  if (forzado) {
+    if (existsSync(forzado) && spawnSync(forzado, ['--version'], { stdio: 'ignore' }).status === 0) {
+      return forzado;
+    }
+    throw new Error(`SMOKE_BROWSER=${forzado} no es un navegador ejecutable`);
+  }
   const candidatos = [
     join(process.env.HOME || '', '.cache/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell'),
     join(process.env.HOME || '', '.cache/ms-playwright/chromium-1248/chrome-linux64/chrome'),
@@ -124,7 +134,9 @@ async function main() {
     await esperarPuerto(PUERTO, 'preview');
 
     const inicio = Date.now();
-    navegador = spawn(localizarNavegador(), [
+    const binarioNavegador = localizarNavegador();
+    console.log(`  navegador: ${binarioNavegador}`);
+    navegador = spawn(binarioNavegador, [
       '--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
       '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
       `--user-data-dir=${perfil}`, '--remote-debugging-port=0', 'about:blank',

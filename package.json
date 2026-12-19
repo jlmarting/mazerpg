@@ -10,7 +10,8 @@
     "signaling": "node server/signaling.mjs",
     "test": "node scripts/test.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-mazerpg \"node scripts/rules_test.mjs\"",
-    "test:server": "node server/signaling.spec.mjs"
+    "test:server": "node server/signaling.spec.mjs",
+    "test:spec": "node scripts/test-spec.mjs"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

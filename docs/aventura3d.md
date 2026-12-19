@@ -91,6 +91,17 @@ En la pantalla de avatar, arrastra sobre la escena para girarlo.
 
 - Specs unitarias en `src/experimental/aventura3d/*.helpers.spec.ts`.
 - Humo headless: `node scripts/smoke_aventura3d.mjs` (requiere `dist/` construido).
-  Usa Chromium de Playwright o, si no está, Brave.
+  Resuelve el navegador en este orden: `SMOKE_BROWSER`, Chromium de Playwright,
+  Brave y Chromium del sistema. Para forzarlo:
+
+  ```bash
+  SMOKE_BROWSER=/opt/brave.com/brave/brave node scripts/smoke_aventura3d.mjs
+  ```
+
+- Un solo spec, sin toda la suite:
+
+  ```bash
+  npm run test:spec src/experimental/aventura3d/estado.helpers.spec.ts
+  ```
 - El humo valida carga, avatar, entrada, movimiento, cambio de cámara,
   cronómetro, victoria, parada del reloj y mapa final.
